@@ -31,6 +31,7 @@
 #include "mlir/Support/LogicalResult.h"
 #include "mlir/Tools/mlir-translate/Translation.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/LogicalResult.h"
 #include "llvm/Support/SourceMgr.h"
@@ -41,6 +42,11 @@ using namespace mlir;
 using namespace circt;
 using namespace circt::hw;
 using namespace circt::comb;
+
+static bool startsWithNumber(StringRef str) {
+  return (!str.empty() && llvm::isDigit(str.front())) ||
+         (str.starts_with(".") && str.size() > 1 && llvm::isDigit(str[1]));
+}
 
 namespace {
 
@@ -142,6 +148,7 @@ private:
   LibertyToken lexIdentifier();
   LibertyToken lexString();
   LibertyToken lexNumber();
+  bool isNumberStart() const;
   LibertyToken makeToken(LibertyTokenKind kind, const char *start);
 };
 
@@ -607,7 +614,7 @@ void LibertyLexer::skipWhitespaceAndComments() {
 LibertyToken LibertyLexer::lexIdentifier() {
   const char *start = curPtr;
   while (curPtr < curBuffer.end() &&
-         (isalnum(*curPtr) || *curPtr == '_' || *curPtr == '.'))
+         (llvm::isAlnum(*curPtr) || *curPtr == '_' || *curPtr == '.'))
     ++curPtr;
   return makeToken(LibertyTokenKind::Identifier, start);
 }
@@ -627,22 +634,37 @@ LibertyToken LibertyLexer::lexString() {
 
 LibertyToken LibertyLexer::lexNumber() {
   const char *start = curPtr;
-  bool seenDot = false;
-  while (curPtr < curBuffer.end()) {
-    if (isdigit(*curPtr)) {
-      ++curPtr;
-    } else if (*curPtr == '.') {
-      if (seenDot) {
-        mlir::emitError(translateLocation(SMLoc::getFromPointer(curPtr)),
-                        "multiple decimal points in number");
-        return makeToken(LibertyTokenKind::Error, start);
-      }
-      seenDot = true;
-      ++curPtr;
-    } else {
-      break;
+  StringRef rest(curPtr, curBuffer.end() - curPtr);
+
+  if (rest.starts_with("+") || rest.starts_with("-"))
+    rest = rest.drop_front();
+  rest = rest.drop_while(llvm::isDigit);
+
+  if (rest.consume_front(".")) {
+    rest = rest.drop_while(llvm::isDigit);
+    if (rest.starts_with(".")) {
+      mlir::emitError(translateLocation(SMLoc::getFromPointer(rest.data())),
+                      "multiple decimal points in number");
+      return makeToken(LibertyTokenKind::Error, start);
     }
   }
+
+  // Consume an exponent such as `e-05` in `1.42e-05`.
+  if (rest.starts_with("e") || rest.starts_with("E")) {
+    const char *exponent = rest.data();
+    rest = rest.drop_front();
+    if (rest.starts_with("+") || rest.starts_with("-"))
+      rest = rest.drop_front();
+    StringRef digits = rest.take_while(llvm::isDigit);
+    if (digits.empty()) {
+      mlir::emitError(translateLocation(SMLoc::getFromPointer(exponent)),
+                      "expected digits in number exponent");
+      return makeToken(LibertyTokenKind::Error, start);
+    }
+    rest = rest.drop_front(digits.size());
+  }
+
+  curPtr = rest.data();
   return makeToken(LibertyTokenKind::Number, start);
 }
 
@@ -660,11 +682,10 @@ LibertyToken LibertyLexer::nextToken() {
   const char *start = curPtr;
   char c = *curPtr;
 
-  if (isalpha(c) || c == '_')
+  if (llvm::isAlpha(c) || c == '_')
     return lexIdentifier();
 
-  if (isdigit(c) ||
-      (c == '.' && curPtr + 1 < curBuffer.end() && isdigit(*(curPtr + 1))))
+  if (isNumberStart())
     return lexNumber();
 
   if (c == '"')
@@ -1235,6 +1256,14 @@ ParseResult LibertyParser::parseExpression(Value &result, StringRef expr,
 }
 
 } // namespace
+
+bool LibertyLexer::isNumberStart() const {
+  StringRef rest(curPtr, curBuffer.end() - curPtr);
+  if (startsWithNumber(rest))
+    return true;
+  return (rest.starts_with("+") || rest.starts_with("-")) &&
+         startsWithNumber(rest.drop_front());
+}
 
 namespace circt::liberty {
 void registerImportLibertyTranslation() {
