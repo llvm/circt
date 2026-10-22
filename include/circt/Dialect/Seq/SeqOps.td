@@ -311,6 +311,10 @@ def FIFOOp : SeqOp<"fifo", [
     yet read. A read frees its entry's slot from the next cycle, regardless of
     the read latency.
 
+    `rdEn` must not be asserted while the FIFO is empty, nor `wrEn` while it is
+    full. The behavior of a FIFO that is read while empty or written while full
+    is undefined.
+
     Like `seq.hlmem` there are no guarantees that all possible fifo configuration
     are able to be lowered. Available lowering passes will pattern match on the
     requested fifo configuration and attempt to provide a legal lowering.
