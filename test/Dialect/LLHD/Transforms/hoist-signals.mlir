@@ -40,6 +40,85 @@ hw.module @SimpleProbesInCombinationalOp() {
   }
 }
 
+// Probes in side-effect-free combinational regions are hoisted from any block,
+// not just the entry block, and are deduplicated across blocks.
+// CHECK-LABEL: @HoistProbesFromNestedBlocksInCombinationalOp
+hw.module @HoistProbesFromNestedBlocksInCombinationalOp(in %a: !llhd.ref<i42>, in %u: i1, in %v: i1) {
+  %c0_i42 = hw.constant 0 : i42
+  %b = llhd.sig %c0_i42 : <i42>
+  // CHECK: [[B:%.+]] = llhd.prb %b
+  // CHECK-NEXT: [[A:%.+]] = llhd.prb %a
+  // CHECK-NEXT: llhd.combinational -> i42
+  // CHECK-NOT: llhd.prb
+  llhd.combinational -> i42 {
+    // CHECK: cf.cond_br %u, ^bb1, ^bb3(%c0_i42 : i42)
+    cf.cond_br %u, ^bb1, ^bb3(%c0_i42 : i42)
+  ^bb1:
+    // CHECK: cf.cond_br %v, ^bb2, ^bb3([[A]] : i42)
+    %0 = llhd.prb %a : i42
+    cf.cond_br %v, ^bb2, ^bb3(%0 : i42)
+  ^bb2:
+    // CHECK: [[TMP:%.+]] = comb.xor [[A]], [[B]]
+    // CHECK-NEXT: cf.br ^bb3([[TMP]] : i42)
+    %1 = llhd.prb %a : i42
+    %2 = llhd.prb %b : i42
+    %3 = comb.xor %1, %2 : i42
+    cf.br ^bb3(%3 : i42)
+  ^bb3(%4: i42):
+    // CHECK: llhd.yield
+    llhd.yield %4 : i42
+  }
+}
+
+// A side effect anywhere in a combinational region may change the probed
+// signal, so only probes in the entry block ahead of it can be hoisted.
+// CHECK-LABEL: @DontHoistNestedProbesInCombinationalOpWithSideEffects
+hw.module @DontHoistNestedProbesInCombinationalOpWithSideEffects(in %u: i1) {
+  %c0_i42 = hw.constant 0 : i42
+  %c1_i42 = hw.constant 1 : i42
+  %a = llhd.sig %c0_i42 : <i42>
+  %b = llhd.sig %c0_i42 : <i42>
+  // CHECK: [[B:%.+]] = llhd.prb %b
+  // CHECK-NOT: llhd.prb
+  // CHECK: llhd.combinational -> i42
+  llhd.combinational -> i42 {
+    // CHECK-NEXT: llhd.assign %a
+    %0 = llhd.prb %b : i42
+    llhd.assign %a, %c1_i42 : i42
+    // CHECK-NEXT: cf.cond_br %u, ^bb1, ^bb2([[B]] : i42)
+    cf.cond_br %u, ^bb1, ^bb2(%0 : i42)
+  ^bb1:
+    // CHECK: ^bb1:
+    // CHECK-NEXT: [[A:%.+]] = llhd.prb %a
+    // CHECK-NEXT: cf.br ^bb2([[A]] : i42)
+    %1 = llhd.prb %a : i42
+    cf.br ^bb2(%1 : i42)
+  ^bb2(%2: i42):
+    llhd.yield %2 : i42
+  }
+}
+
+// Processes may suspend, so probes in blocks that are not entered directly from
+// a wait must stay put, even if the process has no other side effects.
+// CHECK-LABEL: @DontHoistNestedProbesInProcessOp
+hw.module @DontHoistNestedProbesInProcessOp(in %u: i1) {
+  %c0_i42 = hw.constant 0 : i42
+  %a = llhd.sig %c0_i42 : <i42>
+  // CHECK-NOT: llhd.prb
+  // CHECK: llhd.process -> i42
+  llhd.process -> i42 {
+    cf.cond_br %u, ^bb1, ^bb2(%c0_i42 : i42)
+  ^bb1:
+    // CHECK: ^bb1:
+    // CHECK-NEXT: [[A:%.+]] = llhd.prb %a
+    // CHECK-NEXT: cf.br ^bb2([[A]] : i42)
+    %0 = llhd.prb %a : i42
+    cf.br ^bb2(%0 : i42)
+  ^bb2(%1: i42):
+    llhd.halt %1 : i42
+  }
+}
+
 // CHECK-LABEL: @DontHoistProbesAcrossSideEffects
 hw.module @DontHoistProbesAcrossSideEffects() {
   %c0_i42 = hw.constant 0 : i42
