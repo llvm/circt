@@ -43,12 +43,21 @@ addPreprocessCircuitPasses(mlir::OpPassManager &cpm,
        /*ignoreAnnotationUnknown=*/opt.shouldDisableUnknownAnnotations(),
        /*noRefTypePorts=*/opt.shouldLowerNoRefTypePortAnnotations()}));
 
-  if (opt.shouldEnableDebugInfo())
-    cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createMaterializeDebugInfo());
-
   cpm.addPass(firrtl::createLowerIntmodules(
       {/*fixupEICGWrapper=*/opt.shouldFixupEICGWrapper()}));
-  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createLowerIntrinsics());
+  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createLowerIntrinsics(
+      {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
+  // `firrtl.class` is not an FModuleOp, so it needs its own nest. Debug
+  // intrinsics in class bodies are only erased, with a warning under -g.
+  cpm.nest<firrtl::ClassOp>().addPass(firrtl::createLowerIntrinsics(
+      {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
+  // Without -g, the source class names of extmodules are dropped before Dedup.
+  if (!opt.shouldEnableDebugInfo())
+    cpm.nest<firrtl::FExtModuleOp>().addPass(
+        firrtl::createLowerIntrinsics({/*emitDebugInfo=*/false}));
+
+  if (opt.shouldEnableDebugInfo())
+    cpm.addNestedPass<firrtl::FModuleOp>(firrtl::createMaterializeDebugInfo());
 
   return success();
 }
