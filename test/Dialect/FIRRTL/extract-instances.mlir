@@ -916,3 +916,60 @@ firrtl.circuit "ExtractSeqMemsWrapperInstanceName" attributes {
     firrtl.instance dut @DUTModule()
   }
 }
+
+//===----------------------------------------------------------------------===//
+// Debug scope of an extracted instance
+//===----------------------------------------------------------------------===//
+
+// The debug scope moves with the extracted instance: the pass re-creates the
+// scope chain of each extracted instance inside the wrapper module, rooted at
+// the wrapper's current scope, so the extracted instance keeps its original
+// scope.
+// CHECK-LABEL: firrtl.circuit "ExtractScopedInstance"
+firrtl.circuit "ExtractScopedInstance" {
+  firrtl.extmodule @ScopedBBox() attributes {
+    annotations = [
+      {
+        class = "sifive.enterprise.firrtl.ExtractBlackBoxAnnotation",
+        filename = "BlackBoxes.txt",
+        prefix = "",
+        dest = "Extracted"
+      }
+    ],
+    defname = "blackbox"
+  }
+  // CHECK:       firrtl.module private @Sub()
+  // CHECK-NEXT:    dbg.scope "c", "C"
+  // CHECK-NEXT:  }
+  firrtl.module private @Sub() {
+    %0 = dbg.scope "c", "C"
+    firrtl.instance bbox @ScopedBBox() scope %0
+  }
+  // CHECK:       firrtl.module private @Extracted()
+  // CHECK-NEXT:    [[EXT_CUR:%.+]] = dbg.current_scope
+  // CHECK-NEXT:    [[EXT_D:%.+]] = dbg.scope "d", "D" scope [[EXT_CUR]]
+  // CHECK-NEXT:    firrtl.instance bbox @ScopedBBox() scope [[EXT_D]]
+  // CHECK-NEXT:    [[EXT_CUR2:%.+]] = dbg.current_scope
+  // CHECK-NEXT:    [[EXT_SUB:%.+]] = dbg.scope "sub", "Sub" scope [[EXT_CUR2]]
+  // CHECK-NEXT:    [[EXT_C:%.+]] = dbg.scope "c", "C" scope [[EXT_SUB]]
+  // CHECK-NEXT:    firrtl.instance bbox @ScopedBBox() scope [[EXT_C]]
+  // CHECK-NEXT:  }
+  // CHECK:       firrtl.module private @DUTModule()
+  // CHECK-NEXT:    [[DUT_CUR:%.+]] = dbg.current_scope
+  // CHECK-NEXT:    firrtl.instance Extracted {{.*}} scope [[DUT_CUR]]
+  // CHECK-NEXT:    [[DUT_SUB:%.+]] = dbg.scope "sub", "Sub"
+  // CHECK-NEXT:    firrtl.instance sub {{.*}}@Sub() scope [[DUT_SUB]]
+  // CHECK-NEXT:    dbg.scope "c", "C" scope [[DUT_SUB]]
+  // CHECK-NEXT:    dbg.scope "d", "D"
+  // CHECK-NEXT:  }
+  firrtl.module private @DUTModule() attributes {
+    annotations = [{class = "sifive.enterprise.firrtl.MarkDUTAnnotation"}]
+  } {
+    firrtl.instance sub @Sub()
+    %0 = dbg.scope "d", "D"
+    firrtl.instance bbox @ScopedBBox() scope %0
+  }
+  firrtl.module @ExtractScopedInstance() {
+    firrtl.instance dut @DUTModule()
+  }
+}

@@ -1205,6 +1205,7 @@ firrtl.circuit "DoNotIncludeDummyBindfiles" {
 // CHECK-LABEL: firrtl.circuit "DebugScope"
 firrtl.circuit "DebugScope" {
   firrtl.layer @A bind {}
+  firrtl.module private @Leaf() {}
 
   // CHECK:      firrtl.module private @DebugScope_A() {
   // CHECK-NEXT:   [[A:%.+]] = firrtl.xmr.deref
@@ -1213,6 +1214,8 @@ firrtl.circuit "DebugScope" {
   // CHECK-NEXT:   [[F:%.+]] = dbg.scope "f", "F" scope [[E]]
   // CHECK-NEXT:   dbg.variable "v", [[A]] scope [[F]] : !firrtl.uint<1>
   // CHECK-NEXT:   [[D:%.+]] = dbg.scope "d", "D" scope [[C]]
+  // CHECK-NEXT:   dbg.moduleinfo "M" scope [[C]]
+  // CHECK-NEXT:   firrtl.instance x @Leaf() scope [[D]]
   // CHECK-NEXT:   dbg.variable "w", [[A]] scope [[D]] : !firrtl.uint<1>
   // CHECK-NEXT: }
   firrtl.module @DebugScope(in %a: !firrtl.uint<1>) {
@@ -1222,6 +1225,8 @@ firrtl.circuit "DebugScope" {
     firrtl.layerblock @A {
       dbg.variable "v", %a scope %2 : !firrtl.uint<1>
       %3 = dbg.scope "d", "D" scope %0
+      dbg.moduleinfo "M" scope %0
+      firrtl.instance x @Leaf() scope %3
       dbg.variable "w", %a scope %3 : !firrtl.uint<1>
     }
   }
