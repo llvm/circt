@@ -345,6 +345,11 @@ the memory in the cycle `rdEn` is asserted and implements the remaining latency
 as registers on the read data. The slot that was read can therefore be written
 again in the next cycle.
 
+A FIFO whose depth is 2^N-1, for N of 2 or more, gets a memory with 2^N
+entries. The extra entry is always the one at the write pointer, so the memory
+is written every cycle without a write enable, and the pointers wrap without a
+comparison.
+
 ## State Initialization
 
 While ASICs might not have explicit initial values, they are crucial for simulation
