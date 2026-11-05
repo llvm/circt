@@ -108,7 +108,8 @@ void InferMemoriesPass::runOnOperation() {
 
     ImplicitLocOpBuilder builder(instOp.getLoc(), instOp);
     auto wordType = builder.getIntegerType(width);
-    auto addressTy = dyn_cast<IntegerType>(instOp.getOperand(0).getType());
+    auto instanceInputs = instOp.getInputs();
+    auto addressTy = dyn_cast<IntegerType>(instanceInputs[0].getType());
     if (!addressTy) {
       instOp.emitError("expected integer type for memory addressing, got ")
           << addressTy;
@@ -148,9 +149,9 @@ void InferMemoriesPass::runOnOperation() {
     auto numReadPorts =
         params.getAs<IntegerAttr>("numReadPorts").getValue().getZExtValue();
     for (unsigned portIdx = 0; portIdx != numReadPorts; ++portIdx) {
-      auto address = instOp.getOperand(argIdx++);
-      auto enable = instOp.getOperand(argIdx++);
-      auto clock = instOp.getOperand(argIdx++);
+      auto address = instanceInputs[argIdx++];
+      auto enable = instanceInputs[argIdx++];
+      auto clock = instanceInputs[argIdx++];
       auto data = instOp.getResult(resultIdx++);
 
       if (address.getType() != addressTy) {
@@ -190,12 +191,12 @@ void InferMemoriesPass::runOnOperation() {
                                  .getValue()
                                  .getZExtValue();
     for (unsigned portIdx = 0; portIdx != numReadWritePorts; ++portIdx) {
-      auto address = instOp.getOperand(argIdx++);
-      auto enable = instOp.getOperand(argIdx++);
-      auto clock = instOp.getOperand(argIdx++);
-      auto writeMode = instOp.getOperand(argIdx++);
-      auto writeData = instOp.getOperand(argIdx++);
-      auto writeMask = maskBits > 1 ? instOp.getOperand(argIdx++) : Value{};
+      auto address = instanceInputs[argIdx++];
+      auto enable = instanceInputs[argIdx++];
+      auto clock = instanceInputs[argIdx++];
+      auto writeMode = instanceInputs[argIdx++];
+      auto writeData = instanceInputs[argIdx++];
+      auto writeMask = maskBits > 1 ? instanceInputs[argIdx++] : Value{};
       auto readData = instOp.getResult(resultIdx++);
 
       if (address.getType() != addressTy) {
@@ -261,11 +262,11 @@ void InferMemoriesPass::runOnOperation() {
     auto numWritePorts =
         params.getAs<IntegerAttr>("numWritePorts").getValue().getZExtValue();
     for (unsigned portIdx = 0; portIdx != numWritePorts; ++portIdx) {
-      auto address = instOp.getOperand(argIdx++);
-      auto enable = instOp.getOperand(argIdx++);
-      auto clock = instOp.getOperand(argIdx++);
-      auto data = instOp.getOperand(argIdx++);
-      auto mask = maskBits > 1 ? instOp.getOperand(argIdx++) : Value{};
+      auto address = instanceInputs[argIdx++];
+      auto enable = instanceInputs[argIdx++];
+      auto clock = instanceInputs[argIdx++];
+      auto data = instanceInputs[argIdx++];
+      auto mask = maskBits > 1 ? instanceInputs[argIdx++] : Value{};
 
       if (address.getType() != addressTy) {
         instOp.emitOpError("expected ")
