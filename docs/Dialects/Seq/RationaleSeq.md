@@ -330,6 +330,11 @@ Like `seq.hlmem` there are no guarantees that all possible fifo configuration
 are able to be lowered. Available lowering passes will pattern match on the
 requested fifo configuration and attempt to provide a legal lowering.
 
+With a read latency above one, the default lowering (`--lower-seq-fifo`) reads
+the memory in the cycle `rdEn` is asserted and implements the remaining latency
+as registers on the read data. The slot that was read can therefore be written
+again in the next cycle.
+
 ## State Initialization
 
 While ASICs might not have explicit initial values, they are crucial for simulation
