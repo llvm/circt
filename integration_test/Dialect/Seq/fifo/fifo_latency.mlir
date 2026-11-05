@@ -1,7 +1,7 @@
 // REQUIRES: iverilog,cocotb
 
-// Test a FIFO whose read latency is large enough that a popped slot could be
-// overwritten by a later push before the memory read has completed.
+// Test a FIFO with a read latency above one, whose popped slots can be written
+// again while the popped entries' read data is still in flight.
 
 // RUN: circt-opt %s --lower-seq-fifo --lower-seq-hlmem --lower-seq-to-sv --lower-verif-to-sv --sv-trace-iverilog --export-verilog -o %t.mlir > %t.sv
 // RUN: rm -rf %t.dir && mkdir %t.dir
