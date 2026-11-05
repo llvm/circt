@@ -1252,6 +1252,7 @@ FIRRTLModuleLowering::lowerExtModule(FExtModuleOp oldModule,
       builder, oldModule.getLoc(), nameAttr, ports, verilogName, parameters);
   SymbolTable::setSymbolVisibility(newModule,
                                    SymbolTable::getSymbolVisibility(oldModule));
+  newModule.setSourceNameAttr(oldModule.getSourceNameAttr());
 
   bool hasOutputPort =
       llvm::any_of(firrtlPorts, [&](auto p) { return p.isOutput(); });
@@ -1306,6 +1307,7 @@ sv::SVVerbatimModuleOp FIRRTLModuleLowering::lowerVerbatimExtModule(
       /*parameters=*/parameters ? parameters : builder.getArrayAttr({}),
       /*verilogName=*/verilogName.empty() ? StringAttr{}
                                           : builder.getStringAttr(verilogName));
+  newModule.setSourceNameAttr(oldModule.getSourceNameAttr());
 
   SymbolTable::setSymbolVisibility(newModule,
                                    SymbolTable::getSymbolVisibility(oldModule));
