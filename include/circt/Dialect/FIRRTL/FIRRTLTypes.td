@@ -229,7 +229,8 @@ def ListType : FIRRTLDialectTypeHelper<"ListType", "list type">;
 
 def OptionType : FIRRTLDialectTypeHelper<"OptionType", "option type">;
 
-def RegistryType : FIRRTLDialectTypeHelper<"RegistryType", "registry type">;
+def RegistryType : FIRRTLDialectTypeHelper<
+  "RegistryType", "mutable registry type">;
 
 def BoolType : FIRRTLDialectTypeHelper<"BoolType", "boolean type">,
   BuildableType<"::circt::firrtl::BoolType::get($_builder.getContext())">;
