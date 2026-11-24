@@ -416,8 +416,8 @@ struct Lattice {
     return slot;
   }
 
-#ifndef NDEBUG
-  void dump(llvm::raw_ostream &os = llvm::dbgs());
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+  LLVM_DUMP_METHOD void dump(llvm::raw_ostream &os = llvm::dbgs());
 #endif
 
   /// All nodes in the lattice.
@@ -470,9 +470,9 @@ SpecificBumpPtrAllocator<SlotNode> &Lattice::getAllocator() {
 
 } // namespace
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
 /// Print the lattice in human-readable form. Useful for debugging.
-void Lattice::dump(llvm::raw_ostream &os) {
+LLVM_DUMP_METHOD void Lattice::dump(llvm::raw_ostream &os) {
   // Helper functions to quickly come up with unique names for things.
   llvm::MapVector<Block *, unsigned> blockNames;
   llvm::MapVector<Value, unsigned> memNames;
