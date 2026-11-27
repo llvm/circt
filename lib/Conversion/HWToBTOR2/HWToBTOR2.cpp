@@ -1162,9 +1162,11 @@ public:
 
   void visit(seq::FromClockOp op) {
     for (auto *user : op->getResult(0).getUsers()) {
-      if (!isa<sv::AlwaysOp, verif::ClockedAssertOp>(user)) {
+      if (!isa<sv::AlwaysOp, verif::ClockedAssertOp, verif::ClockedAssumeOp>(
+              user)) {
         op->emitError("This pass only supports seq.from_clock results being "
-                      "used by sv.always and verif.clocked_assert operations.");
+                      "used by sv.always, verif.clocked_assert and "
+                      "verif.clocked_assume operations.");
         signalPassFailure();
       }
     }
