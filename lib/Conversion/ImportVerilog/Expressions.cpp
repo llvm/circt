@@ -3156,6 +3156,7 @@ static mlir::Value maybeUpcastHandle(Context &context, mlir::Value actualHandle,
   return casted;
 }
 
+// NOLINTNEXTLINE(misc-no-recursion)
 Value Context::materializeConversion(Type type, Value value, bool isSigned,
                                      Location loc, bool fallible) {
   // Nothing to do if the types are already equal.
@@ -3251,8 +3252,28 @@ Value Context::materializeConversion(Type type, Value value, bool isSigned,
                                                                    value);
     }
   }
-  // Convert from fixed-size unpacked array to open unpacked array
+
   auto srcUArray = dyn_cast<moore::UnpackedArrayType>(value.getType());
+  auto dstUArray = dyn_cast<moore::UnpackedArrayType>(type);
+  // Slang can treat unpacked arrays as equivalent even when their element
+  // types differ in Moore, e.g. a packed struct and a same-width logic vector.
+  if (srcUArray && dstUArray && srcUArray.getSize() == dstUArray.getSize()) {
+    SmallVector<Value> elements;
+    elements.reserve(srcUArray.getSize());
+    // ArrayCreateOp takes the leftmost (highest storage index) element first.
+    for (unsigned i = srcUArray.getSize(); i > 0; --i) {
+      auto element = moore::ExtractOp::create(
+          builder, loc, srcUArray.getElementType(), value, i - 1);
+      auto converted = materializeConversion(dstUArray.getElementType(),
+                                             element, false, loc, fallible);
+      if (!converted)
+        return {};
+      elements.push_back(converted);
+    }
+    return moore::ArrayCreateOp::create(builder, loc, dstUArray, elements);
+  }
+
+  // Convert from fixed-size unpacked array to open unpacked array
   auto dstOpenUArray = dyn_cast<moore::OpenUnpackedArrayType>(type);
   if (srcUArray && dstOpenUArray) {
     auto openUnpackedArrayElType = dstOpenUArray.getElementType();
@@ -3893,7 +3914,8 @@ Value Context::convertSystemCall(
   if (nameId == ksn::Cast) {
     assert(numArgs == 2 && "`cast` takes 2 arguments");
     auto *dstExpr = args[0];
-    auto dstType = convertType(*dstExpr->type);
+    const auto &dstAstType = *dstExpr->type;
+    auto dstType = convertType(dstAstType);
     if (!dstType)
       return {};
 
@@ -3906,16 +3928,20 @@ Value Context::convertSystemCall(
     auto src = convertRvalueExpression(*args[1]);
     if (!src)
       return {};
+
+    // Aggregate casts require assignment-compatible types.
+    const auto &srcAstType = *args[1]->type;
+    bool incompatibleAggregate =
+        (dstAstType.isAggregate() || srcAstType.isAggregate()) &&
+        !dstAstType.isAssignmentCompatible(srcAstType);
+    auto i1Ty = moore::IntType::getInt(builder.getContext(), 1);
     // Class-typed $cast (upcast/downcast) is intentionally left for follow-up.
-    if (isa<moore::ClassHandleType>(dstType) ||
-        isa<moore::ClassHandleType>(src.getType())) {
-      auto i1Ty = moore::IntType::getInt(builder.getContext(), 1);
+    if (incompatibleAggregate || isa<moore::ClassHandleType>(dstType) ||
+        isa<moore::ClassHandleType>(src.getType()))
       return moore::ConstantOp::create(builder, loc, i1Ty, 0,
                                        /*isSigned=*/false);
-    }
-    auto converted = materializeConversion(
-        dstType, src, args[1]->type->isSigned(), loc, /*fallible=*/true);
-    auto i1Ty = moore::IntType::getInt(builder.getContext(), 1);
+    auto converted = materializeConversion(dstType, src, srcAstType.isSigned(),
+                                           loc, /*fallible=*/true);
     if (!converted)
       return moore::ConstantOp::create(builder, loc, i1Ty, 0,
                                        /*isSigned=*/false);
