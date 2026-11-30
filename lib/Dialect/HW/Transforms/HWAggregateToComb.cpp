@@ -10,6 +10,7 @@
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/HWPasses.h"
 #include "circt/Dialect/HW/HWTypes.h"
+#include "circt/Dialect/Seq/SeqOps.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "llvm/ADT/APInt.h"
@@ -496,15 +497,21 @@ struct BitcastOpConversion : OpConversionPattern<hw::BitcastOp> {
   }
 };
 
-struct MuxOpConversion : OpConversionPattern<comb::MuxOp> {
-  using OpConversionPattern<comb::MuxOp>::OpConversionPattern;
+/// Recreate an op with legalized operand and result types.
+/// All attributes and properties are preserved.
+template <typename OpTy>
+struct TypeConversionPattern : OpConversionPattern<OpTy> {
+  using OpConversionPattern<OpTy>::OpConversionPattern;
+  using OpAdaptor = typename OpConversionPattern<OpTy>::OpAdaptor;
 
   LogicalResult
-  matchAndRewrite(comb::MuxOp op, OpAdaptor adaptor,
+  matchAndRewrite(OpTy op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    // Re-create Mux with legalized types.
-    rewriter.replaceOpWithNewOp<comb::MuxOp>(
-        op, adaptor.getCond(), adaptor.getTrueValue(), adaptor.getFalseValue());
+    auto newOp = convertOpResultTypes(op, adaptor.getOperands(),
+                                      *this->getTypeConverter(), rewriter);
+    if (failed(newOp))
+      return failure();
+    rewriter.replaceOp(op, (*newOp)->getResults());
     return success();
   }
 };
@@ -565,8 +572,10 @@ static void populateHWAggregateToCombOpConversionPatterns(
       HWArrayInjectOpConversion, HWStructCreateOpConversion,
       HWStructExtractOpConversion, HWStructInjectOpConversion,
       HWStructExplodeOpConversion, HWUnionCreateOpConversion,
-      HWUnionExtractOpConversion, BitcastOpConversion, MuxOpConversion>(
-      typeConverter, patterns.getContext());
+      HWUnionExtractOpConversion, BitcastOpConversion,
+      TypeConversionPattern<comb::MuxOp>, TypeConversionPattern<seq::FirRegOp>,
+      TypeConversionPattern<seq::CompRegOp>>(typeConverter,
+                                             patterns.getContext());
 }
 
 namespace {
@@ -591,8 +600,13 @@ void HWAggregateToCombPass::runOnOperation() {
   AggregateTypeConverter typeConverter;
   populateHWAggregateToCombOpConversionPatterns(patterns, typeConverter);
 
-  target.addDynamicallyLegalOp<comb::MuxOp, hw::BitcastOp>(
+  target.addDynamicallyLegalOp<comb::MuxOp, hw::BitcastOp, seq::FirRegOp>(
       [&typeConverter](auto op) { return typeConverter.isLegal(op); });
+  // NOTE: CompRegs with an seq.initial value are not lowered for now.
+  target.addDynamicallyLegalOp<seq::CompRegOp>(
+      [&typeConverter](seq::CompRegOp op) {
+        return op.getInitialValue() || typeConverter.isLegal(op.getOperation());
+      });
 
   if (failed(mlir::applyPartialConversion(getOperation(), target,
                                           std::move(patterns))))
