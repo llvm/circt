@@ -162,24 +162,45 @@ bool InferClockPortsPass::canDriveClock(hw::HWModuleOp module,
 }
 
 void InferClockPortsPass::markClocks(SmallVectorImpl<Value> &worklist) {
+  auto markClockInput = [&](hw::HWModuleOp module, unsigned input) {
+    if (!canPromote(module, module.getPortIdForInputId(input)) ||
+        !markPort(clockInputs, module, input, module.getNumInputPorts()))
+      return false;
+    LLVM_DEBUG(llvm::dbgs() << "Clock input " << module.getModuleName() << "."
+                            << module.getInputName(input) << "\n");
+    ++numInputPortsPromoted;
+    for (auto *use : instanceGraph->lookup(module)->uses())
+      if (auto instance = use->getInstance<hw::InstanceOp>())
+        worklist.push_back(instance.getOperand(input));
+    return true;
+  };
+
   while (!worklist.empty()) {
     auto value = worklist.pop_back_val();
     if (!value.getType().isInteger(1))
       continue;
 
+    // An unused child input has no local clock use for the usual inference
+    // walk to discover. Preserve its clock role when a known clock is wired to
+    // it, but do not infer roles for live data inputs based on their source.
+    for (OpOperand &use : value.getUses()) {
+      auto instance = dyn_cast<hw::InstanceOp>(use.getOwner());
+      if (!instance)
+        continue;
+      unsigned input = use.getOperandNumber();
+      hw::HWModuleOp target = getTarget(instance);
+      if (!target || input >= target.getNumInputPorts() ||
+          !target.getBodyBlock()->getArgument(input).use_empty())
+        continue;
+      markClockInput(target, input);
+    }
+
     // A clock input needs a clock from every instantiation.
     if (auto arg = dyn_cast<BlockArgument>(value)) {
       auto module = dyn_cast<hw::HWModuleOp>(arg.getOwner()->getParentOp());
       unsigned input = arg.getArgNumber();
-      if (!module || !canPromote(module, module.getPortIdForInputId(input)) ||
-          !markPort(clockInputs, module, input, module.getNumInputPorts()))
-        continue;
-      LLVM_DEBUG(llvm::dbgs() << "Clock input " << module.getModuleName() << "."
-                              << module.getInputName(input) << "\n");
-      ++numInputPortsPromoted;
-      for (auto *use : instanceGraph->lookup(module)->uses())
-        if (auto instance = use->getInstance<hw::InstanceOp>())
-          worklist.push_back(instance.getOperand(input));
+      if (module)
+        markClockInput(module, input);
       continue;
     }
 
