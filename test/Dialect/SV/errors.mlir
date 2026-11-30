@@ -1,4 +1,4 @@
-// RUN: circt-opt %s -split-input-file -verify-diagnostics
+// RUN: circt-opt %s -hw-verify-irn -split-input-file -verify-diagnostics
 
 hw.module @test_instance_exist_error() {
   // expected-error @+1 {{Symbol not found: @noexist.}}
@@ -371,6 +371,21 @@ hw.module @InvalidVerbatimExpr(out out: i32) {
   %0 = sv.verbatim.expr "MACRO" : () -> i32 {symbols=[@Foo]}
   hw.output %0 : i32
 }
+
+// -----
+
+sv.macro.decl @MACRO
+// expected-error @below {{inner symbol reference #hw.innerNameRef<@MacroDefInnerRef::@nonexistent> could not be found}}
+sv.macro.def @MACRO "{{0}}" ([#hw.innerNameRef<@MacroDefInnerRef::@nonexistent>])
+hw.module @MacroDefInnerRef() {
+  hw.output
+}
+
+// -----
+
+sv.macro.decl @MACRO
+// expected-error @below {{'sv.macro.def' op references nonexistent symbol 'Nonexistent'}}
+sv.macro.def @MACRO "{{0}}" ([@Nonexistent])
 
 // -----
 
