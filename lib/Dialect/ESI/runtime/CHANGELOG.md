@@ -5,11 +5,11 @@
 ### Fixed
 
 - **`esi-cosim`'s Verilator build now enables C++ coroutines**, with
-  `-fcoroutines` (GCC) or `/await:strict` (MSVC). Models which use timing
-  include Verilator's C++20 coroutines, which these compilers compile at C++17,
-  as `esi-cosim` builds, only with those flags; such models failed to compile.
-  Verilator 5.054 turns timing on for designs which merely contain, e.g., an
-  unused class with a `mailbox`.
+  `-fcoroutines` (GCC) or `/await:strict` (MSVC). Verilator implements timing
+  constructs with C++20 coroutines. `esi-cosim` builds models as C++17, where
+  GCC and MSVC support coroutines only with those flags, so models with timing
+  failed to compile. Verilator 5.054 enables timing more often than earlier
+  versions: an unused class with a `mailbox` is enough.
 
 ## 0.9.0
 
