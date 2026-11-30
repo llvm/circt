@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`esi-cosim`'s Verilator build now passes `-fcoroutines` to GCC.** Models
+  which use timing include Verilator's C++20 coroutines, which GCC compiles at
+  C++17, as `esi-cosim` builds, only with that flag; such models failed to
+  compile. Verilator 5.054 turns timing on for designs which merely contain,
+  e.g., an unused class with a `mailbox`.
+
 ## 0.9.0
 
 ### Breaking changes

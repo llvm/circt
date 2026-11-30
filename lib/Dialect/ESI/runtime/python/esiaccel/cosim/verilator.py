@@ -463,6 +463,13 @@ if(MSVC)
 else()
   set(VL_OPT_SLOW -O0)
   set(VL_OPT_GLOBAL -Os)
+  # Models which use timing include Verilator's C++20 coroutines, which GCC
+  # compiles at C++17 only with -fcoroutines. Verilator's own builds add it.
+  include(CheckCXXCompilerFlag)
+  check_cxx_compiler_flag(-fcoroutines VL_HAVE_FCOROUTINES)
+  if(VL_HAVE_FCOROUTINES)
+    add_compile_options(-fcoroutines)
+  endif()
 endif()
 
 find_package(Threads REQUIRED)
