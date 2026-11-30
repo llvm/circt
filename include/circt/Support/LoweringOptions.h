@@ -174,7 +174,7 @@ struct LoweringOptions {
     emitVarLogic,
     emitWire,
     emitNone,
-  } emitPortType = EmitPortType::emitNone;
+  } emitPortType = EmitPortType::emitVarLogic;
 
   /// If true, emit a comment wherever an instance wasn't printed, because
   /// it's emitted elsewhere as a bind.
