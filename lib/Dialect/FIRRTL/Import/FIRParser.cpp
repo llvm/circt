@@ -4940,6 +4940,7 @@ ParseResult FIRStmtParser::parseRegistryInsert() {
     return emitError(startTok.getLoc(),
                      "registry_insert requires a Registry handle");
   locationProcessor.setLoc(startTok.getLoc());
+  element = emitImplicitAnyRefCast(element, type.getElementType());
   if (element.getType() != type.getElementType())
     return emitError(startTok.getLoc(),
                      "registry_insert element type does not match registry "

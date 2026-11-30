@@ -2463,7 +2463,7 @@ circuit RegistryWrongElement:
     output value: Integer
     propassign value, Integer(1)
   public module RegistryWrongElement:
-    input items: Registry<AnyRef>
+    input items: Registry<Integer>
     object item of RegistryItem
     ; expected-error @+1 {{registry_insert element type does not match registry element type}}
     registry_insert items, item
@@ -2485,3 +2485,12 @@ circuit RegistryNotEmpty:
     output items: Registry<Integer>
     ; expected-error @+1 {{expected ')' in empty Registry expression}}
     propassign items, Registry<Integer>(Integer(1))
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryNonReferenceElement:
+  public module RegistryNonReferenceElement:
+    input items: Registry<AnyRef>
+    ; expected-error @+1 {{registry_insert element type does not match registry element type}}
+    registry_insert items, Integer(1)

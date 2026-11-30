@@ -1706,9 +1706,8 @@ void Emitter::emitExpression(Value value) {
           RegistryCreateOp, UnresolvedPathOp, GenericIntrinsicOp, CatPrimOp,
           UnsafeDomainCastOp, ObjectAnyRefCastOp, DomainAnyRefCastOp,
           UnknownValueOp, IntegerAndOp, IntegerOrOp, IntegerNotOp,
-          StringConcatOp, PropEqOp, ListLengthOp, ListContainsOp, OptionCreateOp,
-          OptionGetOrElseOp, BoolAndOp,
-          BoolOrOp, BoolXorOp,
+          StringConcatOp, PropEqOp, ListLengthOp, ListContainsOp,
+          OptionCreateOp, OptionGetOrElseOp, BoolAndOp, BoolOrOp, BoolXorOp,
           // Reference expressions
           RefSendOp, RefResolveOp, RefSubOp, RWProbeOp, RefCastOp,
           // Format String expressions
