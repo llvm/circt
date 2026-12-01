@@ -438,7 +438,9 @@ jobs:
           echo "Runner Image Version=${runner_image_version}"
           echo "image_version=${runner_image_version}" >> "$GITHUB_OUTPUT"
       - name: sccache
+        id: sccache
         if: steps.canonicalize.outputs.cmake_build_type == 'release'
+        continue-on-error: true
         uses: hendrikmuhs/ccache-action@d62db5f07c26379fc4b4e0916f098a92573c3b03 # v1.2.23
         with:
           key: ${{ inputs.runner }}-${{ steps.runner-image.outputs.image_version }}-${{ steps.canonicalize.outputs.cmake_c_compiler }}-${{ steps.canonicalize.outputs.cmake_build_type }}-${{ steps.canonicalize.outputs.build_shared_libs }}-${{ steps.canonicalize.outputs.llvm_enable_assertions }}-${{ steps.canonicalize.outputs.extra_cmake_hash }}
@@ -447,7 +449,7 @@ jobs:
           save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       - name: Configure sccache
         id: configure-sccache
-        if: steps.canonicalize.outputs.cmake_build_type == 'release'
+        if: steps.sccache.outcome == 'success'
         shell: bash
         run:
           echo enable_sccache="-DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache" >> $GITHUB_OUTPUT
