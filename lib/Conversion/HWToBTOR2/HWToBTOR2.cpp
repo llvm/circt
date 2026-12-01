@@ -850,8 +850,10 @@ public:
     // predicate)
     StringRef pred = stringifyICmpPredicate(op.getPredicate());
 
-    // Check for special cases where hw doesn't align with btor syntax
-    if (pred == "ne")
+    // Check for special cases where hw doesn't align with btor syntax.
+    if (pred == "ceq" || pred == "weq")
+      pred = "eq";
+    else if (pred == "ne" || pred == "cne" || pred == "wne")
       pred = "neq";
     else if (pred == "ule")
       pred = "ulte";
