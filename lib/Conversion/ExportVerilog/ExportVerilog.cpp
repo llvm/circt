@@ -1625,12 +1625,18 @@ static StringRef getVerilogDeclWord(Operation *op,
     // definition (e.g. struct packed {logic foo;}), so don't emit it again.
     // A var carrying `sv.no_automatic` (i.e. one that used to be an `sv.reg`)
     // keeps the regular declaration style even in a procedural region.
-    if (isProcedural && !stripAutomatic && !var->hasAttr("sv.no_automatic"))
+    if (isProcedural && !stripAutomatic && !var->hasAttr("sv.no_automatic")) {
+      // "automatic" values aren't allowed in disallowLocalVariables mode.
+      assert(!emitter.state.options.disallowLocalVariables &&
+             "automatic variables not allowed");
       return hasStructType(var.getElementType()) ? "automatic"
                                                  : "automatic logic";
+    }
 
     switch (emitter.state.options.varOpDeclStyle) {
     case circt::LoweringOptions::VarOpDeclStyle::VarLogic:
+      if (emitter.state.options.disallowLocalVariables)
+        return hasExplicitType ? "" : "logic";
       return hasExplicitType ? "var" : "var logic";
     case circt::LoweringOptions::VarOpDeclStyle::Logic:
       return hasExplicitType ? "" : "logic";
@@ -2383,8 +2389,7 @@ private:
 
   /// Emit braced list of values surrounded by `{` and `}`.
   void emitBracedList(ValueRange ops) {
-    return emitBracedList(
-        ops, [&]() { ps << "{"; }, [&]() { ps << "}"; });
+    return emitBracedList(ops, [&]() { ps << "{"; }, [&]() { ps << "}"; });
   }
 
   /// Print an APInt constant.
