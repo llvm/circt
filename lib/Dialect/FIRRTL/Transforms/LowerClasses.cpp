@@ -2436,15 +2436,20 @@ static void populateTypeConverter(TypeConverter &converter) {
       [convertOptionType](firrtl::OptionType type)
           -> std::optional<mlir::Type> { return convertOptionType(type); });
 
-  // Convert FIRRTL Registry type to OM Registry type.
-  converter.addConversion([](om::RegistryType type) { return type; });
+  // Convert FIRRTL and OM Registry types to OM Registry types.
+  auto convertRegistryType =
+      [&converter](auto type) -> std::optional<mlir::Type> {
+    auto elementType = converter.convertType(type.getElementType());
+    if (!elementType)
+      return {};
+    return om::RegistryType::get(elementType.getContext(), elementType);
+  };
   converter.addConversion(
-      [&converter](firrtl::RegistryType type) -> std::optional<Type> {
-        auto elementType = converter.convertType(type.getElementType());
-        if (!elementType)
-          return {};
-        return om::RegistryType::get(elementType.getContext(), elementType);
-      });
+      [convertRegistryType](om::RegistryType type)
+          -> std::optional<mlir::Type> { return convertRegistryType(type); });
+  converter.addConversion(
+      [convertRegistryType](firrtl::RegistryType type)
+          -> std::optional<mlir::Type> { return convertRegistryType(type); });
 
   // Convert FIRRTL Bool type to OM
   converter.addConversion(
