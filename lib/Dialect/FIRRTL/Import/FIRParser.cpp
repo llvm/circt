@@ -4910,12 +4910,14 @@ ParseResult FIRStmtParser::parseRegistryCreate() {
   StringRef id;
   PropertyType type;
   if (parseId(id, "expected registry name") ||
-      parseToken(FIRToken::colon, "expected ':' in registry") ||
-      parsePropertyType(type, "expected registry type") || parseOptionalInfo())
+      parseToken(FIRToken::colon, "expected ':' in registry"))
+    return failure();
+  auto typeLoc = getToken().getLoc();
+  if (parsePropertyType(type, "expected registry type") || parseOptionalInfo())
     return failure();
   auto registryType = dyn_cast<RegistryType>(type);
   if (!registryType)
-    return emitError(startTok.getLoc(), "registry requires a Registry type");
+    return emitError(typeLoc, "registry requires a Registry type");
   locationProcessor.setLoc(startTok.getLoc());
   auto result = RegistryCreateOp::create(builder, registryType);
   return moduleContext.addSymbolEntry(id, result.getResult(),
@@ -4928,6 +4930,7 @@ ParseResult FIRStmtParser::parseRegistryInsert() {
   if (auto isExpr = parseExpWithLeadingKeyword(startTok))
     return *isExpr;
   Value registry, element;
+  auto registryLoc = getToken().getLoc();
   if (parseExp(registry, "expected registry in 'registry_insert'") ||
       parseToken(FIRToken::comma, "expected ',' in 'registry_insert'") ||
       parseExp(element, "expected element in 'registry_insert'") ||
@@ -4935,8 +4938,7 @@ ParseResult FIRStmtParser::parseRegistryInsert() {
     return failure();
   auto type = dyn_cast<RegistryType>(registry.getType());
   if (!type)
-    return emitError(startTok.getLoc(),
-                     "registry_insert requires a Registry handle");
+    return emitError(registryLoc, "registry_insert requires a Registry type");
   locationProcessor.setLoc(startTok.getLoc());
   element = emitImplicitAnyRefCast(element, type.getElementType());
   if (element.getType() != type.getElementType())

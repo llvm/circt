@@ -2474,7 +2474,7 @@ FIRRTL version 7.0.0
 circuit RegistryWrongTarget:
   public module RegistryWrongTarget:
     input items: Integer
-    ; expected-error @+1 {{registry_insert requires a Registry handle}}
+    ; expected-error @+1 {{registry_insert requires a Registry type}}
     registry_insert items, Integer(1)
 
 ;// -----
