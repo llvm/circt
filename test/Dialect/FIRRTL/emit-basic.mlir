@@ -1278,4 +1278,14 @@ firrtl.circuit "Foo" {
     %w = firrtl.wire interesting_name : !firrtl.string
     firrtl.propassign %w, %str : !firrtl.string
   }
+
+  // CHECK-LABEL: module Registries :
+  firrtl.module @Registries() {
+    // CHECK: registry [[REGISTRY:_registry[0-9_]*]] : Registry<Integer>
+    %registry = firrtl.registry.create : !firrtl.registry<integer>
+    %one = firrtl.integer 1
+    // CHECK: registry_insert [[REGISTRY]], Integer(1)
+    firrtl.registry.insert %registry, %one : !firrtl.registry<integer>
+  }
+
 }

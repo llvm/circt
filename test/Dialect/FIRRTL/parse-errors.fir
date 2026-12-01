@@ -2437,3 +2437,67 @@ circuit PropertyAssertNonStringMessage:
   public module PropertyAssertNonStringMessage:
     ; expected-error @below {{propassert message must be a string type}}
     propassert Bool(true), Integer(42)
+
+;// -----
+
+FIRRTL version 6.0.0
+circuit RegistryInsertOldVersion:
+  public module RegistryInsertOldVersion:
+    ; expected-error @+1 {{Registries are a FIRRTL 7.0.0+ feature}}
+    registry_insert Integer(1), Integer(2)
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryMissingComma:
+  public module RegistryMissingComma:
+    input items: Registry<Integer>
+    ; expected-error @+1 {{expected ',' in 'registry_insert'}}
+    registry_insert items Integer(1)
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryWrongElement:
+  class RegistryItem:
+    output value: Integer
+    propassign value, Integer(1)
+  public module RegistryWrongElement:
+    input items: Registry<Integer>
+    object item of RegistryItem
+    ; expected-error @+1 {{registry_insert element type does not match registry element type}}
+    registry_insert items, item
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryWrongTarget:
+  public module RegistryWrongTarget:
+    input items: Integer
+    ; expected-error @+1 {{registry_insert requires a Registry type}}
+    registry_insert items, Integer(1)
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryWrongType:
+  public module RegistryWrongType:
+    ; expected-error @+1 {{registry requires a Registry type}}
+    registry items : Integer
+
+;// -----
+
+FIRRTL version 6.0.0
+circuit RegistryCreateOldVersion:
+  public module RegistryCreateOldVersion:
+    ; expected-error @+1 {{Registries are a FIRRTL 7.0.0+ feature}}
+    registry items : Registry<Integer>
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryNonReferenceElement:
+  public module RegistryNonReferenceElement:
+    input items: Registry<AnyRef>
+    ; expected-error @+1 {{registry_insert element type does not match registry element type}}
+    registry_insert items, Integer(1)
