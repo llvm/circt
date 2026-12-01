@@ -700,7 +700,7 @@ def ResolveTraces : Pass<"firrtl-resolve-traces", "firrtl::CircuitOp"> {
   let dependentDialects = ["emit::EmitDialect", "sv::SVDialect"];
 }
 
-def InnerSymbolDCE : Pass<"firrtl-inner-symbol-dce", "mlir::ModuleOp"> {
+def InnerSymbolDCE : Pass<"firrtl-inner-symbol-dce", "firrtl::CircuitOp"> {
   let summary = "Eliminate dead inner symbols";
   let description = [{
     This pass deletes all inner symbols which have no uses. This is necessary to
