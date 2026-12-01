@@ -884,7 +884,7 @@ void Emitter::emitFormalLike(Operation *op, StringRef keyword,
 /// example, subfields are always inlined.
 static bool isEmittedInline(Operation *op) {
   // FIRRTL expressions are statically classified as always inlineable.
-  // InvalidValueOp is handled specially.
+  // InvalidValueOp never is inlined, and is handled specially.
   // GenericIntrinsicOp is inlined if has exactly one use (only emit once)
   // that is not emitted inline.  This is to ensure it is emitted inline
   // in common cases, but only inspect one level deep.
@@ -1238,7 +1238,8 @@ void Emitter::emitStatement(ConnectOp op) {
   } else {
     auto emitLHS = [&]() { emitExpression(op.getDest()); };
     if (op.getSrc().getDefiningOp<InvalidValueOp>()) {
-      emitAssignLike(emitLHS, [&]() { ps << "invalid"; }, PPExtString("is"));
+      emitAssignLike(
+          emitLHS, [&]() { ps << "invalid"; }, PPExtString("is"));
     } else {
       emitAssignLike(
           emitLHS, [&]() { emitExpression(op.getSrc()); }, PPExtString("<="));
@@ -1264,7 +1265,8 @@ void Emitter::emitStatement(MatchingConnectOp op) {
   } else {
     auto emitLHS = [&]() { emitExpression(op.getDest()); };
     if (op.getSrc().getDefiningOp<InvalidValueOp>()) {
-      emitAssignLike(emitLHS, [&]() { ps << "invalid"; }, PPExtString("is"));
+      emitAssignLike(
+          emitLHS, [&]() { ps << "invalid"; }, PPExtString("is"));
     } else {
       emitAssignLike(
           emitLHS, [&]() { emitExpression(op.getSrc()); }, PPExtString("<="));

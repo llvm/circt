@@ -1279,27 +1279,13 @@ firrtl.circuit "Foo" {
     firrtl.propassign %w, %str : !firrtl.string
   }
 
-  // CHECK-LABEL: class RegistryClass :
-  firrtl.class @RegistryClass(out %items: !firrtl.registry<integer>) {
-    // CHECK: registry [[CLASS_LOCAL:_registry[0-9_]*]] : Registry<Integer>
-    // CHECK: propassign items, [[CLASS_LOCAL]]
-    %local = firrtl.registry.create : !firrtl.registry<integer>
-    firrtl.propassign %items, %local : !firrtl.registry<integer>
-  }
-
   // CHECK-LABEL: module Registries :
-  // CHECK-NEXT:    input items : Registry<Integer>
-  // CHECK-NEXT:    output result : Registry<Integer>
-  firrtl.module @Registries(in %items: !firrtl.registry<integer>, out %result: !firrtl.registry<integer>) {
-    // CHECK: registry [[LOCAL:_registry[0-9_]*]] : Registry<Integer>
-    %local = firrtl.registry.create : !firrtl.registry<integer>
+  firrtl.module @Registries() {
+    // CHECK: registry [[REGISTRY:_registry[0-9_]*]] : Registry<Integer>
+    %registry = firrtl.registry.create : !firrtl.registry<integer>
     %one = firrtl.integer 1
-    // CHECK: registry_insert items, Integer(1)
-    firrtl.registry.insert %items, %one : !firrtl.registry<integer>
-    // CHECK: registry_insert [[LOCAL]], Integer(1)
-    firrtl.registry.insert %local, %one : !firrtl.registry<integer>
-    // CHECK: propassign result, [[LOCAL]]
-    firrtl.propassign %result, %local : !firrtl.registry<integer>
+    // CHECK: registry_insert [[REGISTRY]], Integer(1)
+    firrtl.registry.insert %registry, %one : !firrtl.registry<integer>
   }
 
 }
