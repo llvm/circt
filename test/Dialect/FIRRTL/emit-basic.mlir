@@ -1289,9 +1289,9 @@ firrtl.circuit "Foo" {
     %local = firrtl.registry.create : !firrtl.registry<integer>
     %one = firrtl.integer 1
     // CHECK: registry_insert items, Integer(1)
-    firrtl.registry.insert %items, %one : !firrtl.registry<integer>, !firrtl.integer
+    firrtl.registry.insert %items, %one : !firrtl.registry<integer>
     // CHECK: registry_insert [[LOCAL]], Integer(1)
-    firrtl.registry.insert %local, %one : !firrtl.registry<integer>, !firrtl.integer
+    firrtl.registry.insert %local, %one : !firrtl.registry<integer>
     // CHECK: propassign result, [[LOCAL]]
     firrtl.propassign %result, %local : !firrtl.registry<integer>
   }

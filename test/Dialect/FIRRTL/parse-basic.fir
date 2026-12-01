@@ -2721,8 +2721,8 @@ circuit RegistryType:
     ; CHECK: firrtl.registry.insert %objects, %ref
     registry_insert objects, ref
     ; CHECK: [[OBJECT_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Item()>
-    ; CHECK-NEXT: firrtl.registry.insert %objects, [[OBJECT_REF]] : !firrtl.registry<anyref>, !firrtl.anyref
+    ; CHECK-NEXT: firrtl.registry.insert %objects, [[OBJECT_REF]] : !firrtl.registry<anyref>
     registry_insert objects, obj
     ; CHECK-NEXT: [[DOMAIN_REF:%.+]] = firrtl.domain.anyref_cast %domain
-    ; CHECK-NEXT: firrtl.registry.insert %objects, [[DOMAIN_REF]] : !firrtl.registry<anyref>, !firrtl.anyref
+    ; CHECK-NEXT: firrtl.registry.insert %objects, [[DOMAIN_REF]] : !firrtl.registry<anyref>
     registry_insert objects, domain
