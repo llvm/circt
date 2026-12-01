@@ -75,7 +75,7 @@ void testExportVerilog(MlirContext ctx) {
 
   // CHECK:      module ExportTestSimpleModule(  // -:2:3
   // CHECK-NEXT:   input  var logic [31:0] in_1,   // -:2:44
-  // CHECK-NEXT:                 in_2,   // -:3:44
+  // CHECK-NEXT:                           in_2,   // -:3:44
   // CHECK-NEXT:   output var logic [31:0] out     // -:4:45
   // CHECK-NEXT: );
   // CHECK-EMPTY:
@@ -86,7 +86,7 @@ void testExportVerilog(MlirContext ctx) {
 
   // CHECK:      module ExportTestSimpleModule(  // -:2:3
   // CHECK-NEXT:   input  var logic [31:0] in_1,   // -:2:44
-  // CHECK-NEXT:                 in_2,   // -:3:44
+  // CHECK-NEXT:                           in_2,   // -:3:44
   // CHECK-NEXT:   output var logic [31:0] out     // -:4:45
   // CHECK-NEXT: );
   // CHECK-EMPTY:

@@ -519,9 +519,9 @@ hw.module @reg_0(in %in4: i4, in %in8: i8, in %in8_2: i8, out a: i8, out b: i8) 
   // CHECK-LABEL: module reg_0(
   // CHECK-NEXT:   input  var logic [3:0] in4, //
   // CHECK-NEXT:   input  var logic [7:0] in8, //
-  // CHECK-NEXT:                in8_2, //
+  // CHECK-NEXT:                               in8_2, //
   // CHECK-NEXT:   output var logic [7:0] a, //
-  // CHECK-NEXT:                b //
+  // CHECK-NEXT:                             b //
   // CHECK-NEXT:  );
 
   // CHECK-EMPTY:
@@ -1440,9 +1440,9 @@ hw.module.extern @extInst(in %_h: i1, in %_i: i1, in %_j: i1, in %_k: i1, in %_z
 
 // CHECK-LABEL: module extInst2
 // CHECK-NEXT:     input var logic                signed_0,
-// CHECK-NEXT:                          _i,
-// CHECK-NEXT:                          _j,
-// CHECK-NEXT:                          _k
+// CHECK-NEXT:                                    _i,
+// CHECK-NEXT:                                    _j,
+// CHECK-NEXT:                                    _k
 hw.module @extInst2(in %signed: i1, in %_i: i1, in %_j: i1, in %_k: i1, in %_z :i0) {}
 
 // CHECK-LABEL: module zeroWidthArrayIndex
@@ -1840,15 +1840,15 @@ sv.func @recurse_add(in %n : i32, out out : i32 {sv.func.explicitly_returned}) {
 
 // CHECK-LABEL: import "DPI-C" context linkage_name = function void function_declare1(
 // CHECK-NEXT:    input var bit [1:0] in_0,
-// CHECK-NEXT:                    out_0,
-// CHECK-NEXT:                    in_1,
+// CHECK-NEXT:                        out_0,
+// CHECK-NEXT:                        in_1,
 // CHECK-NEXT:    output var bit      out_1
 // CHECK-NEXT: );
 sv.func.dpi.import linkage "linkage_name" @function_declare1
 
 // CHECK-LABEL: import "DPI-C" context function bit function_declare2(
 // CHECK-NEXT:    input var bit [1:0] in_0,
-// CHECK-NEXT:                    in_1
+// CHECK-NEXT:                        in_1
 // CHECK-NEXT: );
 sv.func.dpi.import @function_declare2
 

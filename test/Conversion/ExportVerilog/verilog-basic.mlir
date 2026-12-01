@@ -4,7 +4,7 @@ sv.macro.decl @SYNTHESIS
 
 // CHECK-LABEL: module inputs_only(
 // CHECK-NEXT:   input var logic a,{{.*}}
-// CHECK-NEXT:         b
+// CHECK-NEXT:                   b
 // CHECK-NEXT:  );
 hw.module @inputs_only(in %a: i1, in %b: i1) {
   hw.output
@@ -20,16 +20,16 @@ hw.module @no_ports() {
 // CHECK-NEXT:    input  var logic [3:0]  in4,
 // CHECK-NEXT:    input  var logic        clock,
 // CHECK-NEXT:    output var logic        out1a,
-// CHECK-NEXT:                  out1b,
-// CHECK-NEXT:                  out1c,
-// CHECK-NEXT:                  out1d,
-// CHECK-NEXT:                  out1e,
-// CHECK-NEXT:                  out1f,
-// CHECK-NEXT:                  out1g,
+// CHECK-NEXT:                            out1b,
+// CHECK-NEXT:                            out1c,
+// CHECK-NEXT:                            out1d,
+// CHECK-NEXT:                            out1e,
+// CHECK-NEXT:                            out1f,
+// CHECK-NEXT:                            out1g,
 // CHECK-NEXT:    output var logic [3:0]  out4,
-// CHECK-NEXT:                  out4s,
+// CHECK-NEXT:                            out4s,
 // CHECK-NEXT:    output var logic [15:0] out16,
-// CHECK-NEXT:                  out16s,
+// CHECK-NEXT:                            out16s,
 // CHECK-NEXT:    output var logic [16:0] sext17,
 // CHECK-NEXT:    output var logic [1:0]  orvout,
 // CHECK-NEXT:    output var logic [7:0]  out_reverse,
@@ -750,8 +750,8 @@ hw.module @rename_port(in %r: i1 {hw.verilogName = "w"}) {
 hw.module @bind_rename_port(in %.io_req_ready.output: i1, in %reset: i1 { hw.verilogName = "resetSignalName" }, in %clock: i1) {
   // CHECK-LABEL: module bind_rename_port
   // CHECK-NEXT: input var logic _io_req_ready_output,
-  // CHECK-NEXT:       resetSignalName,
-  // CHECK-NEXT:       clock
+  // CHECK-NEXT:                 resetSignalName,
+  // CHECK-NEXT:                 clock
   hw.output
 }
 

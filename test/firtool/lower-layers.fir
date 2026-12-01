@@ -137,7 +137,7 @@ circuit TestHarness:
 
   ; CHECK: module TestHarness(
   ; CHECK:   input         var logic clock,
-  ; CHECK:                 reset,
+  ; CHECK:                           reset,
   ; CHECK:   input  var logic [31:0] a,
   ; CHECK:   output var logic [31:0] b
   ; CHECK: );

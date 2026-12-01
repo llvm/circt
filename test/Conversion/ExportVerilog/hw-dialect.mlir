@@ -110,46 +110,46 @@ hw.module @TESTSIMPLE(in %a: i4, in %b: i4, in %c: i2, in %cond: i1,
 // CHECK-LABEL: (* svAttr *)
 // CHECK-NEXT: module TESTSIMPLE(
 // CHECK-NEXT:      input  var logic [3:0]                                              a,
-// CHECK-NEXT:                                                                b,
+// CHECK-NEXT:                                                                          b,
 // CHECK-NEXT:      input  var logic [1:0]                                              c,
 // CHECK-NEXT:      input  var logic                                                    cond,
 // CHECK-NEXT:      input  var logic [11:0][9:0][3:0]                                   array2d,
 // CHECK-NEXT:      input  var logic [7:0]                                              uarray[0:15],
-// CHECK-NEXT:                                                                postUArray,
+// CHECK-NEXT:                                                                          postUArray,
 // CHECK-NEXT:      input  struct packed {logic [1:0] foo; logic [3:0] bar; } structA,
 // CHECK-NEXT:      input  struct packed {logic [1:0] foo; }[4:0]             arrOfStructA,
 // CHECK-NEXT:      input  var logic [0:0]                                              array1,
 // CHECK-NEXT:      output var logic [3:0]                                              r0,
-// CHECK-NEXT:                                                                r2,
-// CHECK-NEXT:                                                                r4,
-// CHECK-NEXT:                                                                r6,
-// CHECK-NEXT:                                                                r7,
-// CHECK-NEXT:                                                                r8,
-// CHECK-NEXT:                                                                r9,
-// CHECK-NEXT:                                                                r10,
-// CHECK-NEXT:                                                                r11,
-// CHECK-NEXT:                                                                r12,
-// CHECK-NEXT:                                                                r13,
-// CHECK-NEXT:                                                                r14,
-// CHECK-NEXT:                                                                r15,
+// CHECK-NEXT:                                                                          r2,
+// CHECK-NEXT:                                                                          r4,
+// CHECK-NEXT:                                                                          r6,
+// CHECK-NEXT:                                                                          r7,
+// CHECK-NEXT:                                                                          r8,
+// CHECK-NEXT:                                                                          r9,
+// CHECK-NEXT:                                                                          r10,
+// CHECK-NEXT:                                                                          r11,
+// CHECK-NEXT:                                                                          r12,
+// CHECK-NEXT:                                                                          r13,
+// CHECK-NEXT:                                                                          r14,
+// CHECK-NEXT:                                                                          r15,
 // CHECK-NEXT:      output var logic                                                    r16,
-// CHECK-NEXT:                                                                r17,
-// CHECK-NEXT:                                                                r18,
-// CHECK-NEXT:                                                                r19,
-// CHECK-NEXT:                                                                r20,
-// CHECK-NEXT:                                                                r21,
-// CHECK-NEXT:                                                                r22,
-// CHECK-NEXT:                                                                r23,
-// CHECK-NEXT:                                                                r24,
-// CHECK-NEXT:                                                                r25,
-// CHECK-NEXT:                                                                r26,
-// CHECK-NEXT:                                                                r27,
-// CHECK-NEXT:                                                                r28,
+// CHECK-NEXT:                                                                          r17,
+// CHECK-NEXT:                                                                          r18,
+// CHECK-NEXT:                                                                          r19,
+// CHECK-NEXT:                                                                          r20,
+// CHECK-NEXT:                                                                          r21,
+// CHECK-NEXT:                                                                          r22,
+// CHECK-NEXT:                                                                          r23,
+// CHECK-NEXT:                                                                          r24,
+// CHECK-NEXT:                                                                          r25,
+// CHECK-NEXT:                                                                          r26,
+// CHECK-NEXT:                                                                          r27,
+// CHECK-NEXT:                                                                          r28,
 // CHECK-NEXT:      output var logic [11:0]                                             r29,
 // CHECK-NEXT:      output var logic [1:0]                                              r30,
 // CHECK-NEXT:      output var logic [8:0]                                              r31,
 // CHECK-NEXT:      output var logic [3:0]                                              r33,
-// CHECK-NEXT:                                                                r34,
+// CHECK-NEXT:                                                                          r34,
 // CHECK-NEXT:      output var logic [2:0][3:0]                                         r35,
 // CHECK-NEXT:      output var logic [5:0][3:0]                                         r36,
 // CHECK-NEXT:      output var logic [3:0]                                              r37,
@@ -237,7 +237,7 @@ hw.module @B(in %a: i1, out b: i1, out c: i1) {
 // CHECK-LABEL: module B(
 // CHECK-NEXT:   input  var logic a, //
 // CHECK-NEXT:   output var logic b, //
-// CHECK-NEXT:          c //
+// CHECK-NEXT:                       c //
 // CHECK-NEXT:  );
 // CHECK-EMPTY:
 // CHECK-NEXT:   assign b = a | a;
@@ -250,7 +250,7 @@ hw.module @A(in %d: i1, in %e: i1, out f: i1) {
 }
 // CHECK-LABEL: module A(
 // CHECK-NEXT:  input  var logic d,
-// CHECK-NEXT:         e,
+// CHECK-NEXT:                   e,
 // CHECK-NEXT:  output var logic f
 // CHECK-NEXT:  );
 // CHECK-EMPTY:
@@ -263,7 +263,7 @@ hw.module @AAA(in %d: i1, in %e: i1, out f: i1) {
 }
 // CHECK-LABEL: module AAA(
 // CHECK-NEXT:  input  var logic d,
-// CHECK-NEXT:         e,
+// CHECK-NEXT:                   e,
 // CHECK-NEXT:  output var logic f
 // CHECK-NEXT:  );
 // CHECK-EMPTY:
@@ -294,13 +294,13 @@ hw.module @AB(in %w: i1, in %x: i1, in %i2: i2, in %i3: i0, out y: i1, out z: i1
 }
 // CHECK-LABEL: module AB(
 // CHECK-NEXT:      input  var logic                w,
-// CHECK-NEXT:                            x,
+// CHECK-NEXT:                                      x,
 // CHECK-NEXT:      input  var logic [1:0]          i2,
 // CHECK-NEXT:   // input  var logic /*Zero Width*/ i3,
 // CHECK-NEXT:      output var logic                y,
-// CHECK-NEXT:                            z,
-// CHECK-NEXT:                            p,
-// CHECK-NEXT:                            p2
+// CHECK-NEXT:                                      z,
+// CHECK-NEXT:                                      p,
+// CHECK-NEXT:                                      p2
 // CHECK-NEXT:   );
 // CHECK-EMPTY:
 // CHECK-NEXT:   wire _b1_b;
@@ -383,7 +383,7 @@ hw.module @wires(in %in4: i4, in %in8: i8, out a: i4, out b: i8, out c: i8) {
   // CHECK-NEXT:   input  var logic [7:0] in8, //
   // CHECK-NEXT:   output var logic [3:0] a, //
   // CHECK-NEXT:   output var logic [7:0] b, //
-  // CHECK-NEXT:                c //
+  // CHECK-NEXT:                             c //
   // CHECK-NEXT:  );
 
   // CHECK-EMPTY:
@@ -580,7 +580,7 @@ hw.module @TestZeroStructInstance(in %structZero: !hw.struct<>, in %structZeroNe
 // CHECK-NEXT:   // input  var logic /*Zero Width*/ arg0,
 // CHECK-NEXT:      input  var logic [0:0][31:0]    arg1,
 // CHECK-NEXT:      output var logic [31:0]         out,
-// CHECK-NEXT:                            out1
+// CHECK-NEXT:                                      out1
 // CHECK-NEXT:   // output var logic /*Zero Width*/ out2
 // CHECK-NEXT:  );
 
@@ -663,9 +663,9 @@ hw.module @longvariadic(in %a: i8, out b: i8) {
 // Can't depend on left associativeness since ops can have args with different sizes
 // CHECK-LABEL: module eqIssue(
 // CHECK-NEXT: input  var logic [8:0] a,
-// CHECK-NEXT:              c,
+// CHECK-NEXT:                        c,
 // CHECK-NEXT: input  var logic [3:0] d,
-// CHECK-NEXT:              e,
+// CHECK-NEXT:                        e,
 // CHECK-NEXT: output var logic       r
 // CHECK-NEXT: );
 // CHECK-EMPTY:
@@ -1088,7 +1088,7 @@ hw.module @renameKeyword(in %a: !hw.struct<repeat: i1, repeat_0: i1>, out r1: !h
 // CHECK-LABEL: useRenamedStruct(
 // CHECK-NEXT:  inout  struct packed {logic repeat_0; logic repeat_0_0; } a,
 // CHECK-NEXT:  output var logic                                                    r1,
-// CHECK-NEXT:                                                            r2,
+// CHECK-NEXT:                                                                      r2,
 // CHECK-NEXT:  output struct packed {logic repeat_0; logic repeat_0_0; } r3,
 // CHECK-NEXT:                                                            r4
 // CHECK-NEXT:  );

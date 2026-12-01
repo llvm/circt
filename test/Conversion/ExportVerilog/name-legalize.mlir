@@ -14,7 +14,7 @@ hw.module @namechange(in %casex: i4, out if: i4) {
 
 // CHECK-LABEL: module moduleInstEscNameModExt
 // CHECK-NEXT:  input  var logic [3:0] a,
-// CHECK-NEXT:               b,
+// CHECK-NEXT:                         b,
 // CHECK-NEXT:  output var logic [4:0] y
 // CHECK-NEXT: );
 hw.module @moduleInstEscNameModExt(in %a: i4, in %b: i4, out y: i5) {
@@ -131,7 +131,7 @@ hw.module @reg(in %inout: i1, out output: i1) {
 // https://github.com/llvm/circt/issues/525
 // CHECK-LABEL: module issue525(
 // CHECK-NEXT:    input  var logic [1:0] struct_0,
-// CHECK-NEXT:                 else_0,
+// CHECK-NEXT:                           else_0,
 // CHECK-NEXT:    output var logic [1:0] casex_0
 // CHECK-NEXT:  );
 hw.module @issue525(in %struct: i2, in %else: i2, out casex: i2) {
