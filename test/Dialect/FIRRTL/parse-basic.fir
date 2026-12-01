@@ -2719,7 +2719,6 @@ circuit RegistryType:
   public module RegistryType:
     input ref: AnyRef
     input obj: Inst<Item>
-    input domain: Domain of RegistryDomain
     output objects: Registry<AnyRef>
     ; CHECK: [[ITEMS:%.+]] = firrtl.registry.create : !firrtl.registry<anyref>
     ; CHECK: firrtl.propassign %objects, [[ITEMS]] : !firrtl.registry<anyref>
@@ -2730,6 +2729,3 @@ circuit RegistryType:
     ; CHECK: [[OBJECT_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Item(out items: !firrtl.registry<integer>)>
     ; CHECK-NEXT: firrtl.registry.insert %objects, [[OBJECT_REF]] : !firrtl.registry<anyref>
     registry_insert objects, obj
-    ; CHECK-NEXT: [[DOMAIN_REF:%.+]] = firrtl.domain.anyref_cast %domain
-    ; CHECK-NEXT: firrtl.registry.insert %objects, [[DOMAIN_REF]] : !firrtl.registry<anyref>
-    registry_insert objects, domain
