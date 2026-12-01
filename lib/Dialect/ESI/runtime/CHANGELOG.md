@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- **Cosim no longer drops bits of host-to-device messages under Questa.**
+  `Cosim_Endpoint_FromHost` copied the last byte of a message whose width
+  isn't a multiple of 8 out of the DPI call's buffer with a continuous
+  assignment, which Questa didn't always update. Such messages lost their top
+  bits: a 4-bit argument arrived as 0, and MMIO writes became reads. The
+  endpoint now packs each message in the clocked block which receives it.
 - **`esi-cosim`'s Verilator build now enables C++ coroutines**, with
   `-fcoroutines` (GCC) or `/await:strict` (MSVC). Verilator implements timing
   constructs with C++20 coroutines. `esi-cosim` builds models as C++17, where
