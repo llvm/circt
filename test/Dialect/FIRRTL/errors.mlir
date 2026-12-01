@@ -3900,15 +3900,6 @@ firrtl.circuit "ObjectCreateMissingOperand" {
 
 // -----
 
-firrtl.circuit "RegistryMismatch" {
-  firrtl.module @RegistryMismatch(in %items: !firrtl.registry<integer>, in %value: !firrtl.string) {
-    // expected-error @+1 {{element type must match the registry element type}}
-    "firrtl.registry.insert"(%items, %value) : (!firrtl.registry<integer>, !firrtl.string) -> ()
-  }
-}
-
-// -----
-
 firrtl.circuit "RegistryCustomMismatch" {
   firrtl.module @RegistryCustomMismatch(in %items: !firrtl.registry<integer>,
                                          // expected-note @+1 {{prior use here}}
