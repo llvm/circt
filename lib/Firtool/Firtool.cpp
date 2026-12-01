@@ -219,7 +219,7 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
     pm.nest<firrtl::CircuitOp>().addPass(firrtl::createIMConstProp());
     pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
         createSimpleCanonicalizerPass());
-    pm.addPass(firrtl::createIMDeadCodeElim());
+    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createIMDeadCodeElim());
     if (opt.shouldInlineInputOnlyModules()) {
       pm.nest<firrtl::CircuitOp>().addPass(
           firrtl::createAnnotateInputOnlyModules());
