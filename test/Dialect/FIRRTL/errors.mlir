@@ -3900,6 +3900,17 @@ firrtl.circuit "ObjectCreateMissingOperand" {
 
 // -----
 
+firrtl.circuit "RegistryCustomMismatch" {
+  firrtl.module @RegistryCustomMismatch(in %items: !firrtl.registry<integer>,
+                                         // expected-note @+1 {{prior use here}}
+                                         in %value: !firrtl.string) {
+    // expected-error @+1 {{use of value '%value' expects different type than prior uses: '!firrtl.integer' vs '!firrtl.string'}}
+    firrtl.registry.insert %items, %value : !firrtl.registry<integer>
+  }
+}
+
+// -----
+
 firrtl.circuit "ObjectCreateWrongType" {
   firrtl.extclass @Class(in str: !firrtl.string)
   firrtl.module @ObjectCreateWrongType(in %int: !firrtl.integer) {

@@ -269,15 +269,15 @@ public:
         .template Case<AttachOp, ConnectOp, MatchingConnectOp, RefDefineOp,
                        DomainDefineOp, ForceOp, PrintFOp, FPrintFOp, FFlushOp,
                        SkipOp, StopOp, WhenOp, AssertOp, AssumeOp, CoverOp,
-                       PropAssignOp, RefForceOp, RefForceInitialOp,
-                       RefReleaseOp, RefReleaseInitialOp, FPGAProbeIntrinsicOp,
-                       VerifAssertIntrinsicOp, VerifAssumeIntrinsicOp,
-                       UnclockedAssumeIntrinsicOp, VerifCoverIntrinsicOp,
-                       VerifRequireIntrinsicOp, VerifEnsureIntrinsicOp,
-                       LayerBlockOp, MatchOp, ViewIntrinsicOp, BindOp>(
-            [&](auto opNode) -> ResultType {
-              return thisCast->visitStmt(opNode, args...);
-            })
+                       PropAssignOp, RegistryInsertOp, RefForceOp,
+                       RefForceInitialOp, RefReleaseOp, RefReleaseInitialOp,
+                       FPGAProbeIntrinsicOp, VerifAssertIntrinsicOp,
+                       VerifAssumeIntrinsicOp, UnclockedAssumeIntrinsicOp,
+                       VerifCoverIntrinsicOp, VerifRequireIntrinsicOp,
+                       VerifEnsureIntrinsicOp, LayerBlockOp, MatchOp,
+                       ViewIntrinsicOp, BindOp>([&](auto opNode) -> ResultType {
+          return thisCast->visitStmt(opNode, args...);
+        })
         .Default([&](auto expr) -> ResultType {
           return thisCast->visitInvalidStmt(op, args...);
         });
@@ -316,6 +316,7 @@ public:
   HANDLE(AssumeOp);
   HANDLE(CoverOp);
   HANDLE(PropAssignOp);
+  HANDLE(RegistryInsertOp);
   HANDLE(RefForceOp);
   HANDLE(RefForceInitialOp);
   HANDLE(RefReleaseOp);
@@ -345,7 +346,7 @@ public:
     return TypeSwitch<Operation *, ResultType>(op)
         .template Case<InstanceOp, InstanceChoiceOp, ObjectOp, ObjectCreateOp,
                        MemOp, NodeOp, RegOp, RegResetOp, WireOp, VerbatimWireOp,
-                       ContractOp, DomainCreateOp>(
+                       ContractOp, DomainCreateOp, RegistryCreateOp>(
             [&](auto opNode) -> ResultType {
               return thisCast->visitDecl(opNode, args...);
             })
@@ -383,6 +384,7 @@ public:
   HANDLE(VerbatimWireOp);
   HANDLE(ContractOp);
   HANDLE(DomainCreateOp);
+  HANDLE(RegistryCreateOp);
 #undef HANDLE
 };
 
