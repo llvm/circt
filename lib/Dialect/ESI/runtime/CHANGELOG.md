@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`esi-cosim`'s Verilator build now enables C++ coroutines**, with
+  `-fcoroutines` (GCC) or `/await:strict` (MSVC). Verilator implements timing
+  constructs with C++20 coroutines. `esi-cosim` builds models as C++17, where
+  GCC and MSVC support coroutines only with those flags, so models with timing
+  failed to compile. Verilator 5.054 enables timing more often than earlier
+  versions: an unused class with a `mailbox` is enough.
+
+## 0.9.0
+
 ### Breaking changes
 
 - **Cosim protocol v4: backpressure.** Cosim channels now apply credit-based
@@ -42,14 +53,57 @@
 
 ### Added
 
-- **Non-blocking segmented writes.** `WriteChannelPort` gains a virtual
+- **Cosim write ports implement callback mode natively.** In callback mode, a
+  cosim write port calls the data fetch callback on the cosim client's
+  transport thread whenever the channel is below its in-flight limit (e.g. as
+  the simulation consumes frames) and the application may have data, and sends
+  each message immediately. So it needs no `poll()`, never holds a fetched
+  message, and `notifyAsyncDataAvailable()` doesn't block. It's built on
+  `RpcClient::connectServerSender()`, the client's equivalent of a write
+  port's callback mode, which fetches a message's frames whenever a
+  server-bound channel has room and its data source may have data.
+- **`SegmentedMessageData::asMessageData(scratch)`** returns the message
+  itself if it is already a `MessageData`, otherwise flattens it into
+  `scratch`. It replaces the internal `detail::getMessageDataRef()` helper.
+  The default segmented `WriteChannelPort::write()` and `tryWrite()` use it,
+  so they no longer copy messages which are already a `MessageData`, and
+  `MessageData` gained (noexcept) move operations.
+- **Non-blocking segmented writes.** `WriteChannelPort` gains
   `bool tryWrite(std::unique_ptr<SegmentedMessageData> &msg)` and
   `TypedWritePort<T>` gains `bool tryWrite(std::unique_ptr<T> &data)`. They
   take ownership of the message (leaving the pointer null) only when they
   return true; on false the caller keeps the message and can retry. The
-  default implementation flattens the message and calls the existing
-  `tryWrite(const MessageData &)`; backends may override it for
-  scatter-gather support.
+  default implementation flattens the message and writes it like
+  `tryWrite(const MessageData &)`.
+- **Segmented write backend hooks.** The segmented `WriteChannelPort::write()`
+  and `tryWrite()` are no longer virtual: backends override the new
+  `writeSegmentedImpl()` and `tryWriteSegmentedImpl()` hooks instead (e.g. for
+  scatter-gather support), so the public methods can enforce the port's mode.
+- **Callback mode for `WriteChannelPort`.** Mirroring `ReadChannelPort`,
+  connecting a write port with callbacks (`connect(DataFetchCallback,
+  WriteErrorCallback, options)`) puts it in callback mode, in which the port
+  pulls messages from the application: it calls the fetch callback whenever it
+  can accept a message, and the callback returns the next `SegmentedMessageData`
+  or nullptr if it has none. After nullptr, the port doesn't call it again until
+  `notifyAsyncDataAvailable()` (which throws unless the port is in callback
+  mode). `write()`/`tryWrite()`/`flush()` throw in callback mode. `connect()`
+  and `notifyAsyncDataAvailable()` are virtual, so backends may replace the
+  default implementation, which is only allocated while in use. The default
+  writes fetched messages with the segmented `tryWrite()` (so backends which
+  override that for scatter-gather support avoid flattening), immediately on the
+  notifying thread unless another thread is already writing. Under backpressure
+  it holds the one message the backend didn't accept and retries it from
+  `poll()` (e.g. the accelerator service thread via `addPoll()`), so messages
+  are never queued in the runtime. Each call writes at most
+  `kMaxAsyncWritesPerCall` messages, leaving the rest for `poll()`. Write errors
+  (and exceptions from the fetch callback) are reported to the error callback;
+  exceptions it throws propagate out of `notifyAsyncDataAvailable()` or
+  `poll()`. A fetched message which hasn't been written when the port is
+  disconnected or destroyed is dropped. Connecting in callback mode throws if a
+  windowed message written in sync mode still has unsent frames.
+  `TypedWritePort` gained matching `connect()` and `notifyAsyncDataAvailable()`
+  overloads. `WriteChannelPort::pollImpl()` is now `final`: write port backends
+  override the new `pollWriteImpl()` instead.
 - **Multiple outstanding host memory reads per client.**
   `HostMemReadReqSplitter` takes a new optional `max_outstanding` parameter
   (default `1`, which keeps the previous one-request-at-a-time behavior). With
@@ -97,6 +151,11 @@
 
 ### Fixed
 
+- **The accelerator service thread no longer dies on an exception** thrown by a
+  listener callback or task (including a module's `poll()`). It logs the
+  exception to the connection's logger (or, if constructed without a context,
+  to stderr) and carries on. `AcceleratorServiceThread`'s constructors take an
+  optional `Context *`.
 - **Cosim no longer drops frames sent before the simulator connects.** Frames
   sent to a simulator port which isn't connected yet are held by the server
   and handed over, in order, once it connects.

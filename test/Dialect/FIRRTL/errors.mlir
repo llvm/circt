@@ -1379,6 +1379,17 @@ firrtl.circuit "ListOfHW" {
 
 // -----
 
+// Options can only contain properties.
+// expected-error @below {{expected property type, found '!firrtl.uint<1>'}}
+firrtl.module @OptionOfHW(in %in: !firrtl.option<uint<1>>) {}
+
+// -----
+
+// expected-error @below {{options cannot be const}}
+firrtl.module @ConstOption(in %in: !firrtl.const.option<integer>) {}
+
+// -----
+
 // Reject list.create with mixed element types.
 firrtl.circuit "MixedList" {
   firrtl.module @MixedList(
@@ -1415,12 +1426,12 @@ firrtl.circuit "ListCreateNotList" {
 }
 
 // -----
-// Reject list.contains when the search value does not match the list type.
-firrtl.circuit "ListContainsMismatchedTypes" {
-  firrtl.module @ListContainsMismatchedTypes(
-      in %strings: !firrtl.list<string>, in %integer: !firrtl.integer) {
+firrtl.circuit "ListContainsUncastAnyRef" {
+  firrtl.class @Foo() {}
+  firrtl.module @ListContainsUncastAnyRef(
+      in %objects: !firrtl.list<class<@Foo()>>, in %ref: !firrtl.anyref) {
     // expected-error @below {{'firrtl.list.contains' op failed to verify that list element type should match search element type}}
-    %found = "firrtl.list.contains"(%strings, %integer) : (!firrtl.list<string>, !firrtl.integer) -> !firrtl.bool
+    %found = "firrtl.list.contains"(%objects, %ref) : (!firrtl.list<class<@Foo()>>, !firrtl.anyref) -> !firrtl.bool
   }
 }
 
@@ -1438,11 +1449,50 @@ firrtl.circuit "ListContainsCustomMismatchedTypes" {
 }
 
 // -----
+// Reference identity comparisons still require exactly matching element types.
+// Custom syntax infers the search element type from the list.
+firrtl.circuit "ListContainsCustomClassAnyRef" {
+  firrtl.class @Foo() {}
+  firrtl.module @ListContainsCustomClassAnyRef(
+      in %objects: !firrtl.list<class<@Foo()>>,
+      // expected-note @below {{prior use here}}
+      in %ref: !firrtl.anyref) {
+    // expected-error @below {{use of value '%ref' expects different type than prior uses: '!firrtl.class<@Foo()>' vs '!firrtl.anyref'}}
+    %found = firrtl.list.contains %objects, %ref : !firrtl.list<class<@Foo()>>
+  }
+}
+
+// -----
+firrtl.circuit "ListContainsCustomAnyRefClass" {
+  firrtl.class @Foo() {}
+  firrtl.module @ListContainsCustomAnyRefClass(
+      in %refs: !firrtl.list<anyref>,
+      // expected-note @below {{prior use here}}
+      in %obj: !firrtl.class<@Foo()>) {
+    // expected-error @below {{use of value '%obj' expects different type than prior uses: '!firrtl.anyref' vs '!firrtl.class<@Foo()>'}}
+    %found = firrtl.list.contains %refs, %obj : !firrtl.list<anyref>
+  }
+}
+
+// -----
+firrtl.circuit "ListContainsCustomDifferentClasses" {
+  firrtl.class @Foo() {}
+  firrtl.class @Bar() {}
+  firrtl.module @ListContainsCustomDifferentClasses(
+      in %objects: !firrtl.list<class<@Foo()>>,
+      // expected-note @below {{prior use here}}
+      in %obj: !firrtl.class<@Bar()>) {
+    // expected-error @below {{use of value '%obj' expects different type than prior uses: '!firrtl.class<@Foo()>' vs '!firrtl.class<@Bar()>'}}
+    %found = firrtl.list.contains %objects, %obj : !firrtl.list<class<@Foo()>>
+  }
+}
+
+// -----
 // Reject list.contains for property types without equality semantics.
 firrtl.circuit "ListContainsUnsupportedType" {
   firrtl.module @ListContainsUnsupportedType(
       in %doubles: !firrtl.list<double>, in %double: !firrtl.double) {
-    // expected-error @below {{'firrtl.list.contains' op operand #1 must be string type or boolean type or integer type, but got '!firrtl.double'}}
+    // expected-error @below {{'firrtl.list.contains' op operand #1 must be string type or boolean type or integer type or class type or any reference type, but got '!firrtl.double'}}
     %found = firrtl.list.contains %doubles, %double : !firrtl.list<double>
   }
 }
@@ -2094,6 +2144,101 @@ firrtl.circuit "LayerBlockDrivesSinksOutsideSubaccess" {
       %b_i = firrtl.subaccess %b[%i] : !firrtl.vector<uint<1>, 2>, !firrtl.uint<1>
       // expected-error @below {{'firrtl.matchingconnect' op connects to a destination which is defined outside its enclosing layer block}}
       firrtl.matchingconnect %b_i, %a : !firrtl.uint<1>
+    }
+  }
+}
+
+// -----
+
+// A layer block may not attach to an analog declared outside the layer block.
+firrtl.circuit "LayerBlockAttachesOutside" {
+  firrtl.layer @A bind {}
+  firrtl.extmodule @Bar(in a: !firrtl.analog<1>)
+  // expected-note @below {{operand is defined here}}
+  firrtl.module @LayerBlockAttachesOutside(in %a: !firrtl.analog<1>) {
+    // expected-note @below {{enclosing layer block is defined here}}
+    firrtl.layerblock @A {
+      %b_a = firrtl.instance b @Bar(in a: !firrtl.analog<1>)
+      // expected-error @below {{'firrtl.attach' op attaches to "a" which is defined outside its enclosing layer block for layer @A}}
+      firrtl.attach %b_a, %a : !firrtl.analog<1>, !firrtl.analog<1>
+    }
+  }
+}
+
+// -----
+
+// A nested layer block may not attach to an analog declared in its parent.
+firrtl.circuit "LayerBlockAttachesOutsideNested" {
+  firrtl.layer @A bind {
+    firrtl.layer @B bind {}
+  }
+  firrtl.module @LayerBlockAttachesOutsideNested() {
+    firrtl.layerblock @A {
+      // expected-note @below {{operand is defined here}}
+      %w = firrtl.wire : !firrtl.analog<1>
+      // expected-note @below {{enclosing layer block is defined here}}
+      firrtl.layerblock @A::@B {
+        %x = firrtl.wire : !firrtl.analog<1>
+        // expected-error @below {{'firrtl.attach' op attaches to "w" which is defined outside its enclosing layer block for layer @A::@B}}
+        firrtl.attach %x, %w : !firrtl.analog<1>, !firrtl.analog<1>
+      }
+    }
+  }
+}
+
+// -----
+
+// A layer block may not attach to a field of an instance declared outside it.
+firrtl.circuit "LayerBlockAttachesOutsideInstance" {
+  firrtl.layer @A inline {}
+  firrtl.extmodule @Bar(in a: !firrtl.bundle<x: analog<1>>)
+  firrtl.module @LayerBlockAttachesOutsideInstance(in %c: !firrtl.uint<1>) {
+    // expected-note @below {{operand is defined here}}
+    %b_a = firrtl.instance b @Bar(in a: !firrtl.bundle<x: analog<1>>)
+    // expected-note @below {{enclosing layer block is defined here}}
+    firrtl.layerblock @A {
+      %w = firrtl.wire : !firrtl.analog<1>
+      firrtl.when %c : !firrtl.uint<1> {
+        %b_a_x = firrtl.subfield %b_a[x] : !firrtl.bundle<x: analog<1>>
+        // expected-error @below {{'firrtl.attach' op attaches to "b.a.x" which is defined outside its enclosing layer block for layer @A}}
+        firrtl.attach %w, %b_a_x : !firrtl.analog<1>, !firrtl.analog<1>
+      }
+    }
+  }
+}
+
+// -----
+
+// A layer block may not attach to an analog declared outside it through a
+// subaccess that sits inside it.
+firrtl.circuit "LayerBlockAttachesOutsideSubaccess" {
+  firrtl.layer @A bind {}
+  firrtl.module @LayerBlockAttachesOutsideSubaccess(in %i: !firrtl.uint<1>) {
+    // expected-note @below {{operand is defined here}}
+    %v = firrtl.wire : !firrtl.vector<analog<1>, 2>
+    // expected-note @below {{enclosing layer block is defined here}}
+    firrtl.layerblock @A {
+      %w = firrtl.wire : !firrtl.analog<1>
+      %v_i = firrtl.subaccess %v[%i] : !firrtl.vector<analog<1>, 2>, !firrtl.uint<1>
+      // expected-error @below {{'firrtl.attach' op attaches to "v" which is defined outside its enclosing layer block for layer @A}}
+      firrtl.attach %w, %v_i : !firrtl.analog<1>, !firrtl.analog<1>
+    }
+  }
+}
+
+// -----
+
+// An enabled layer on the module does not let a layer block of that layer
+// attach to an analog declared outside the layer block.
+firrtl.circuit "LayerBlockAttachesOutsideEnabledLayer" {
+  firrtl.layer @A bind {}
+  // expected-note @below {{operand is defined here}}
+  firrtl.module @LayerBlockAttachesOutsideEnabledLayer(in %a: !firrtl.analog<1>) attributes {layers = [@A]} {
+    // expected-note @below {{enclosing layer block is defined here}}
+    firrtl.layerblock @A {
+      %w = firrtl.wire : !firrtl.analog<1>
+      // expected-error @below {{'firrtl.attach' op attaches to "a" which is defined outside its enclosing layer block for layer @A}}
+      firrtl.attach %w, %a : !firrtl.analog<1>, !firrtl.analog<1>
     }
   }
 }
@@ -3372,6 +3517,18 @@ firrtl.circuit "NonPropertyTypeInDomainField" {
 
 // -----
 
+// The names of a domain's fields must be unique.
+firrtl.circuit "DuplicateDomainFieldName" {
+  // expected-error @below {{'firrtl.domain' op has duplicate field name "f"}}
+  firrtl.domain @D [
+    #firrtl.domain.field<"f", !firrtl.integer>,
+    #firrtl.domain.field<"f", !firrtl.string>
+  ]
+  firrtl.module @DuplicateDomainFieldName() {}
+}
+
+// -----
+
 firrtl.circuit "WrongInstanceDomainInfo" {
   firrtl.domain @ClockDomain
   // expected-note @below {{original module declared here}}
@@ -3738,6 +3895,17 @@ firrtl.circuit "ObjectCreateMissingOperand" {
   firrtl.module @ObjectCreateMissingOperand() {
     // expected-error @below {{missing operand for class input "str"}}
     %obj = firrtl.object.create() : () -> !firrtl.class<@Class(in str: !firrtl.string)>
+  }
+}
+
+// -----
+
+firrtl.circuit "RegistryCustomMismatch" {
+  firrtl.module @RegistryCustomMismatch(in %items: !firrtl.registry<integer>,
+                                         // expected-note @+1 {{prior use here}}
+                                         in %value: !firrtl.string) {
+    // expected-error @+1 {{use of value '%value' expects different type than prior uses: '!firrtl.integer' vs '!firrtl.string'}}
+    firrtl.registry.insert %items, %value : !firrtl.registry<integer>
   }
 }
 

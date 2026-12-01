@@ -284,6 +284,7 @@ struct FIRParser {
                               const Twine &message);
   ParseResult parseEnumType(FIRRTLType &result);
   ParseResult parseListType(FIRRTLType &result);
+  ParseResult parseOptionType(FIRRTLType &result);
   ParseResult parseRegistryType(FIRRTLType &result);
   ParseResult parseType(FIRRTLType &result, const Twine &message);
   // Parse a property type specifically.
@@ -925,6 +926,23 @@ ParseResult FIRParser::parseListType(FIRRTLType &result) {
   return success();
 }
 
+/// option-type ::= 'Option' '<' type-property '>'
+// NOLINTNEXTLINE(misc-no-recursion)
+ParseResult FIRParser::parseOptionType(FIRRTLType &result) {
+  bool hasLAngle = getToken().is(FIRToken::langle_Option);
+  consumeToken();
+
+  PropertyType elementType;
+  if ((!hasLAngle &&
+       parseToken(FIRToken::less, "expected '<' in Option type")) ||
+      parsePropertyType(elementType, "expected Option element type") ||
+      parseToken(FIRToken::greater, "expected '>' in Option type"))
+    return failure();
+
+  result = OptionType::get(getContext(), elementType);
+  return success();
+}
+
 /// registry-type ::= 'Registry' '<' type '>'
 ParseResult FIRParser::parseRegistryType(FIRRTLType &result) {
   consumeToken(FIRToken::kw_Registry);
@@ -1275,6 +1293,12 @@ ParseResult FIRParser::parseType(FIRRTLType &result, const Twine &message) {
     result = ListType::get(getContext(), elementType);
     break;
   }
+
+  case FIRToken::kw_Option:
+  case FIRToken::langle_Option:
+    if (requireFeature(nextFIRVersion, "Options") || parseOptionType(result))
+      return failure();
+    break;
 
   case FIRToken::kw_Registry:
     if (requireFeature(missingSpecFIRVersion, "Registries") ||
@@ -2059,9 +2083,12 @@ private:
                          std::optional<int32_t> allocatedWidth = {});
   ParseResult parseListExp(Value &result);
   ParseResult parseListConcatExp(Value &result);
+  ParseResult parseOptionExp(Value &result);
+  ParseResult parseOptionGetOrElseExp(Value &result);
   ParseResult parseCatExp(Value &result);
   ParseResult parseStringConcatExp(Value &result);
   ParseResult parsePropEqExp(Value &result);
+  ParseResult parseListLengthExp(Value &result);
   ParseResult parseListContainsExp(Value &result);
   ParseResult parseUnsafeDomainCast(Value &result);
   ParseResult parseUnknownProperty(Value &result);
@@ -2434,6 +2461,22 @@ ParseResult FIRStmtParser::parseExpImpl(Value &result, const Twine &message,
     break;
   }
 
+  case FIRToken::kw_Option:
+  case FIRToken::langle_Option:
+    if (requireFeature(nextFIRVersion, "Options"))
+      return failure();
+    if (isLeadingStmt)
+      return emitError("unexpected Option<>() as start of statement");
+    if (parseOptionExp(result))
+      return failure();
+    break;
+
+  case FIRToken::lp_option_get_or_else:
+    if (requireFeature(nextFIRVersion, "option get or else") ||
+        parseOptionGetOrElseExp(result))
+      return failure();
+    break;
+
   case FIRToken::lp_list_concat: {
     if (isLeadingStmt)
       return emitError("unexpected list_create() as start of statement");
@@ -2468,6 +2511,12 @@ ParseResult FIRStmtParser::parseExpImpl(Value &result, const Twine &message,
   case FIRToken::lp_prop_eq:
     if (requireFeature({6, 0, 0}, "property equality") ||
         parsePropEqExp(result))
+      return failure();
+    break;
+
+  case FIRToken::lp_list_length:
+    if (requireFeature(nextFIRVersion, "list length") ||
+        parseListLengthExp(result))
       return failure();
     break;
 
@@ -2842,6 +2891,67 @@ ParseResult FIRStmtParser::parseListExp(Value &result) {
   return success();
 }
 
+/// option-exp ::= option-type '(' exp? ')'
+// NOLINTNEXTLINE(misc-no-recursion)
+ParseResult FIRStmtParser::parseOptionExp(Value &result) {
+  auto loc = getToken().getLoc();
+  FIRRTLType type;
+  if (parseOptionType(type) ||
+      parseToken(FIRToken::l_paren, "expected '(' in Option expression"))
+    return failure();
+
+  Value value;
+  if (!getToken().is(FIRToken::r_paren)) {
+    if (parseExp(value, "expected expression in Option expression"))
+      return failure();
+    auto elementType = cast<OptionType>(type).getElementType();
+    locationProcessor.setLoc(loc);
+    value = emitImplicitAnyRefCast(value, elementType);
+    if (value.getType() != elementType)
+      return emitError(loc, "unexpected expression of type ")
+             << value.getType() << " in Option expression of type "
+             << elementType;
+  }
+  if (parseToken(FIRToken::r_paren, "expected ')' in Option expression"))
+    return failure();
+
+  locationProcessor.setLoc(loc);
+  result = OptionCreateOp::create(builder, type, value);
+  return success();
+}
+
+/// option-get-or-else-exp ::= 'option_get_or_else' '(' exp ',' exp ')'
+// NOLINTNEXTLINE(misc-no-recursion)
+ParseResult FIRStmtParser::parseOptionGetOrElseExp(Value &result) {
+  consumeToken(FIRToken::lp_option_get_or_else);
+  auto loc = getToken().getLoc();
+  Value option, defaultValue;
+  locationProcessor.setLoc(loc);
+  if (parseExp(option, "expected option expression in option_get_or_else") ||
+      parseToken(FIRToken::comma, "expected ','") ||
+      parseExp(defaultValue,
+               "expected default expression in option_get_or_else") ||
+      parseToken(FIRToken::r_paren, "expected ')'"))
+    return failure();
+
+  auto optionType = dyn_cast<OptionType>(option.getType());
+  if (!optionType)
+    return emitError(loc,
+                     "first operand of option_get_or_else must be an Option");
+
+  auto elementType = optionType.getElementType();
+  locationProcessor.setLoc(loc);
+  defaultValue = emitImplicitAnyRefCast(defaultValue, elementType);
+  if (defaultValue.getType() != elementType)
+    return emitError(loc, "option_get_or_else default type ")
+           << defaultValue.getType() << " does not match option element type "
+           << elementType;
+
+  locationProcessor.setLoc(loc);
+  result = OptionGetOrElseOp::create(builder, option, defaultValue);
+  return success();
+}
+
 /// list-concat-exp ::= 'list_concat' '(' exp* ')'
 ParseResult FIRStmtParser::parseListConcatExp(Value &result) {
   consumeToken(FIRToken::lp_list_concat);
@@ -2989,6 +3099,26 @@ ParseResult FIRStmtParser::parsePropEqExp(Value &result) {
   return success();
 }
 
+/// list-length-exp ::= 'list_length' '(' exp ')'
+// NOLINTNEXTLINE(misc-no-recursion)
+ParseResult FIRStmtParser::parseListLengthExp(Value &result) {
+  consumeToken(FIRToken::lp_list_length);
+
+  auto loc = getToken().getLoc();
+  Value list;
+  locationProcessor.setLoc(loc);
+  if (parseExp(list, "expected list expression in list_length expression") ||
+      parseToken(FIRToken::r_paren, "expected ')'"))
+    return failure();
+
+  if (!isa<ListType>(list.getType()))
+    return emitError(loc, "operand of list_length must be a List");
+
+  locationProcessor.setLoc(loc);
+  result = ListLengthOp::create(builder, list);
+  return success();
+}
+
 /// list-contains-exp ::= 'list_contains' '(' exp ',' exp ')'
 ParseResult FIRStmtParser::parseListContainsExp(Value &result) {
   consumeToken(FIRToken::lp_list_contains);
@@ -3008,12 +3138,15 @@ ParseResult FIRStmtParser::parseListContainsExp(Value &result) {
     return emitError(loc, "first operand of list_contains must be a List");
 
   auto elementType = listType.getElementType();
+  locationProcessor.setLoc(loc);
+  element = emitImplicitAnyRefCast(element, elementType);
   if (element.getType() != elementType)
     return emitError(loc, "list_contains element type ")
            << element.getType() << " does not match list element type "
            << elementType;
 
-  if (!isa<StringType, FIntegerType, BoolType>(elementType))
+  if (!isa<StringType, FIntegerType, BoolType, ClassType, AnyRefType>(
+          elementType))
     return emitError(loc, "list_contains does not support elements of type ")
            << elementType;
 
@@ -6123,29 +6256,39 @@ ParseResult FIRCircuitParser::parseClass(CircuitOp circuit, unsigned indent) {
   return skipToModuleEnd(indent);
 }
 
-/// domain ::= 'domain' id ':' info?
+/// domain ::= 'domain' id ':' info? (INDENT domain-field+ DEDENT)?
+/// domain-field ::= id ':' property-type info? NEWLINE
 ParseResult FIRCircuitParser::parseDomain(CircuitOp circuit, unsigned indent) {
+  LocWithInfo info(getToken().getLoc(), this);
   consumeToken(FIRToken::kw_domain);
 
   StringAttr name;
-  LocWithInfo info(getToken().getLoc(), this);
   if (parseId(name, "domain name") ||
       parseToken(FIRToken::colon, "expected ':' after domain definition") ||
       info.parseOptionalInfo())
     return failure();
 
   SmallVector<Attribute> fields;
+  SmallPtrSet<StringAttr, 4> nameSet;
   while (true) {
     auto nextIndent = getIndentation();
     if (!nextIndent || *nextIndent <= indent)
       break;
 
+    auto loc = getToken().getLoc();
     StringAttr fieldName;
     PropertyType type;
+    LocationAttr fieldLoc; // ignore field locators
     if (parseId(fieldName, "field name") ||
         parseToken(FIRToken::colon, "expected ':' after field name") ||
-        parsePropertyType(type, "field type") || info.parseOptionalInfo())
+        parsePropertyType(type, "field type") ||
+        parseOptionalInfoLocator(fieldLoc))
       return failure();
+
+    // Verify that the names of each field are unique.
+    if (!nameSet.insert(fieldName).second)
+      return emitError(loc, "duplicate field name in domain: " +
+                                fieldName.getValue());
 
     fields.push_back(
         DomainFieldAttr::get(circuit.getContext(), fieldName, type));
@@ -6510,10 +6653,9 @@ ParseResult FIRCircuitParser::parseTypeDecl() {
 // Parse an option group declaration.
 ParseResult FIRCircuitParser::parseOptionDecl(CircuitOp circuit) {
   StringRef id;
-  consumeToken();
-  auto loc = getToken().getLoc();
-
   LocWithInfo info(getToken().getLoc(), this);
+  consumeToken();
+
   if (parseId(id, "expected an option group name") ||
       parseToken(FIRToken::colon,
                  "expected ':' after option group definition") ||
@@ -6537,7 +6679,7 @@ ParseResult FIRCircuitParser::parseOptionDecl(CircuitOp circuit) {
       return failure();
 
     if (!cases.insert(id).second)
-      return emitError(loc)
+      return emitError(caseInfo.getFIRLoc())
              << "duplicate option case definition '" << id << "'";
 
     OptionCaseOp::create(builder, caseInfo.getLoc(), id);

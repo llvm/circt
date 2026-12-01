@@ -68,6 +68,19 @@ firrtl.module @Domains_Foo() {
   %2 = firrtl.domain.anon : !firrtl.domain<@ClockDomain()>
 }
 
+// Registry allocations must remain distinct.
+// CHECK-LABEL: firrtl.module @Registries(
+firrtl.module @Registries(out %a: !firrtl.registry<integer>, out %b: !firrtl.registry<integer>) {
+  // CHECK: %[[A:.*]] = firrtl.registry.create : !firrtl.registry<integer>
+  %0 = firrtl.registry.create : !firrtl.registry<integer>
+  // CHECK-NEXT: %[[B:.*]] = firrtl.registry.create : !firrtl.registry<integer>
+  %1 = firrtl.registry.create : !firrtl.registry<integer>
+  // CHECK-NEXT: firrtl.propassign %a, %[[A]]
+  firrtl.propassign %a, %0 : !firrtl.registry<integer>
+  // CHECK-NEXT: firrtl.propassign %b, %[[B]]
+  firrtl.propassign %b, %1 : !firrtl.registry<integer>
+}
+
 // UnknownValueOp should CSE
 // CHECK-LABEL: firrtl.module @UnknownValue(
 firrtl.module @UnknownValue(out %a: !firrtl.integer, out %b: !firrtl.integer) {

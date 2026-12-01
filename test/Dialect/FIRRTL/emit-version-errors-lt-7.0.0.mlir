@@ -63,6 +63,30 @@ firrtl.circuit "SimulationTest" {
 
 // -----
 
+// list_length requires >= 7.0.0.
+firrtl.circuit "ListLength" {
+  firrtl.module @ListLength(in %list : !firrtl.list<string>,
+                           out %length : !firrtl.integer) {
+    // expected-error @below {{'firrtl.list.length' op list length requires FIRRTL 7.0.0}}
+    %0 = firrtl.list.length %list : !firrtl.list<string>
+    firrtl.propassign %length, %0 : !firrtl.integer
+  }
+}
+
+// -----
+
+firrtl.circuit "OptionGetOrElse" {
+  firrtl.module @OptionGetOrElse(out %value : !firrtl.integer) {
+    %0 = firrtl.option.create : !firrtl.option<integer>
+    %1 = firrtl.integer 0
+    // expected-error @below {{'firrtl.option.get_or_else' op option get or else requires FIRRTL 7.0.0}}
+    %2 = firrtl.option.get_or_else %0, %1 : !firrtl.option<integer>
+    firrtl.propassign %value, %2 : !firrtl.integer
+  }
+}
+
+// -----
+
 // Non-literal expressions cause an error in FIRRTL < 7.0.0.
 firrtl.circuit "ListContains" {
   firrtl.module @ListContains(in %list : !firrtl.list<string>,
