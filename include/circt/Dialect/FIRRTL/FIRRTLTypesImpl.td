@@ -607,10 +607,8 @@ def OptionImpl : PropImplType<"Option"> {
 def RegistryImpl : PropImplType<"Registry"> {
   let summary = "An unordered, append-only registry of property values.";
   let description = [{
-    Registry values are shared handles. `firrtl.registry.create` creates an
-    empty registry, and `firrtl.registry.insert` adds an element. Property
-    programs can pass handles but cannot read their contents. Duplicates are
-    kept, and the order is unspecified.
+    Registries retain duplicate values and have no defined insertion order.
+    Property programs can pass registries but cannot read their contents.
   }];
   let parameters = (ins TypeParameter<"circt::firrtl::PropertyType",
                                       "element type">:$elementType);
