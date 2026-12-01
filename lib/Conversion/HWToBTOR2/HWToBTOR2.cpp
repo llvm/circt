@@ -1094,7 +1094,9 @@ public:
   // Compregs behave in a similar way as firregs for btor2 emission
   void visit(seq::CompRegOp reg) {
     // Start by retrieving the register's name and width
-    StringRef regName = reg.getName().value();
+    // For unnamed compregs, fall back to a generic name that will be uniqued
+    // by the `SymbolNamespace`.
+    StringRef regName = reg.getName().value_or("compreg");
     auto type = reg.getType();
     if (!isa<mlir::IntegerType>(type)) {
       reg.emitError("Only integer typed seq.compregs are supported in BTOR2.");
