@@ -2480,11 +2480,18 @@ circuit RegistryWrongTarget:
 ;// -----
 
 FIRRTL version 7.0.0
-circuit RegistryNotEmpty:
-  public module RegistryNotEmpty:
-    output items: Registry<Integer>
-    ; expected-error @+1 {{expected ')' in empty Registry expression}}
-    propassign items, Registry<Integer>(Integer(1))
+circuit RegistryWrongType:
+  public module RegistryWrongType:
+    ; expected-error @+1 {{registry requires a Registry type}}
+    registry items : Integer
+
+;// -----
+
+FIRRTL version 6.0.0
+circuit RegistryCreateOldVersion:
+  public module RegistryCreateOldVersion:
+    ; expected-error @+1 {{Registries are a FIRRTL 7.0.0+ feature}}
+    registry items : Registry<Integer>
 
 ;// -----
 

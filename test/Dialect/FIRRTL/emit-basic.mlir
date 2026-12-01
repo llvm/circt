@@ -1279,13 +1279,19 @@ firrtl.circuit "Foo" {
     firrtl.propassign %w, %str : !firrtl.string
   }
 
-  // Shared allocation identity requires a binding instead of literal duplication.
+  // CHECK-LABEL: class RegistryClass :
+  firrtl.class @RegistryClass(out %items: !firrtl.registry<integer>) {
+    // CHECK: registry [[CLASS_LOCAL:_registry[0-9_]*]] : Registry<Integer>
+    // CHECK: propassign items, [[CLASS_LOCAL]]
+    %local = firrtl.registry.create : !firrtl.registry<integer>
+    firrtl.propassign %items, %local : !firrtl.registry<integer>
+  }
+
   // CHECK-LABEL: module Registries :
   // CHECK-NEXT:    input items : Registry<Integer>
   // CHECK-NEXT:    output result : Registry<Integer>
   firrtl.module @Registries(in %items: !firrtl.registry<integer>, out %result: !firrtl.registry<integer>) {
-    // CHECK: wire [[LOCAL:_registry[0-9_]*]] : Registry<Integer>
-    // CHECK-NEXT: propassign [[LOCAL]], Registry<Integer>()
+    // CHECK: registry [[LOCAL:_registry[0-9_]*]] : Registry<Integer>
     %local = firrtl.registry.create : !firrtl.registry<integer>
     %one = firrtl.integer 1
     // CHECK: registry_insert items, Integer(1)

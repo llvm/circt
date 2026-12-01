@@ -2702,8 +2702,13 @@ circuit WireDomains:
 ;// -----
 FIRRTL version 7.0.0
 circuit RegistryType:
+  ; CHECK-LABEL: firrtl.class private @Item
   class Item:
-    skip
+    output items: Registry<Integer>
+    ; CHECK: [[CLASS_ITEMS:%.+]] = firrtl.registry.create : !firrtl.registry<integer>
+    ; CHECK: firrtl.propassign %items, [[CLASS_ITEMS]] : !firrtl.registry<integer>
+    registry local : Registry<Integer>
+    propassign items, local
 
   ; CHECK-LABEL: firrtl.domain @RegistryDomain
   ; CHECK-SAME:    #firrtl.domain.field<"clockGates", !firrtl.registry<path>>
@@ -2716,11 +2721,13 @@ circuit RegistryType:
     input obj: Inst<Item>
     input domain: Domain of RegistryDomain
     output objects: Registry<AnyRef>
-    ; CHECK: firrtl.registry.create : !firrtl.registry<anyref>
-    propassign objects, Registry<AnyRef>()
+    ; CHECK: [[ITEMS:%.+]] = firrtl.registry.create : !firrtl.registry<anyref>
+    ; CHECK: firrtl.propassign %objects, [[ITEMS]] : !firrtl.registry<anyref>
+    registry local : Registry<AnyRef>
+    propassign objects, local
     ; CHECK: firrtl.registry.insert %objects, %ref
     registry_insert objects, ref
-    ; CHECK: [[OBJECT_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Item()>
+    ; CHECK: [[OBJECT_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Item(out items: !firrtl.registry<integer>)>
     ; CHECK-NEXT: firrtl.registry.insert %objects, [[OBJECT_REF]] : !firrtl.registry<anyref>
     registry_insert objects, obj
     ; CHECK-NEXT: [[DOMAIN_REF:%.+]] = firrtl.domain.anyref_cast %domain

@@ -2081,7 +2081,6 @@ private:
   ParseResult
   parseIntegerLiteralExp(Value &result, bool isSigned,
                          std::optional<int32_t> allocatedWidth = {});
-  ParseResult parseRegistryExp(Value &result);
   ParseResult parseListExp(Value &result);
   ParseResult parseListConcatExp(Value &result);
   ParseResult parseOptionExp(Value &result);
@@ -2188,6 +2187,7 @@ private:
   ParseResult parsePropAssert();
   ParseResult parsePropAssign();
   ParseResult parseRegistryInsert();
+  ParseResult parseRegistryCreate();
   ParseResult parseRWProbe(Value &result);
   ParseResult parseLeadingExpStmt(Value lhs);
   ParseResult parseConnect();
@@ -2476,15 +2476,6 @@ ParseResult FIRStmtParser::parseExpImpl(Value &result, const Twine &message,
   case FIRToken::lp_option_get_or_else:
     if (requireFeature(nextFIRVersion, "option get or else") ||
         parseOptionGetOrElseExp(result))
-      return failure();
-    break;
-
-  case FIRToken::langle_Registry:
-    if (requireFeature(missingSpecFIRVersion, "Registries"))
-      return failure();
-    if (isLeadingStmt)
-      return emitError("unexpected Registry<>() as start of statement");
-    if (parseRegistryExp(result))
       return failure();
     break;
 
@@ -2853,23 +2844,6 @@ FIRStmtParser::parseIntegerLiteralExp(Value &result, bool isSigned,
 
   locationProcessor.setLoc(loc);
   result = moduleContext.getCachedConstant(builder, attr, type, attr);
-  return success();
-}
-
-/// registry-exp ::= 'Registry<' property-type '>' '(' ')'
-ParseResult FIRStmtParser::parseRegistryExp(Value &result) {
-  auto loc = getToken().getLoc();
-  consumeToken(FIRToken::langle_Registry);
-  PropertyType elementType;
-  if (parsePropertyType(elementType, "expected Registry element type") ||
-      parseToken(FIRToken::greater, "expected '>' in Registry type") ||
-      parseToken(FIRToken::l_paren, "expected '(' in Registry expression") ||
-      parseToken(FIRToken::r_paren,
-                 "expected ')' in empty Registry expression"))
-    return failure();
-  locationProcessor.setLoc(loc);
-  result = RegistryCreateOp::create(
-      builder, RegistryType::get(getContext(), elementType));
   return success();
 }
 
@@ -3445,6 +3419,8 @@ ParseResult FIRStmtParser::parseSimpleStmtImpl(unsigned stmtIndent) {
     return parseInstanceChoice();
   case FIRToken::kw_object:
     return parseObject();
+  case FIRToken::kw_registry:
+    return parseRegistryCreate();
   case FIRToken::kw_cmem:
     return parseCombMem();
   case FIRToken::kw_smem:
@@ -4922,6 +4898,28 @@ ParseResult FIRStmtParser::parsePropAssert() {
   locationProcessor.setLoc(loc);
   PropertyAssertOp::create(builder, condition, message);
   return success();
+}
+
+/// registry ::= 'registry' id ':' registry-type info?
+ParseResult FIRStmtParser::parseRegistryCreate() {
+  auto startTok = consumeToken(FIRToken::kw_registry);
+  if (auto isExpr = parseExpWithLeadingKeyword(startTok))
+    return *isExpr;
+  if (requireFeature(missingSpecFIRVersion, "Registries"))
+    return failure();
+  StringRef id;
+  PropertyType type;
+  if (parseId(id, "expected registry name") ||
+      parseToken(FIRToken::colon, "expected ':' in registry") ||
+      parsePropertyType(type, "expected registry type") || parseOptionalInfo())
+    return failure();
+  auto registryType = dyn_cast<RegistryType>(type);
+  if (!registryType)
+    return emitError(startTok.getLoc(), "registry requires a Registry type");
+  locationProcessor.setLoc(startTok.getLoc());
+  auto result = RegistryCreateOp::create(builder, registryType);
+  return moduleContext.addSymbolEntry(id, result.getResult(),
+                                      startTok.getLoc());
 }
 
 /// registry-insert ::= 'registry_insert' expr ',' expr info?
