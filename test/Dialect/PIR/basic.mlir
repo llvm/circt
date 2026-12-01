@@ -144,7 +144,7 @@ pir.cell @test {} {
   %clocked_i1_clk_s = pir.clocked %clk_val, %clk_s : i1, !pir.clocked_sequence
 
   //===----------------------------------------------------------------------===//
-  // Clocked & Simple Sequences
+  // Clocked & Simple Sequences / Properties
   //===----------------------------------------------------------------------===//
   
   // CHECK: {{%.+}} = pir.initial
@@ -240,10 +240,12 @@ pir.cell @test {} {
   %nexts42cp1 = pir.nexttime strong [42] %cp1 : !pir.clocked_property
   %nexts42p1 = pir.nexttime strong [42] %p1 : !pir.property
 
-  // CHECK: {{%.+}} = pir.clk_overlapped_implication %cs1, %cp1
   // CHECK: {{%.+}} = pir.overlapped_implication %s1, %p1
-  %cs_clkoi_cp = pir.clk_overlapped_implication %cs1, %cp1
+  // CHECK: {{%.+}} = pir.clk_overlapped_implication %cs1, %cp1
+  // CHECK: {{%.+}} = pir.non_overlapped_implication %cs1, %cp1
   %s_oi_p = pir.overlapped_implication %s1, %p1
+  %cs_clkoi_cp = pir.clk_overlapped_implication %cs1, %cp1
+  %s_noi_p = pir.non_overlapped_implication %cs1, %cp1
 
   // CHECK: {{%.+}} = pir.until %cp1, %cp2 : !pir.clocked_property
   // CHECK: {{%.+}} = pir.until %p1, %p2 : !pir.property
@@ -252,6 +254,14 @@ pir.cell @test {} {
 
   // CHECK: {{%.+}} = pir.s_until %cp1, %cp2
   %cp1_suntil_cp2 = pir.s_until %cp1, %cp2 
+
+  // CHECK: {{%.+}} = pir.s_until_with %cp1, %cp2 : !pir.clocked_property
+  // CHECK: {{%.+}} = pir.s_until_with %p1, %p2 : !pir.property
+  %cp1_suntilw_cp2 = pir.s_until_with %cp1, %cp2 : !pir.clocked_property
+  %p1_suntilw_p2 = pir.s_until_with %p1, %p2 : !pir.property
+
+  // CHECK: {{%.+}} = pir.until_with %cp1, %cp2
+  %cp1_untilw_cp2 = pir.until_with %cp1, %cp2 
 
   // CHECK: {{%.+}} = pir.accept %p1 on %b : !pir.property
   // CHECK: {{%.+}} = pir.accept %cp1 on %b : !pir.clocked_property
@@ -262,4 +272,11 @@ pir.cell @test {} {
   // CHECK: {{%.+}} = pir.reject %cp1 on %b : !pir.clocked_property
   %rej_p = pir.reject %p1 on %b : !pir.property
   %rej_cp = pir.reject %cp1 on %b : !pir.clocked_property
+
+  // CHECK: {{%.+}} = pir.overlapped_followed_by %s1, %p1
+  // CHECK: {{%.+}} = pir.clk_overlapped_followed_by %cs1, %cp1
+  // CHECK: {{%.+}} = pir.non_overlapped_followed_by %cs1, %cp1
+  %s_ofb_p = pir.overlapped_followed_by %s1, %p1
+  %cs_clkofb_cp = pir.clk_overlapped_followed_by %cs1, %cp1
+  %cs_nofb_cp = pir.non_overlapped_followed_by %cs1, %cp1
 }

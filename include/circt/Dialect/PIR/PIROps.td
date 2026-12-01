@@ -803,8 +803,7 @@ def OverlappedImplicationOp: PIRInnerOp<"overlapped_implication", [
   let description = [{
     Overlapped implication between an antecedant simple sequence and a consequent
     simple property. Witnessing the antecedant sequence triggers the evaluation of 
-    the consequent property, which has to hold either on the last time step of the 
-    sequence (overlapped).
+    the consequent property, which has to hold on the last time step of the sequence.
   }];
 
   let arguments = (ins
@@ -818,6 +817,30 @@ def OverlappedImplicationOp: PIRInnerOp<"overlapped_implication", [
 
   let assemblyFormat = [{
     $antecedant `,` $consequent attr-dict
+  }];
+}
+
+def OverlappedFollowedByOp : PIRInnerOp<"overlapped_followed_by", [
+  Pure
+]> {
+  let summary = "Checks if a property holds at the end of a given sequence matching.";
+  let description = [{
+    The followed-by property evaluates to true iff there exists at least one match 
+    for the input sequence, and at the end of one of its matches, the input property holds.
+    This must occur in the last time step of the sequence.
+  }];
+
+  let arguments = (ins
+    PIRSequenceType:$lhs,
+    PIRPropertyType:$rhs
+  );
+
+  let results = (outs
+    PIRPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $lhs `,` $rhs attr-dict
   }];
 }
 
@@ -849,6 +872,36 @@ def UntilOp: PIRInnerOp<"until", [
     $lhs `,` $rhs attr-dict `:` qualified(type($result))
   }];
 } 
+
+def StrongUntilWithOp : PIRInnerOp<"s_until_with", [
+  Pure,
+  SameTypeOperands, 
+  SameOperandsAndResultType
+]> {
+  let summary = "Checks, using `strong` overlapping semantics, that `lhs` holds until `rhs` holds.";
+  let description = [{
+    Checks that the `lhs` property holds up until the point where 
+    `rhs` property holds for the first time after which both must hold
+    for at least one cycle. More specifically, it is required that `lhs` and `rhs` 
+    hold simultaneously for at least one time step before `lhs` is allowed to 
+    not hold anymore. In linear temporal logic (LTL), this operator is called 
+    `release`. This uses strong semantics, where `rhs` must be witnessed in order 
+    for the property as a whole to evaluate to true.
+  }];
+
+  let arguments = (ins
+    PIRAnyPropertyType:$lhs,
+    PIRAnyPropertyType:$rhs
+  );
+
+  let results = (outs
+    PIRAnyPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $lhs `,` $rhs attr-dict `:` qualified(type($result))
+  }];
+}
 
 class SimpleAbortOp<string mnemonic, list<Trait> traits = []> : 
   PIRInnerOp<mnemonic, traits # [
@@ -913,8 +966,7 @@ def ClockedOverlappedImplicationOp: PIRInnerOp<"clk_overlapped_implication", [Pu
   let description = [{
     Overlapped implication between an antecedant clocked sequence and a consequent
     clocked property. Witnessing the antecedant sequence triggers the evaluation of 
-    the consequent property, which has to hold either on the last time step of the 
-    sequence (overlapped).
+    the consequent property, which has to hold on the last time step of the sequence.
   }];
 
   let arguments = (ins
@@ -930,6 +982,104 @@ def ClockedOverlappedImplicationOp: PIRInnerOp<"clk_overlapped_implication", [Pu
     $antecedant `,` $consequent attr-dict
   }];
 }
+
+def ClockedOverlappedFollowedByOp : PIRInnerOp<"clk_overlapped_followed_by", [
+  Pure
+]> {
+  let summary = "Checks if a clocked property holds at the end of a given clocked sequence matching.";
+  let description = [{
+    The clocked followed-by property evaluates to true iff there exists at least one match 
+    for the input clocked sequence, and at the end of one of its matches, the input clocked 
+    property holds. This must occur in the last time step of the clocked sequence.
+  }];
+
+  let arguments = (ins
+    PIRClockedSequenceType:$lhs,
+    PIRClockedPropertyType:$rhs
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $lhs `,` $rhs attr-dict
+  }];
+}
+
+def NonOverlappedImplicationOp: PIRInnerOp<"non_overlapped_implication", [Pure]> {
+  let summary = "Non-Overlapped implication between a clocked sequence and clocked property.";
+  let description = [{
+    Non-Overlapped implication between an antecedant clocked sequence and a consequent
+    clocked property. Witnessing the antecedant sequence triggers the evaluation of 
+    the consequent property, which has to hold on the next time step after the last time step 
+    of the sequence.
+  }];
+
+  let arguments = (ins
+    PIRClockedSequenceType:$antecedant,
+    PIRClockedPropertyType:$consequent
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $antecedant `,` $consequent attr-dict
+  }];
+}
+
+def NonOverlappedFollowedByOp : PIRInnerOp<"non_overlapped_followed_by", [
+  Pure
+]> {
+  let summary = "Checks if a property holds at the end of a given sequence matching.";
+  let description = [{
+    The clocked followed-by property evaluates to true iff there exists at least one match 
+    for the input clocked sequence, and at the end of one of its matches, the input clocked 
+    property holds. This must occur in the time step after the last of the sequence.
+  }];
+
+  let arguments = (ins
+    PIRClockedSequenceType:$lhs,
+    PIRClockedPropertyType:$rhs
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $lhs `,` $rhs attr-dict
+  }];
+}
+
+def UntilWithOp: PIRInnerOp<"until_with", [Pure]> {
+  let summary = "Checks that `lhs` holds until `rhs` holds, in an overlapping manner.";
+  let description = [{
+    Checks that the `lhs` property holds up until the point where 
+    `rhs` property holds for the first time after which both must hold
+    for at least one cycle. More specifically, it is required that `lhs` and `rhs` 
+    hold simultaneously for at least one time step before `lhs` is allowed to 
+    not hold anymore. In linear temporal logic (LTL), this operator is called 
+    `release`. This uses weak semantics, where the property as a whole evaluates 
+    to true even if `rhs` is not witnessed, provided that `lhs` holds until the end of 
+    the trace.
+  }];
+
+  let arguments = (ins
+    PIRClockedPropertyType:$lhs,
+    PIRClockedPropertyType:$rhs
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $lhs `,` $rhs attr-dict
+  }];
+} 
 
 def StrongUntilOp: PIRInnerOp<"s_until", [Pure]> {
   let summary = "Checks, using strong semantics, that `lhs` holds until `rhs` holds.";
