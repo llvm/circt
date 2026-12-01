@@ -853,8 +853,8 @@ def UntilOp: PIRInnerOp<"until", [
 class SimpleAbortOp<string mnemonic, list<Trait> traits = []> : 
   PIRInnerOp<mnemonic, traits # [
     Pure,
-    SameTypeOperands, 
-    SameOperandsAndResultType
+    InferTypeOpInterface, 
+    DeclareOpInterfaceMethods<InferTypeOpInterface>
 ]> {
   let arguments = (ins
     I1:$condition,
@@ -866,12 +866,43 @@ class SimpleAbortOp<string mnemonic, list<Trait> traits = []> :
   );
 
   let assemblyFormat = [{
-    $input `on` $condition `:` type($result)
+    $input `on` $condition attr-dict `:` qualified(type($input))
   }];
 }
 
-def AcceptOnOp: SimpleAbortOp<"accept">;
-def RejectOnOp: SimpleAbortOp<"accept">;
+def AcceptOnOp: SimpleAbortOp<"accept"> {
+  let summary = "Accepts all inputs when a given abort condition holds.";
+  let description = [{
+    Accepts all inputs when the given abort condition holds.
+    I.e., if the abort condition evaluates to true, the abort property evaluates 
+    to true as well, else, it evaluates to the evaluation result of the input.
+
+    Unlike `disable iff` statements, abort primitives like `accept ... on` can 
+    be nested and are evaluated from left to right. `Accept` operates on the level of properties, 
+    affecting the result of the evaluation, whereas `disable iff` operates on the level of 
+    assertions and deactivates the evaluation.
+
+    The use of sampled value functions is permitted in abort conditions, 
+    but local variables and triggered and matched are not.
+  }];
+}
+
+def RejectOnOp: SimpleAbortOp<"reject"> {
+  let summary = "Rejects all inputs when a given abort condition holds.";
+  let description = [{
+    Rejects all inputs when the given abort condition holds.
+    I.e., if the abort condition evaluates to true, the abort property evaluates 
+    to false, else, it evaluates to the evaluation result of the input.
+
+    Unlike `disable iff` statements, abort primitives like `reject ... on` can 
+    be nested and are evaluated from left to right. `Reject` operates on the level of properties, 
+    affecting the result of the evaluation, whereas `disable iff` operates on the level of 
+    assertions and deactivates the evaluation.
+
+    The use of sampled value functions is permitted in abort conditions, 
+    but local variables and triggered and matched are not.
+  }];
+}
 
 //===----------------------------------------------------------------------===//
 // Clocked Properties Only

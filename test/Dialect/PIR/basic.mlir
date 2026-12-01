@@ -252,4 +252,14 @@ pir.cell @test {} {
 
   // CHECK: {{%.+}} = pir.s_until %cp1, %cp2
   %cp1_suntil_cp2 = pir.s_until %cp1, %cp2 
+
+  // CHECK: {{%.+}} = pir.accept %p1 on %b : !pir.property
+  // CHECK: {{%.+}} = pir.accept %cp1 on %b : !pir.clocked_property
+  %acc_p = pir.accept %p1 on %b : !pir.property
+  %acc_cp = pir.accept %cp1 on %b : !pir.clocked_property
+
+  // CHECK: {{%.+}} = pir.reject %p1 on %b : !pir.property
+  // CHECK: {{%.+}} = pir.reject %cp1 on %b : !pir.clocked_property
+  %rej_p = pir.reject %p1 on %b : !pir.property
+  %rej_cp = pir.reject %cp1 on %b : !pir.clocked_property
 }

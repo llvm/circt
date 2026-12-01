@@ -278,5 +278,25 @@ ClockedOp::inferReturnTypes(MLIRContext *context, std::optional<Location> loc,
 }
 
 //===----------------------------------------------------------------------===//
-// Sequences
+// Simple Properties
 //===----------------------------------------------------------------------===//
+
+/// Result type is always the same as the input property/sequence
+LogicalResult
+AcceptOnOp::inferReturnTypes(MLIRContext *context, std::optional<Location> loc,
+                             ValueRange operands, DictionaryAttr attributes,
+                             PropertyRef properties, RegionRange regions,
+                             SmallVectorImpl<Type> &inferredReturnTypes) {
+  return inferSameReturnTypes<ClockedPropertyType, PropertyType>(
+      1, context, operands, inferredReturnTypes);
+}
+
+/// Result type is always the same as the input property/sequence
+LogicalResult
+RejectOnOp::inferReturnTypes(MLIRContext *context, std::optional<Location> loc,
+                             ValueRange operands, DictionaryAttr attributes,
+                             PropertyRef properties, RegionRange regions,
+                             SmallVectorImpl<Type> &inferredReturnTypes) {
+  return inferSameReturnTypes<ClockedPropertyType, PropertyType>(
+      1, context, operands, inferredReturnTypes);
+}
