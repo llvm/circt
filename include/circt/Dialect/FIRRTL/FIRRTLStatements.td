@@ -378,6 +378,7 @@ def RegistryInsertOp : FIRRTLOp<"registry.insert", [MemoryEffects<[MemWrite]>,
   let summary = "Add an element to a registry";
   let arguments = (ins RegistryType:$registry, PropertyType:$element);
   let assemblyFormat = "$registry `,` $element attr-dict `:` qualified(type($registry))";
+  let hasVerifier = 1;
 }
 
 def PropertyAssertOp : FIRRTLOp<"property_assert",

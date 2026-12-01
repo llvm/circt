@@ -5046,6 +5046,14 @@ void ListCreateOp::print(OpAsmPrinter &p) {
   p << " : " << getType();
 }
 
+LogicalResult RegistryInsertOp::verify() {
+  auto flow = foldFlow(getRegistry());
+  if (!isValidSrc(flow))
+    return emitOpError("registry has ")
+           << toString(flow) << ", expected source or duplex flow";
+  return success();
+}
+
 LogicalResult ListCreateOp::verify() {
   if (getElements().empty())
     return success();
