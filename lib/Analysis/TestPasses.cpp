@@ -317,6 +317,9 @@ private:
   DenseMap<std::pair<unsigned, Operation *>, unsigned> pathIds;
   DenseMap<Operation *, SmallVector<unsigned>> pathsOf;
   DenseMap<Signal, Signal> sources;
+  /// The first inverter found for each source.
+  DenseMap<Signal, Signal> inverterOf;
+  DenseSet<Signal> resolvingInverters;
   bool truncated = false;
 };
 } // namespace
@@ -449,6 +452,14 @@ ClockAliasOracle::Signal ClockAliasOracle::source(Signal s) {
       break;
     }
     cur = *next;
+  }
+  // The inverters of the same source are the same clock. A loop through an
+  // inverter is left as the inverter.
+  if (auto inv = result.first.getDefiningOp<firrtl::ClockInverterIntrinsicOp>();
+      inv && resolvingInverters.insert(result).second) {
+    Signal input = source({inv.getInput(), result.second});
+    resolvingInverters.erase(result);
+    result = inverterOf.try_emplace(input, result).first->second;
   }
   for (Signal c : chain)
     sources[c] = result;

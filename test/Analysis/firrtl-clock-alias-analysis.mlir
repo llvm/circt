@@ -335,3 +335,55 @@ firrtl.circuit "Wires" {
     firrtl.matchingconnect %w2, %g2 : !firrtl.clock
   }
 }
+
+// -----
+
+// The inverters of aliased clocks alias each other, but not their input.
+// CHECK-LABEL: clock-aliases @Inverters
+// CHECK-NEXT:  clock-alias-class: base=Inverters.<firrtl.int.clock_inv#0> members=[Inverters.<firrtl.int.clock_inv#0>, Inverters.<firrtl.int.clock_inv#0>, Inverters.<firrtl.int.clock_inv#0>, Inverters.w]
+// CHECK-NEXT:  clock-alias-class: base=Inverters.<firrtl.int.clock_inv#0> members=[Inverters.<firrtl.int.clock_inv#0>]
+// CHECK-NEXT:  clock-alias-class: base=Inverters.a members=[Inverters.<firrtl.int.clock_gate#0>, Inverters.a, Inverters.w2]
+// CHECK-NEXT:  clock-alias-class: base=Inverters.b members=[Inverters.b]
+firrtl.circuit "Inverters" {
+  firrtl.module @Inverters(in %a: !firrtl.clock, in %b: !firrtl.clock,
+                           in %en: !firrtl.uint<1>, in %d: !firrtl.uint<8>) {
+    %w = firrtl.wire : !firrtl.clock
+    %w2 = firrtl.wire : !firrtl.clock
+    firrtl.matchingconnect %w2, %a : !firrtl.clock
+    %g = firrtl.int.clock_gate %a, %en
+    %inv1 = firrtl.int.clock_inv %a
+    %inv2 = firrtl.int.clock_inv %w2
+    %inv3 = firrtl.int.clock_inv %g
+    %inv4 = firrtl.int.clock_inv %b
+    firrtl.matchingconnect %w, %inv1 : !firrtl.clock
+    %r1 = firrtl.reg %inv1 : !firrtl.clock, !firrtl.uint<8>
+    %r2 = firrtl.reg %inv2 : !firrtl.clock, !firrtl.uint<8>
+    %r3 = firrtl.reg %inv3 : !firrtl.clock, !firrtl.uint<8>
+    %r4 = firrtl.reg %inv4 : !firrtl.clock, !firrtl.uint<8>
+    firrtl.matchingconnect %r1, %d : !firrtl.uint<8>
+    firrtl.matchingconnect %r2, %d : !firrtl.uint<8>
+    firrtl.matchingconnect %r3, %d : !firrtl.uint<8>
+    firrtl.matchingconnect %r4, %d : !firrtl.uint<8>
+  }
+}
+
+// -----
+
+// Inverters of clocks that alias through a port alias each other.
+// CHECK-LABEL: clock-aliases @InvertersThroughPort
+// CHECK: Child.<firrtl.int.clock_inv#0>, Child.o, InvertersThroughPort.<firrtl.int.clock_inv#0>, InvertersThroughPort.c.o]
+firrtl.circuit "InvertersThroughPort" {
+  firrtl.module private @Child(in %clk: !firrtl.clock, out %o: !firrtl.clock) {
+    %inv = firrtl.int.clock_inv %clk
+    firrtl.matchingconnect %o, %inv : !firrtl.clock
+  }
+  firrtl.module @InvertersThroughPort(in %clk: !firrtl.clock, in %d: !firrtl.uint<8>) {
+    %c_clk, %c_o = firrtl.instance c @Child(in clk: !firrtl.clock, out o: !firrtl.clock)
+    firrtl.matchingconnect %c_clk, %clk : !firrtl.clock
+    %inv = firrtl.int.clock_inv %clk
+    %r1 = firrtl.reg %c_o : !firrtl.clock, !firrtl.uint<8>
+    %r2 = firrtl.reg %inv : !firrtl.clock, !firrtl.uint<8>
+    firrtl.matchingconnect %r1, %d : !firrtl.uint<8>
+    firrtl.matchingconnect %r2, %d : !firrtl.uint<8>
+  }
+}

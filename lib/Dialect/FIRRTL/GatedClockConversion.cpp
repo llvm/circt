@@ -693,11 +693,14 @@ void ClockAliasAnalysis::build(InstanceGraph &ig,
                                ArrayRef<std::pair<Value, Value>> shadowPairs) {
   clear();
   SmallVector<Value> baseClks;
+  SmallVector<ClockInverterIntrinsicOp> inverters;
   // A clock aliases its driver, and a gate aliases its input.
   auto visit = [&](Value v) {
     if (!type_isa<ClockType>(v.getType()))
       return;
     track(v);
+    if (auto inv = v.getDefiningOp<ClockInverterIntrinsicOp>())
+      inverters.push_back(inv);
     if (auto gate = v.getDefiningOp<ClockGateIntrinsicOp>())
       unionClocks(v, gate.getInput());
     else if (Value driver = clockDriver(v); driver && driver != v)
@@ -725,8 +728,27 @@ void ClockAliasAnalysis::build(InstanceGraph &ig,
   }
   for (auto [a, b] : shadowPairs)
     unionClocks(a, b);
-  closeOverInstances(ig);
+  // The inverters of aliased clocks alias each other, which can in turn make
+  // more inputs alias through ports, so iterate to the least fixed point.
+  do
+    closeOverInstances(ig);
+  while (mergeInverters(inverters));
   setBaseClocks(baseClks);
+}
+
+bool ClockAliasAnalysis::mergeInverters(
+    ArrayRef<ClockInverterIntrinsicOp> inverters) {
+  // The inverse of a clock is a clock of its own, so an inverter does not alias
+  // its input, but two inverters of the same clock are the same clock.
+  bool changed = false;
+  DenseMap<unsigned, Value> inverterOfInput;
+  for (auto inv : inverters) {
+    unsigned input = find(track(inv.getInput()));
+    auto [it, inserted] = inverterOfInput.try_emplace(input, inv.getOutput());
+    if (!inserted)
+      changed |= unionClocks(it->second, inv.getOutput());
+  }
+  return changed;
 }
 
 void ClockAliasAnalysis::closeOverInstances(InstanceGraph &ig) {

@@ -76,9 +76,10 @@ public:
   ///
   /// Two values alias iff they are provably driven by the same base clock. A
   /// gate aliases its input, and an appended base port aliases the port it
-  /// shadows. Muxes, `clock_div` and `clock_inv` start new base clocks. Values
-  /// of a module that alias do so in every instance of it. `false` means "not
-  /// proven equal", never "proven different".
+  /// shadows. Muxes, `clock_div` and `clock_inv` start new base clocks, but the
+  /// `clock_inv`s of aliased clocks alias each other. Values of a module that
+  /// alias do so in every instance of it. `false` means "not proven equal",
+  /// never "proven different".
   class ClockAliasAnalysis {
   public:
     bool alias(Value a, Value b) const {
@@ -121,6 +122,9 @@ public:
     bool unionClocks(Value a, Value b);
     bool unionNodes(unsigned a, unsigned b);
     void closeOverInstances(InstanceGraph &ig);
+    /// Aliases the results of inverters of aliased clocks. Returns whether any
+    /// classes were merged.
+    bool mergeInverters(ArrayRef<ClockInverterIntrinsicOp> inverters);
     void setBaseClocks(ArrayRef<Value> baseClks);
     void clear();
 

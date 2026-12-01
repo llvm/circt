@@ -1102,3 +1102,23 @@ firrtl.circuit "ExtForce" {
     // CHECK-NEXT: firrtl.matchingconnect %[[CLK]], %clock
   }
 }
+
+// -----
+// TEST 27: Force and release on separate inversions of the same clock are in
+// the same clock domain.
+
+// CHECK-LABEL: firrtl.module @ForceReleaseInvertedClock
+firrtl.circuit "ForceReleaseInvertedClock" {
+  firrtl.module @ForceReleaseInvertedClock(in %clock: !firrtl.clock, in %en: !firrtl.uint<1>, in %en2: !firrtl.uint<1>, in %v: !firrtl.uint<8>, out %o: !firrtl.uint<8>) {
+    %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>, !firrtl.rwprobe<uint<8>>
+    firrtl.matchingconnect %w, %v : !firrtl.uint<8>
+    firrtl.matchingconnect %o, %w : !firrtl.uint<8>
+    %inv1 = firrtl.int.clock_inv %clock
+    %inv2 = firrtl.int.clock_inv %clock
+    firrtl.ref.force %inv1, %en, %w_ref, %v : !firrtl.clock, !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
+    firrtl.ref.release %inv2, %en2, %w_ref : !firrtl.clock, !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>
+    // CHECK-NOT: firrtl.ref.force
+    // CHECK-NOT: firrtl.ref.release
+    // CHECK: firrtl.int.clock_inv %clock
+  }
+}
