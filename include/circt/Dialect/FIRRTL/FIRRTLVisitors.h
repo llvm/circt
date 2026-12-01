@@ -68,11 +68,11 @@ public:
             UninferredResetCastOp, ConstCastOp, RefCastOp,
             // Property expressions.
             StringConstantOp, FIntegerConstantOp, BoolConstantOp,
-            DoubleConstantOp, RegistryCreateOp, ListCreateOp, ListConcatOp,
-            ListLengthOp, ListContainsOp, OptionCreateOp, OptionGetOrElseOp,
-            UnresolvedPathOp, PathOp, IntegerAddOp, IntegerMulOp, IntegerShrOp,
-            IntegerAndOp, IntegerOrOp, IntegerNotOp, StringConcatOp, PropEqOp,
-            BoolAndOp, BoolOrOp, BoolXorOp, UnknownValueOp,
+            DoubleConstantOp, ListCreateOp, ListConcatOp, ListLengthOp,
+            ListContainsOp, OptionCreateOp, OptionGetOrElseOp, UnresolvedPathOp,
+            PathOp, IntegerAddOp, IntegerMulOp, IntegerShrOp, IntegerAndOp,
+            IntegerOrOp, IntegerNotOp, StringConcatOp, PropEqOp, BoolAndOp,
+            BoolOrOp, BoolXorOp, UnknownValueOp,
             // Format String expressions
             TimeOp, HierarchicalModuleNameOp>([&](auto expr) -> ResultType {
           return thisCast->visitExpr(expr, args...);
@@ -231,7 +231,6 @@ public:
   HANDLE(FIntegerConstantOp, Unhandled);
   HANDLE(BoolConstantOp, Unhandled);
   HANDLE(DoubleConstantOp, Unhandled);
-  HANDLE(RegistryCreateOp, Unhandled);
   HANDLE(ListCreateOp, Unhandled);
   HANDLE(ListConcatOp, Unhandled);
   HANDLE(ListLengthOp, Unhandled);
@@ -347,7 +346,7 @@ public:
     return TypeSwitch<Operation *, ResultType>(op)
         .template Case<InstanceOp, InstanceChoiceOp, ObjectOp, ObjectCreateOp,
                        MemOp, NodeOp, RegOp, RegResetOp, WireOp, VerbatimWireOp,
-                       ContractOp, DomainCreateOp>(
+                       ContractOp, DomainCreateOp, RegistryCreateOp>(
             [&](auto opNode) -> ResultType {
               return thisCast->visitDecl(opNode, args...);
             })
@@ -385,6 +384,7 @@ public:
   HANDLE(VerbatimWireOp);
   HANDLE(ContractOp);
   HANDLE(DomainCreateOp);
+  HANDLE(RegistryCreateOp);
 #undef HANDLE
 };
 
