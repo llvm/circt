@@ -107,7 +107,6 @@ struct OpLowering {
   LogicalResult lower(llhd::FinalOp op);
   LogicalResult lower(llhd::CurrentTimeOp op);
   LogicalResult lower(llhd::SignalOp op);
-  LogicalResult lower(llhd::ProbeOp op);
   LogicalResult lower(llhd::AssignOp op);
   LogicalResult lower(llhd::DriveOp op);
   LogicalResult lower(FixedPointOp op);
@@ -481,9 +480,9 @@ LogicalResult OpLowering::lower() {
       // Operations with special lowering.
       .Case<StateOp, sim::DPICallOp, MemoryOp, TapOp, InstanceOp,
             CoroutineInstanceOp, hw::TriggeredOp, hw::OutputOp, seq::InitialOp,
-            llhd::FinalOp, llhd::CurrentTimeOp, llhd::SignalOp, llhd::ProbeOp,
-            llhd::AssignOp, llhd::DriveOp, FixedPointOp,
-            sim::ClockedTerminateOp>([&](auto op) { return lower(op); })
+            llhd::FinalOp, llhd::CurrentTimeOp, llhd::SignalOp, llhd::AssignOp,
+            llhd::DriveOp, FixedPointOp, sim::ClockedTerminateOp>(
+          [&](auto op) { return lower(op); })
 
       // Keep rejecting net assignments through the local-signal check.
       .Case<llhd::AssignNetOp>([&](auto op) { return lowerImmediateDrive(op); })
@@ -577,17 +576,6 @@ LogicalResult OpLowering::lower(StateOp op) {
                                                inputs)
                              .getResults();
                        });
-}
-
-LogicalResult OpLowering::lower(llhd::ProbeOp op) {
-  auto value = lowerValue(op.getResult(), phase);
-  if (initial)
-    return success();
-
-  if (!value)
-    return failure();
-  module.loweredValues[{op.getResult(), phase}] = value;
-  return success();
 }
 
 /// Lower one iteration at the current insertion point and collect its outputs.
@@ -1891,18 +1879,11 @@ Value OpLowering::lowerValue(llhd::ProbeOp op, OpResult result, Phase phase) {
 
     // Mark the ops containing non-probe users of the signal as pending.
     auto *block = ref.getParentBlock();
-    auto *probeAncestor = block->findAncestorOpInBlock(*op);
     for (auto *user : ref.getUsers()) {
       if (isa<llhd::ProbeOp>(user))
         continue;
-      if (auto drive = dyn_cast<llhd::DriveLikeOp>(user);
-          drive && drive.getDriven() != ref)
-        continue;
-      auto *ancestor = block->findAncestorOpInBlock(*user);
-      if (!ancestor || ancestor == probeAncestor ||
-          isa<seq::InitialOp, llhd::FinalOp>(ancestor))
-        continue;
-      addPending(ancestor, phase);
+      if (auto *ancestor = block->findAncestorOpInBlock(*user))
+        addPending(ancestor, phase);
     }
     return {};
   }
