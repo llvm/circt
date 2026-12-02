@@ -1517,8 +1517,8 @@ firrtl.circuit "PropEqInvalidRhs" {
 }
 
 // -----
-// Different property types cannot be compared even when both types are
-// supported by prop.eq.
+// The IR requires matching types. Mixed Class/AnyRef comparisons in FIRRTL
+// source require an explicit Class-to-AnyRef cast in the IR.
 firrtl.circuit "PropEqMismatchedClassAnyRef" {
   firrtl.class @Foo() {}
   firrtl.module @PropEqMismatchedClassAnyRef(

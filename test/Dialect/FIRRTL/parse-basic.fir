@@ -1803,6 +1803,8 @@ circuit PropEqReferences :
     input ref : AnyRef
     output classEq : Bool
     output anyRefEq : Bool
+    output classAnyRefEq : Bool
+    output anyRefClassEq : Bool
 
     ; CHECK: [[CLASS_EQ:%.+]] = firrtl.prop.eq %obj, %obj : !firrtl.class<@Foo()>
     ; CHECK: firrtl.propassign %classEq, [[CLASS_EQ]]
@@ -1811,6 +1813,16 @@ circuit PropEqReferences :
     ; CHECK: [[ANYREF_EQ:%.+]] = firrtl.prop.eq %ref, %ref : !firrtl.anyref
     ; CHECK: firrtl.propassign %anyRefEq, [[ANYREF_EQ]]
     propassign anyRefEq, prop_eq(ref, ref)
+
+    ; CHECK: [[CLASS_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Foo()>
+    ; CHECK-NEXT: [[CLASS_ANYREF_EQ:%.+]] = firrtl.prop.eq [[CLASS_REF]], %ref : !firrtl.anyref
+    ; CHECK-NEXT: firrtl.propassign %classAnyRefEq, [[CLASS_ANYREF_EQ]]
+    propassign classAnyRefEq, prop_eq(obj, ref)
+
+    ; CHECK: [[CLASS_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Foo()>
+    ; CHECK-NEXT: [[ANYREF_CLASS_EQ:%.+]] = firrtl.prop.eq %ref, [[CLASS_REF]] : !firrtl.anyref
+    ; CHECK-NEXT: firrtl.propassign %anyRefClassEq, [[ANYREF_CLASS_EQ]]
+    propassign anyRefClassEq, prop_eq(ref, obj)
 
 ;// -----
 FIRRTL version 5.0.0
