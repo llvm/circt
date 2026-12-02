@@ -63,6 +63,15 @@ func.func @StorageAccess(%arg0: !arc.storage) {
   return
 }
 
+// CHECK-LABEL: func.func @ContextStateOffset
+func.func @ContextStateOffset(%arg0: !arc.context) {
+  // CHECK-NEXT: arc.context.state_offset %arg0[42] : !arc.state<i9>
+  // CHECK-NEXT: arc.context.state_offset %arg0[1337] : !arc.memory<4 x i19, i32>
+  %0 = arc.context.state_offset %arg0[42] : !arc.state<i9>
+  %1 = arc.context.state_offset %arg0[1337] : !arc.memory<4 x i19, i32>
+  return
+}
+
 // CHECK-LABEL: func.func @zeroCount
 func.func @zeroCount(%arg0 : i32) {
   // CHECK-NEXT: {{%.+}} = arc.zero_count leading %arg0  : i32
