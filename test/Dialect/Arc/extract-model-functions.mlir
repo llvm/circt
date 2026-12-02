@@ -79,7 +79,6 @@ arc.model @PureChain io !hw.modty<> {
 // CHECK-NEXT:    arc.root_output "b", %arg0 {offset = 12 : i32}
 // CHECK-NEXT:    arc.alloc_state %arg0 {offset = 16 : i32}
 // CHECK-NEXT:    arc.alloc_memory %arg0 {offset = 20 : i32, stride = 1 : i32}
-// CHECK-NEXT:    arc.alloc_storage %arg0[22], 2
 // CHECK-NEXT:  }
 arc.model @Layout io !hw.modty<input a : i1, output b : i1> {
 ^bb0(%arg0: !arc.storage):
@@ -87,7 +86,6 @@ arc.model @Layout io !hw.modty<input a : i1, output b : i1> {
   arc.root_output "b", %arg0 {offset = 12 : i32} : (!arc.storage) -> !arc.state<i1>
   arc.alloc_state %arg0 {offset = 16 : i32} : (!arc.storage) -> !arc.state<i42>
   arc.alloc_memory %arg0 {offset = 20 : i32, stride = 1 : i32} : (!arc.storage) -> !arc.memory<2 x i1, i1>
-  arc.alloc_storage %arg0[22], 2
   %0 = arc.storage.get %arg0[16] : !arc.storage -> !arc.state<i42>
   %1 = arc.state_read %0 : <i42>
   func.call @DummyB(%1) : (i42) -> ()

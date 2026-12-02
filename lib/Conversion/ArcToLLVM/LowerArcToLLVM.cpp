@@ -82,44 +82,6 @@ struct ModelOpLowering : public OpConversionPattern<arc::ModelOp> {
   }
 };
 
-struct AllocStorageOpLowering
-    : public OpConversionPattern<arc::AllocStorageOp> {
-  using OpConversionPattern::OpConversionPattern;
-  LogicalResult
-  matchAndRewrite(arc::AllocStorageOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    auto type = typeConverter->convertType(op.getType());
-    if (!op.getOffset().has_value())
-      return failure();
-    rewriter.replaceOpWithNewOp<LLVM::GEPOp>(op, type, rewriter.getI8Type(),
-                                             adaptor.getInput(),
-                                             LLVM::GEPArg(*op.getOffset()));
-    return success();
-  }
-};
-
-template <class ConcreteOp>
-struct AllocStateLikeOpLowering : public OpConversionPattern<ConcreteOp> {
-  using OpConversionPattern<ConcreteOp>::OpConversionPattern;
-  using OpConversionPattern<ConcreteOp>::typeConverter;
-  using OpAdaptor = typename ConcreteOp::Adaptor;
-
-  LogicalResult
-  matchAndRewrite(ConcreteOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    // Get a pointer to the correct offset in the storage.
-    auto offsetAttr = op->template getAttrOfType<IntegerAttr>("offset");
-    if (!offsetAttr)
-      return failure();
-    Value ptr = LLVM::GEPOp::create(
-        rewriter, op->getLoc(), adaptor.getStorage().getType(),
-        rewriter.getI8Type(), adaptor.getStorage(),
-        LLVM::GEPArg(offsetAttr.getValue().getZExtValue()));
-    rewriter.replaceOp(op, ptr);
-    return success();
-  }
-};
-
 struct StateReadOpLowering : public OpConversionPattern<arc::StateReadOp> {
   using OpConversionPattern::OpConversionPattern;
   LogicalResult
@@ -249,24 +211,6 @@ struct TimeToIntOpLowering : public OpConversionPattern<llhd::TimeToIntOp> {
 //===----------------------------------------------------------------------===//
 // Memory and Storage Lowering
 //===----------------------------------------------------------------------===//
-
-struct AllocMemoryOpLowering : public OpConversionPattern<arc::AllocMemoryOp> {
-  using OpConversionPattern::OpConversionPattern;
-  LogicalResult
-  matchAndRewrite(arc::AllocMemoryOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    auto offsetAttr = op->getAttrOfType<IntegerAttr>("offset");
-    if (!offsetAttr)
-      return failure();
-    Value ptr = LLVM::GEPOp::create(
-        rewriter, op.getLoc(), adaptor.getStorage().getType(),
-        rewriter.getI8Type(), adaptor.getStorage(),
-        LLVM::GEPArg(offsetAttr.getValue().getZExtValue()));
-
-    rewriter.replaceOp(op, ptr);
-    return success();
-  }
-};
 
 struct StorageGetOpLowering : public OpConversionPattern<arc::StorageGetOp> {
   using OpConversionPattern::OpConversionPattern;
@@ -1890,11 +1834,6 @@ void LowerArcToLLVMPass::runOnOperation() {
   // Arc patterns.
   // clang-format off
   patterns.add<
-    AllocMemoryOpLowering,
-    AllocStateLikeOpLowering<arc::AllocStateOp>,
-    AllocStateLikeOpLowering<arc::RootInputOp>,
-    AllocStateLikeOpLowering<arc::RootOutputOp>,
-    AllocStorageOpLowering,
     AsContextOpLowering,
     ClockGateOpLowering,
     ClockInvOpLowering,

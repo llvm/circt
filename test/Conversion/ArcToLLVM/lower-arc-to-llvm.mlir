@@ -33,46 +33,25 @@ func.func @Types(
 // CHECK-SAME:  ) -> !llvm.struct<(
 // CHECK-SAME:    ptr
 // CHECK-SAME:    ptr
-// CHECK-SAME:    ptr
 // CHECK-SAME:  )> {
-func.func @StorageTypes(%arg0: !arc.storage) -> (!arc.state<i1>, !arc.memory<4 x i1, i2>, !arc.storage) {
+func.func @StorageTypes(%arg0: !arc.storage) -> (!arc.state<i1>, !arc.memory<4 x i1, i2>) {
   %0 = arc.storage.get %arg0[42] : !arc.storage -> !arc.state<i1>
   // CHECK-NEXT: [[OFFSET:%.+]] = llvm.mlir.constant(42 :
   // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[[[OFFSET]]]
   %1 = arc.storage.get %arg0[43] : !arc.storage -> !arc.memory<4 x i1, i2>
   // CHECK-NEXT: [[OFFSET:%.+]] = llvm.mlir.constant(43 :
   // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[[[OFFSET]]]
-  %2 = arc.storage.get %arg0[44] : !arc.storage -> !arc.storage
-  // CHECK-NEXT: [[OFFSET:%.+]] = llvm.mlir.constant(44 :
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[[[OFFSET]]]
-  return %0, %1, %2 : !arc.state<i1>, !arc.memory<4 x i1, i2>, !arc.storage
+  return %0, %1 : !arc.state<i1>, !arc.memory<4 x i1, i2>
   // CHECK: llvm.return
-}
-// CHECK-NEXT: }
-
-// CHECK-LABEL: llvm.func @StateAllocation(
-// CHECK-SAME:    %arg0: !llvm.ptr) {
-func.func @StateAllocation(%arg0: !arc.storage) {
-  arc.root_input "a", %arg0 {offset = 0} : (!arc.storage) -> !arc.state<i1>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[0]
-  arc.root_output "b", %arg0 {offset = 1} : (!arc.storage) -> !arc.state<i2>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[1]
-  arc.alloc_state %arg0 {offset = 2} : (!arc.storage) -> !arc.state<i3>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[2]
-  arc.alloc_memory %arg0 {offset = 3, stride = 1} : (!arc.storage) -> !arc.memory<4 x i1, i2>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[3]
-  arc.alloc_storage %arg0[7], 3
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[7]
-  return
-  // CHECK-NEXT: llvm.return
 }
 // CHECK-NEXT: }
 
 // CHECK-LABEL: llvm.func @StateUpdates(
 // CHECK-SAME:    %arg0: !llvm.ptr) {
 func.func @StateUpdates(%arg0: !arc.storage) {
-  %0 = arc.alloc_state %arg0 {offset = 0} : (!arc.storage) -> !arc.state<i1>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[0]
+  %0 = arc.storage.get %arg0[0] : !arc.storage -> !arc.state<i1>
+  // CHECK-NEXT: [[OFFSET:%.+]] = llvm.mlir.constant(0 :
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[[[OFFSET]]]
   %1 = arc.state_read %0 : <i1>
   // CHECK-NEXT: [[LOAD:%.+]] = llvm.load [[PTR]] : !llvm.ptr -> i1
   arc.state_write %0 = %1 : <i1>
@@ -85,8 +64,9 @@ func.func @StateUpdates(%arg0: !arc.storage) {
 // CHECK-LABEL: llvm.func @MemoryUpdates(
 // CHECK-SAME:    %arg0: !llvm.ptr, %arg1: i1) {
 func.func @MemoryUpdates(%arg0: !arc.storage, %enable: i1) {
-  %0 = arc.alloc_memory %arg0 {offset = 0, stride = 6} : (!arc.storage) -> !arc.memory<4 x i42, i19>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[0]
+  %0 = arc.storage.get %arg0[0] : !arc.storage -> !arc.memory<4 x i42, i19>
+  // CHECK-NEXT: [[OFFSET:%.+]] = llvm.mlir.constant(0 :
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[[[OFFSET]]]
 
   %clk = hw.constant true
   %c3_i19 = hw.constant 3 : i19

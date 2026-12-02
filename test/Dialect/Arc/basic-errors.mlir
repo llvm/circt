@@ -768,3 +768,21 @@ arc.coroutine.define @Foo(%arg0: i42) {
 ^bb1(%arg1: i42, %arg2: i9001):
   arc.coroutine.halt
 }
+
+// -----
+
+arc.model @Foo io !hw.modty<> {
+^bb0(%arg0: !arc.storage):
+  arc.initial {
+    // expected-error @below {{'arc.alloc_state' op expects parent op 'arc.model'}}
+    arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i1>
+  }
+}
+
+// -----
+
+func.func @Foo(%arg0: !arc.storage) {
+  // expected-error @below {{'arc.root_input' op expects parent op 'arc.model'}}
+  arc.root_input "a", %arg0 : (!arc.storage) -> !arc.state<i1>
+  return
+}

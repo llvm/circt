@@ -108,11 +108,11 @@ func.func @test_mux(%a: !hw.array<2xi32>, %b: !hw.array<2xi32>, %c: i1) -> !hw.a
   return %r : !hw.array<2xi32>
 }
 
-// CHECK-LABEL: func.func @test_alloc_state
+// CHECK-LABEL: arc.model @test_alloc_state
 // CHECK: arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<!arc.arrayref<2xi32>>
-func.func @test_alloc_state(%arg0: !arc.storage) -> !arc.state<!hw.array<2xi32>> {
+arc.model @test_alloc_state io !hw.modty<> {
+^bb0(%arg0: !arc.storage):
   %0 = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<!hw.array<2xi32>>
-  return %0 : !arc.state<!hw.array<2xi32>>
 }
 
 // CHECK-LABEL: func.func @test_state_read

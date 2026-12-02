@@ -461,7 +461,9 @@ def FinalOp : ArcOp<"final", [
 // Storage Allocation
 //===----------------------------------------------------------------------===//
 
-def AllocStateOp : ArcOp<"alloc_state", [MemoryEffects<[MemAlloc]>]> {
+def AllocStateOp : ArcOp<"alloc_state", [
+  MemoryEffects<[MemAlloc]>, HasParent<"ModelOp">
+]> {
   let summary = "Allocate internal state";
   let arguments = (ins StorageType:$storage, UnitAttr:$tap);
   let results = (outs StateType:$state);
@@ -470,7 +472,9 @@ def AllocStateOp : ArcOp<"alloc_state", [MemoryEffects<[MemAlloc]>]> {
   }];
 }
 
-def AllocMemoryOp : ArcOp<"alloc_memory", [MemoryEffects<[MemAlloc]>]> {
+def AllocMemoryOp : ArcOp<"alloc_memory", [
+  MemoryEffects<[MemAlloc]>, HasParent<"ModelOp">
+]> {
   let summary = "Allocate a memory";
   let arguments = (ins StorageType:$storage);
   let results = (outs MemoryType:$memory);
@@ -479,19 +483,9 @@ def AllocMemoryOp : ArcOp<"alloc_memory", [MemoryEffects<[MemAlloc]>]> {
   }];
 }
 
-def AllocStorageOp : ArcOp<"alloc_storage", [MemoryEffects<[MemAlloc]>]> {
-  let summary = "Allocate contiguous storage space from a larger storage space";
-  let arguments = (ins StorageType:$input,
-                       UI32Attr:$size,
-                       OptionalAttr<I32Attr>:$offset);
-  let results = (outs StorageType:$output);
-  let assemblyFormat = [{
-    $input (`[` $offset^ `]`)? `,` $size attr-dict
-  }];
-}
-
 def RootInputOp : ArcOp<"root_input", [
-  DeclareOpInterfaceMethods<OpAsmOpInterface, ["getAsmResultNames"]>
+  DeclareOpInterfaceMethods<OpAsmOpInterface, ["getAsmResultNames"]>,
+  HasParent<"ModelOp">
 ]> {
   let summary = "A root input";
   let arguments = (ins StrAttr:$name, StorageType:$storage);
@@ -502,7 +496,8 @@ def RootInputOp : ArcOp<"root_input", [
 }
 
 def RootOutputOp : ArcOp<"root_output", [
-  DeclareOpInterfaceMethods<OpAsmOpInterface, ["getAsmResultNames"]>
+  DeclareOpInterfaceMethods<OpAsmOpInterface, ["getAsmResultNames"]>,
+  HasParent<"ModelOp">
 ]> {
   let summary = "A root output";
   let arguments = (ins StrAttr:$name, StorageType:$storage);
@@ -516,18 +511,16 @@ def RootOutputOp : ArcOp<"root_output", [
 // Storage Access
 //===----------------------------------------------------------------------===//
 
-def AllocatableType : AnyTypeOf<[StateType, MemoryType, StorageType,
-                                 ArrayRefType]>;
+def AllocatableType : AnyTypeOf<[StateType, MemoryType, ArrayRefType]>;
 
 def StorageGetOp : ArcOp<"storage.get", [Pure]> {
-  let summary = "Access an allocated state, memory, or storage slice";
+  let summary = "Access an allocated state or memory";
   let arguments = (ins StorageType:$storage, I32Attr:$offset);
   let results = (outs AllocatableType:$result);
   let assemblyFormat = [{
     $storage `[` $offset `]` attr-dict
     `:` qualified(type($storage)) `->` type($result)
   }];
-  let hasCanonicalizeMethod = 1;
 }
 
 //===----------------------------------------------------------------------===//
