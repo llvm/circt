@@ -277,11 +277,11 @@ struct ConvertArrayCreate : public OpConversionPattern<ArrayCreateOp> {
   }
 };
 
-struct ConvertStorageGet : public OpConversionPattern<StorageGetOp> {
+struct ConvertStorageGet : public OpConversionPattern<ContextStateOffsetOp> {
   using OpConversionPattern::OpConversionPattern;
 
   LogicalResult
-  matchAndRewrite(StorageGetOp op, OpAdaptor adaptor,
+  matchAndRewrite(ContextStateOffsetOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
     auto result = convertOpResultTypes(op, adaptor.getOperands(),
                                        *getTypeConverter(), rewriter);

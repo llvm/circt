@@ -1,13 +1,12 @@
 // RUN: circt-opt %s --arc-infer-context | FileCheck %s
 
 // An `arc.inferred_context` in the body of an `arc.model` resolves to the
-// context derived from the model's storage argument.
+// model's context argument.
 // CHECK-LABEL: arc.model @ModelBody
 arc.model @ModelBody io !hw.modty<> {
-// CHECK-NEXT: ^bb0(%arg0: !arc.storage):
-^bb0(%arg0: !arc.storage):
-  // CHECK-NEXT: [[CTX:%.+]] = arc.as_context %arg0 : !arc.storage
-  // CHECK-NEXT: arc.current_time [[CTX]]
+// CHECK-NEXT: ^bb0(%arg0: !arc.context):
+^bb0(%arg0: !arc.context):
+  // CHECK-NEXT: arc.current_time %arg0
   %ctx = arc.inferred_context
   %t = arc.current_time %ctx
 }
@@ -16,11 +15,10 @@ arc.model @ModelBody io !hw.modty<> {
 // `arc.inferred_context` is not the first operation.
 // CHECK-LABEL: arc.model @ModelBodyLate
 arc.model @ModelBodyLate io !hw.modty<> {
-// CHECK-NEXT: ^bb0(%arg0: !arc.storage):
-^bb0(%arg0: !arc.storage):
-  // CHECK-NEXT: [[CTX:%.+]] = arc.as_context %arg0 : !arc.storage
+// CHECK-NEXT: ^bb0(%arg0: !arc.context):
+^bb0(%arg0: !arc.context):
   // CHECK-NEXT: [[T:%.+]] = hw.constant 0
-  // CHECK-NEXT: arc.set_next_wakeup [[CTX]], [[T]]
+  // CHECK-NEXT: arc.set_next_wakeup %arg0, [[T]]
   %t = hw.constant 0 : i64
   %ctx = arc.inferred_context
   arc.set_next_wakeup %ctx, %t
@@ -31,7 +29,7 @@ arc.model @ModelBodyLate io !hw.modty<> {
 // is not itself flagged as needing a context argument, since the instance
 // provides the context.
 arc.model @sim_test io !hw.modty<> {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 // CHECK-LABEL: func.func @InstanceBody() {
 func.func @InstanceBody() {
@@ -59,9 +57,8 @@ func.func private @needsCtx() -> i64 {
 
 // CHECK-LABEL: arc.model @Caller
 arc.model @Caller io !hw.modty<> {
-^bb0(%arg0: !arc.storage):
-  // CHECK: [[CTX:%.+]] = arc.as_context %arg0
-  // CHECK-NEXT: func.call @needsCtx([[CTX]]) : (!arc.context) -> i64
+^bb0(%arg0: !arc.context):
+  // CHECK: func.call @needsCtx(%arg0) : (!arc.context) -> i64
   %r = func.call @needsCtx() : () -> i64
 }
 
@@ -106,9 +103,8 @@ func.func private @chainMid() -> i64 {
 }
 // CHECK: arc.model @ChainCaller
 arc.model @ChainCaller io !hw.modty<> {
-^bb0(%arg0: !arc.storage):
-  // CHECK: [[CTX:%.+]] = arc.as_context %arg0
-  // CHECK-NEXT: func.call @chainMid([[CTX]]) : (!arc.context) -> i64
+^bb0(%arg0: !arc.context):
+  // CHECK: func.call @chainMid(%arg0) : (!arc.context) -> i64
   %r = func.call @chainMid() : () -> i64
 }
 
@@ -127,9 +123,8 @@ func.func private @nestedRegion(%cond: i1) {
 }
 // CHECK: arc.model @NestedCaller
 arc.model @NestedCaller io !hw.modty<> {
-^bb0(%arg0: !arc.storage):
-  // CHECK: [[CTX:%.+]] = arc.as_context %arg0
-  // CHECK: func.call @nestedRegion(%{{.+}}, [[CTX]]) : (i1, !arc.context) -> ()
+^bb0(%arg0: !arc.context):
+  // CHECK: func.call @nestedRegion(%{{.+}}, %arg0) : (i1, !arc.context) -> ()
   %c = hw.constant true
   func.call @nestedRegion(%c) : (i1) -> ()
 }
@@ -145,16 +140,14 @@ func.func private @shared() -> i64 {
 }
 // CHECK: arc.model @ShareA
 arc.model @ShareA io !hw.modty<> {
-^bb0(%arg0: !arc.storage):
-  // CHECK: [[CTX1:%.+]] = arc.as_context %arg0
-  // CHECK-NEXT: func.call @shared([[CTX1]])
+^bb0(%arg0: !arc.context):
+  // CHECK: func.call @shared(%arg0)
   %r = func.call @shared() : () -> i64
 }
 // CHECK: arc.model @ShareB
 arc.model @ShareB io !hw.modty<> {
-^bb0(%arg0: !arc.storage):
-  // CHECK: [[CTX2:%.+]] = arc.as_context %arg0
-  // CHECK-NEXT: func.call @shared([[CTX2]])
+^bb0(%arg0: !arc.context):
+  // CHECK: func.call @shared(%arg0)
   %r = func.call @shared() : () -> i64
 }
 
@@ -175,7 +168,7 @@ func.func private @multiInfer() -> i64 {
 }
 // CHECK: arc.model @MultiCaller
 arc.model @MultiCaller io !hw.modty<> {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
   // CHECK: func.call @multiInfer
   %r = func.call @multiInfer() : () -> i64
 }
@@ -226,14 +219,13 @@ func.func private @uncalled() -> i64 {
   return %t : i64
 }
 
-// The initial and final functions of a model derive the context from their
-// storage argument, and pass it on to callees that need one.
-// CHECK-LABEL: func.func @FnModel_final(%arg0: !arc.storage) {
-// CHECK-NEXT:    [[CTX:%.+]] = arc.as_context %arg0 : !arc.storage
-// CHECK-NEXT:    arc.terminate [[CTX]], true
-// CHECK-NEXT:    call @FnModelHelper([[CTX]]) : (!arc.context) -> ()
+// The initial and final functions of a model take the context as their
+// argument, and pass it on to callees that need one.
+// CHECK-LABEL: func.func @FnModel_final(%arg0: !arc.context) {
+// CHECK-NEXT:    arc.terminate %arg0, true
+// CHECK-NEXT:    call @FnModelHelper(%arg0) : (!arc.context) -> ()
 // CHECK-NEXT:    return
-func.func @FnModel_final(%arg0: !arc.storage) {
+func.func @FnModel_final(%arg0: !arc.context) {
   %0 = arc.inferred_context
   arc.terminate %0, true
   func.call @FnModelHelper() : () -> ()
@@ -249,5 +241,5 @@ func.func private @FnModelHelper() {
 }
 
 arc.model @FnModel io !hw.modty<> final @FnModel_final {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }

@@ -318,8 +318,8 @@ LogicalResult ModelOp::verify() {
   if (getBodyBlock().getArguments().size() != 1)
     return emitOpError("must have exactly one argument");
   if (auto type = getBodyBlock().getArgument(0).getType();
-      !isa<StorageType>(type))
-    return emitOpError("argument must be of storage type");
+      !isa<ContextType>(type))
+    return emitOpError("argument must be of context type");
   return success();
 }
 
@@ -373,7 +373,7 @@ RuntimeModelOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
   return verifyModelFunctions(
       *this, symbolTable,
       {getInitialFnAttr(), getEvalFnAttr(), getFinalFnAttr()},
-      StorageType::get(getContext()), "must take a single storage argument");
+      ContextType::get(getContext()), "must take a single context argument");
 }
 
 //===----------------------------------------------------------------------===//

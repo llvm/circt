@@ -19,7 +19,7 @@ func.func @Foo1(%state: !arc.state<i8>, %val: i8) {
 // -----
 
 arc.model @Empty2 io !hw.modty<>  {
-  ^bb0(%arg0: !arc.storage):
+  ^bb0(%arg0: !arc.context):
 }
 
 func.func @Foo2(%state: !arc.state<i8>, %val: i8) {
@@ -31,7 +31,7 @@ func.func @Foo2(%state: !arc.state<i8>, %val: i8) {
 // -----
 
 arc.model @Empty3 io !hw.modty<>  traceTaps [#arc.trace_tap<i8, 0, ["foo"]>] {
-  ^bb0(%arg0: !arc.storage):
+  ^bb0(%arg0: !arc.context):
 }
 
 func.func @Foo3(%state: !arc.state<i8>, %val: i8) {
@@ -43,7 +43,7 @@ func.func @Foo3(%state: !arc.state<i8>, %val: i8) {
 // -----
 
 arc.model @Empty4 io !hw.modty<> traceTaps [#arc.trace_tap<i8, 0, ["foo"]>, #arc.trace_tap<i1, 1, ["bar"]>] {
-  ^bb0(%arg0: !arc.storage):
+  ^bb0(%arg0: !arc.context):
 }
 
 func.func @Foo4(%state: !arc.state<i8>, %val: i8) {

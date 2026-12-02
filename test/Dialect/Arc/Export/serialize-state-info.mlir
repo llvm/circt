@@ -3,32 +3,32 @@
 // CHECK-LABEL: "name": "Foo"
 // CHECK-DAG: "numStateBytes": 5724
 arc.model @Foo io !hw.modty<input a : i19, output b : i42> storageBytes 5724 {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
   // CHECK:      "name": "a"
   // CHECK-NEXT: "offset": 0
   // CHECK-NEXT: "numBits": 19
   // CHECK-NEXT: "type": "input"
-  arc.root_input "a", %arg0 {offset = 0} : (!arc.storage) -> !arc.state<i19>
+  arc.root_input "a" {offset = 0} : !arc.state<i19>
 
   // CHECK:      "name": "b"
   // CHECK-NEXT: "offset": 16
   // CHECK-NEXT: "numBits": 42
   // CHECK-NEXT: "type": "output"
-  arc.root_output "b", %arg0 {offset = 16} : (!arc.storage) -> !arc.state<i42>
+  arc.root_output "b" {offset = 16} : !arc.state<i42>
 }
 
 // CHECK-LABEL: "name": "Bar"
 // CHECK-DAG: "numStateBytes": 9001
 arc.model @Bar io !hw.modty<> storageBytes 9001  {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
   // CHECK-NOT: "offset": "420"
-  arc.alloc_state %arg0 {offset = 420} : (!arc.storage) -> !arc.state<i11>
+  arc.alloc_state {offset = 420} : !arc.state<i11>
 
   // CHECK:      "name": "x"
   // CHECK-NEXT: "offset": 24
   // CHECK-NEXT: "numBits": 63
   // CHECK-NEXT: "type": "register"
-  arc.alloc_state %arg0 {name = "x", offset = 24} : (!arc.storage) -> !arc.state<i63>
+  arc.alloc_state {name = "x", offset = 24} : !arc.state<i63>
 
   // CHECK:      "name": "y"
   // CHECK-NEXT: "offset": 48
@@ -36,21 +36,21 @@ arc.model @Bar io !hw.modty<> storageBytes 9001  {
   // CHECK-NEXT: "type": "memory"
   // CHECK-NEXT: "stride": 3
   // CHECK-NEXT: "depth": 5
-  arc.alloc_memory %arg0 {name = "y", offset = 48, stride = 3} : (!arc.storage) -> !arc.memory<5 x i17, i3>
+  arc.alloc_memory {name = "y", offset = 48, stride = 3} : !arc.memory<5 x i17, i3>
 
   // CHECK:      "name": "z"
   // CHECK-NEXT: "offset": 92
   // CHECK-NEXT: "numBits": 1337
   // CHECK-NEXT: "type": "wire"
-  arc.alloc_state %arg0 tap {name = "z", offset = 92} : (!arc.storage) -> !arc.state<i1337>
+  arc.alloc_state tap {name = "z", offset = 92} : !arc.state<i1337>
 }
 
 // CHECK-LABEL: "name": "Alpha"
 // CHECK: "initialFnSym": "AlphaInitialize"
 // CHECK: "finalFnSym": "AlphaFinalize"
 arc.model @Alpha io !hw.modty<> storageBytes 4 initial @AlphaInitialize final @AlphaFinalize {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
-func.func private @AlphaInitialize(!arc.storage)
-func.func private @AlphaFinalize(!arc.storage)
+func.func private @AlphaInitialize(!arc.context)
+func.func private @AlphaFinalize(!arc.context)

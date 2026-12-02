@@ -37,9 +37,6 @@ MLIR_CAPI_EXPORTED MlirType arcMemoryTypeGetWordType(MlirType type);
 MLIR_CAPI_EXPORTED MlirType arcMemoryTypeGetAddressType(MlirType type);
 MLIR_CAPI_EXPORTED unsigned arcMemoryTypeGetStride(MlirType type);
 
-MLIR_CAPI_EXPORTED bool arcTypeIsAStorage(MlirType type);
-MLIR_CAPI_EXPORTED MlirType arcStorageTypeGet(MlirContext ctx);
-
 MLIR_CAPI_EXPORTED bool arcTypeIsAContext(MlirType type);
 MLIR_CAPI_EXPORTED MlirType arcContextTypeGet(MlirContext ctx);
 
