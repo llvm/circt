@@ -334,8 +334,11 @@ Reading an empty FIFO or writing a full one is a protocol violation with
 undefined behavior. The default lowering (`--lower-seq-fifo`) does not guard
 against these accesses; it emits assertions instead, which are disabled during
 reset. This keeps the read and write enables out of the comparison logic: every
-status flag is a register, and in the pointer, count and flag updates the
-enables only select between values computed from registers.
+status flag is a register, and in the pointer and flag updates the enables only
+select between values computed from registers. The occupancy count register
+lags the actual occupancy by one cycle: it is updated from registered copies of
+its up and down conditions, so the enables do not feed its adder, whose carry
+chain would otherwise lengthen their paths.
 
 With a read latency above one, the default lowering (`--lower-seq-fifo`) reads
 the memory in the cycle `rdEn` is asserted and implements the remaining latency
