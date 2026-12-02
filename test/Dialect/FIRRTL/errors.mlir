@@ -3911,6 +3911,16 @@ firrtl.circuit "RegistryCustomMismatch" {
 
 // -----
 
+firrtl.circuit "RegistryOutputPort" {
+  firrtl.module @RegistryOutputPort(out %items: !firrtl.registry<integer>) {
+    %one = firrtl.integer 1
+    // expected-error @+1 {{registry has sink flow, expected source or duplex flow}}
+    firrtl.registry.insert %items, %one : !firrtl.registry<integer>
+  }
+}
+
+// -----
+
 firrtl.circuit "ObjectCreateWrongType" {
   firrtl.extclass @Class(in str: !firrtl.string)
   firrtl.module @ObjectCreateWrongType(in %int: !firrtl.integer) {
