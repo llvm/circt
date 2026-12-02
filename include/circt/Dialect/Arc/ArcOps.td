@@ -517,6 +517,22 @@ def StorageGetOp : ArcOp<"storage.get", [Pure]> {
   }];
 }
 
+def ContextStateOffsetOp : ArcOp<"context.state_offset", [Pure]> {
+  let summary = "Access an allocated state or memory";
+  let description = [{
+    Return a handle to the state or memory located at the given byte offset
+    into the model state of the instance identified by the context. The offset
+    is relative to the beginning of the model state, which is located behind
+    the context header.
+  }];
+  let arguments = (ins ContextType:$arcContext,
+                       ConfinedAttr<I32Attr, [IntNonNegative]>:$offset);
+  let results = (outs AllocatableType:$result);
+  let assemblyFormat = [{
+    $arcContext `[` $offset `]` attr-dict `:` qualified(type($result))
+  }];
+}
+
 //===----------------------------------------------------------------------===//
 // State Read/Write
 //===----------------------------------------------------------------------===//
