@@ -959,19 +959,7 @@ CreateSiFiveMetadataPass::emitSitestBlackboxMetadata(ObjectModelIR &omir) {
 }
 
 void CreateSiFiveMetadataPass::runOnOperation() {
-  auto circuits = getOperation().getOps<CircuitOp>();
-  if (circuits.empty())
-    return;
-
-  circuitOp = *circuits.begin();
-
-  if (!llvm::hasSingleElement(circuits)) {
-    mlir::emitError(circuitOp.getLoc(),
-                    "cannot process multiple circuit operations")
-            .attachNote((*std::next(circuits.begin())).getLoc())
-        << "second circuit here";
-    return signalPassFailure();
-  }
+  circuitOp = getOperation();
 
   auto &instanceGraph = getAnalysis<InstanceGraph>();
   instanceInfo = &getAnalysis<InstanceInfo>();
@@ -1002,4 +990,5 @@ void CreateSiFiveMetadataPass::runOnOperation() {
   // Clear pass-global state as required by MLIR pass infrastructure.
   circuitOp = {};
   instanceInfo = {};
+  moduleNamespaces.clear();
 }
