@@ -822,7 +822,6 @@ CreateSiFiveMetadataPass::emitRetimeModulesMetadata(ObjectModelIR &omir) {
   // The output is a json array with each element a module name.
   unsigned index = 0;
   SmallVector<Attribute> symbols;
-  SmallString<3> placeholder;
   j.array([&] {
     for (auto module : circuitOp.getBodyBlock()->getOps<FModuleLike>()) {
       // The annotation has no supplemental information, just remove it.

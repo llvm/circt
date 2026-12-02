@@ -129,8 +129,6 @@ bool Converter::valueCallback(Value value, size_t bitPos, size_t inputIndex) {
 /// This method replaces marked operations with unrealized conversion casts
 /// and then runs dead code elimination to remove unused operations.
 void Converter::cleanup(hw::HWModuleOp module) {
-  SetVector<Operation *> operationsToErase;
-
   // Replace all operations marked for erasure with unrealized conversion casts
   // This allows DCE to determine if they're actually unused
   mlir::IRRewriter rewriter(module);

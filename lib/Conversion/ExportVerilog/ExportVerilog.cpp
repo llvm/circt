@@ -5196,7 +5196,6 @@ LogicalResult StmtEmitter::visitSV(GenerateCaseOp op) {
 
 LogicalResult StmtEmitter::visitSV(GenerateForOp op) {
   emitSVAttributes(op);
-  llvm::SmallPtrSet<Operation *, 8> ops;
   ps.addCallback({op, true});
   startStatement();
 
