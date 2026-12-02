@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Cosim no longer drops bits of host-to-device messages under Questa.**
+  `Cosim_Endpoint_FromHost` copied the last byte of a message whose width
+  isn't a multiple of 8 out of the DPI call's buffer with a continuous
+  assignment, which Questa didn't always update. Such messages lost their top
+  bits: a 4-bit argument arrived as 0, and MMIO writes became reads. The
+  endpoint now packs each message in the clocked block which receives it.
+- **`esi-cosim`'s Verilator build now enables C++ coroutines**, with
+  `-fcoroutines` (GCC) or `/await:strict` (MSVC). Verilator implements timing
+  constructs with C++20 coroutines. `esi-cosim` builds models as C++17, where
+  GCC and MSVC support coroutines only with those flags, so models with timing
+  failed to compile. Verilator 5.054 enables timing more often than earlier
+  versions: an unused class with a `mailbox` is enough.
+
+## 0.9.0
+
 ### Breaking changes
 
 - **Cosim protocol v4: backpressure.** Cosim channels now apply credit-based
@@ -42,6 +59,15 @@
 
 ### Added
 
+- **Cosim write ports implement callback mode natively.** In callback mode, a
+  cosim write port calls the data fetch callback on the cosim client's
+  transport thread whenever the channel is below its in-flight limit (e.g. as
+  the simulation consumes frames) and the application may have data, and sends
+  each message immediately. So it needs no `poll()`, never holds a fetched
+  message, and `notifyAsyncDataAvailable()` doesn't block. It's built on
+  `RpcClient::connectServerSender()`, the client's equivalent of a write
+  port's callback mode, which fetches a message's frames whenever a
+  server-bound channel has room and its data source may have data.
 - **`SegmentedMessageData::asMessageData(scratch)`** returns the message
   itself if it is already a `MessageData`, otherwise flattens it into
   `scratch`. It replaces the internal `detail::getMessageDataRef()` helper.

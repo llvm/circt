@@ -85,3 +85,14 @@ hw.module @FixedPointNonFeedbackOldValue(in %clock: !seq.clock, in %input: i8) {
   // expected-remark @below {{computing initial phase here}}
   %q = arc.state @IdI8(%extra) clock %clock latency 1 : (i8) -> i8
 }
+
+// -----
+
+hw.module @LocalSignalInTriggered(in %clock: i1) {
+  // expected-remark @below {{computing new phase here}}
+  hw.triggered posedge %clock {
+    %zero = hw.constant 0 : i8
+    // expected-error @below {{'llhd.sig' op must be lowered in initial phase}}
+    %signal = llhd.sig %zero : <i8>
+  }
+}

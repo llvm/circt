@@ -108,10 +108,12 @@ struct OpLowering {
   LogicalResult lower(llhd::CurrentTimeOp op);
   LogicalResult lower(llhd::SignalOp op);
   LogicalResult lower(llhd::ProbeOp op);
-  LogicalResult lower(llhd::DriveLikeOp op);
+  LogicalResult lower(llhd::AssignOp op);
+  LogicalResult lower(llhd::DriveOp op);
   LogicalResult lower(FixedPointOp op);
   LogicalResult lower(sim::ClockedTerminateOp op);
 
+  LogicalResult lowerImmediateDrive(llhd::DriveLikeOp op);
   scf::IfOp createIfClockOp(Value clock);
 
   // Value Lowering. These functions are called from the `lower()` functions
@@ -125,9 +127,10 @@ struct OpLowering {
   Value lowerValue(sim::DPICallOp op, OpResult result, Phase phase);
   Value lowerValue(MemoryReadPortOp op, OpResult result, Phase phase);
   Value lowerValue(seq::InitialOp op, OpResult result, Phase phase);
-  Value lowerValue(llhd::ProbeOp op, OpResult result, Phase phase);
   Value lowerValue(FixedPointOp op, OpResult result, Phase phase);
   Value lowerValue(seq::FromImmutableOp op, OpResult result, Phase phase);
+  Value lowerValue(llhd::SignalOp op, OpResult result, Phase phase);
+  Value lowerValue(llhd::ProbeOp op, OpResult result, Phase phase);
 
   void addPending(Value value, Phase phase);
   void addPending(Operation *op, Phase phase);
@@ -171,8 +174,6 @@ struct ModuleLowering {
   DenseMap<Value, Value> allocatedInitials;
   /// The allocated storage for taps.
   DenseMap<Operation *, Value> allocatedTaps;
-  /// Persistent storage allocated for local LLHD signals.
-  DenseMap<Operation *, Value> allocatedSignals;
 
   /// A mapping from unlowered clocks to a value indicating a posedge. This is
   /// used to not create an excessive number of posedge detectors.
@@ -191,7 +192,6 @@ struct ModuleLowering {
   LogicalResult run();
   LogicalResult lowerOp(Operation *op);
   Value getAllocatedState(OpResult result);
-  Value getAllocatedSignal(llhd::SignalOp op);
   Value detectPosedge(Value clock);
   OpBuilder &getBuilder(Phase phase);
   Value requireLoweredValue(Value value, Phase phase, Location useLoc);
@@ -273,6 +273,8 @@ LogicalResult ModuleLowering::run() {
       continue;
     if (isa<MemoryReadPortOp, MemoryWritePortOp>(op))
       continue; // handled as part of `MemoryOp`
+    if (isa<llhd::ProbeOp>(op))
+      continue; // lowered on demand through `lowerValue`
     if (failed(lowerOp(&op)))
       return failure();
   }
@@ -292,14 +294,12 @@ LogicalResult ModuleLowering::lowerOp(Operation *op) {
 
   // Pick in which phases the given operation has to perform some work.
   SmallVector<Phase, 2> phases = {Phase::New};
-  if (isa<seq::InitialOp>(op))
+  if (isa<seq::InitialOp, llhd::SignalOp>(op))
     phases = {Phase::Initial};
   if (isa<llhd::FinalOp>(op))
     phases = {Phase::Final};
   if (isa<StateOp>(op))
     phases = {Phase::Initial, Phase::New};
-  if (isa<llhd::SignalOp>(op))
-    phases = {Phase::Initial};
 
   SmallVector<OpLowering> opsWorklist;
   SmallDenseSet<std::pair<const Operation *, Phase>> opsSeen;
@@ -375,10 +375,19 @@ Value ModuleLowering::getAllocatedState(OpResult result) {
   }
 
   // Create the allocation op.
-  auto alloc =
-      AllocStateOp::create(allocBuilder, result.getLoc(),
-                           StateType::get(result.getType()), storageArg);
+  auto stateType = result.getType();
+  if (auto refType = dyn_cast<llhd::RefType>(stateType))
+    stateType = refType.getNestedType();
+  auto alloc = AllocStateOp::create(allocBuilder, result.getLoc(),
+                                    StateType::get(stateType), storageArg);
   allocatedStates.insert({result, alloc});
+
+  // HACK: If the result comes from an LLHD signal, add its name as an attribute
+  // to the allocation. This should no longer be necessary once we properly
+  // support the Debug dialect.
+  if (auto sigOp = dyn_cast<llhd::SignalOp>(result.getOwner()))
+    if (auto name = sigOp.getNameAttr())
+      alloc->setAttr("name", name);
 
   // HACK: If the result comes from an instance op, add the instance and port
   // name as an attribute to the allocation. This will make it show up in the C
@@ -397,19 +406,6 @@ Value ModuleLowering::getAllocatedState(OpResult result) {
       if (result.getResultNumber() < names.size())
         alloc->setAttr("name", names[result.getResultNumber()]);
 
-  return alloc;
-}
-
-Value ModuleLowering::getAllocatedSignal(llhd::SignalOp op) {
-  if (auto alloc = allocatedSignals.lookup(op))
-    return alloc;
-
-  auto alloc =
-      AllocStateOp::create(allocBuilder, op.getLoc(),
-                           StateType::get(op.getInit().getType()), storageArg);
-  if (auto name = op.getNameAttr())
-    alloc->setAttr("name", name);
-  allocatedSignals.insert({op, alloc});
   return alloc;
 }
 
@@ -472,6 +468,10 @@ static scf::IfOp createOrReuseIf(OpBuilder &builder, Value condition,
   return scf::IfOp::create(builder, condition.getLoc(), condition, withElse);
 }
 
+// Operation and value lowering intentionally recurse to handle nested operation
+// bodies and values such as signal probes and immutable casts.
+// NOLINTBEGIN(misc-no-recursion)
+
 /// This function is called from the lowering worklist in order to perform a
 /// depth-first traversal of the surrounding module. These functions call
 /// `lowerValue` to mark their operands as dependencies in the depth-first
@@ -482,9 +482,11 @@ LogicalResult OpLowering::lower() {
       .Case<StateOp, sim::DPICallOp, MemoryOp, TapOp, InstanceOp,
             CoroutineInstanceOp, hw::TriggeredOp, hw::OutputOp, seq::InitialOp,
             llhd::FinalOp, llhd::CurrentTimeOp, llhd::SignalOp, llhd::ProbeOp,
-            llhd::DriveLikeOp, FixedPointOp, sim::ClockedTerminateOp>(
-          // NOLINTNEXTLINE(misc-no-recursion)
-          [&](auto op) { return lower(op); })
+            llhd::AssignOp, llhd::DriveOp, FixedPointOp,
+            sim::ClockedTerminateOp>([&](auto op) { return lower(op); })
+
+      // Keep rejecting net assignments through the local-signal check.
+      .Case<llhd::AssignNetOp>([&](auto op) { return lowerImmediateDrive(op); })
 
       // Operations that should be skipped entirely and never land on the
       // worklist to be lowered.
@@ -577,23 +579,6 @@ LogicalResult OpLowering::lower(StateOp op) {
                        });
 }
 
-/// Lower an LLHD signal to persistent model state. The signal initializer runs
-/// in arc.initial, which is executed once when the model instance is created.
-LogicalResult OpLowering::lower(llhd::SignalOp op) {
-  if (phase != Phase::Initial)
-    return op.emitOpError("signals inside triggered regions are not supported");
-
-  auto initialValue = lowerValue(op.getInit(), Phase::Initial);
-  if (initial)
-    return success();
-  if (!initialValue)
-    return failure();
-
-  auto state = module.getAllocatedSignal(op);
-  StateWriteOp::create(module.initialBuilder, op.getLoc(), state, initialValue);
-  return success();
-}
-
 LogicalResult OpLowering::lower(llhd::ProbeOp op) {
   auto value = lowerValue(op.getResult(), phase);
   if (initial)
@@ -602,51 +587,6 @@ LogicalResult OpLowering::lower(llhd::ProbeOp op) {
   if (!value)
     return failure();
   module.loweredValues[{op.getResult(), phase}] = value;
-  return success();
-}
-
-LogicalResult OpLowering::lower(llhd::DriveLikeOp op) {
-  auto value = lowerValue(op.getValue(), phase);
-  Value enable;
-  if (op.getEnable())
-    enable = lowerValue(op.getEnable(), phase);
-  if (initial)
-    return success();
-  if (!value || (op.getEnable() && !enable))
-    return failure();
-
-  auto signal = op.getDriven().getDefiningOp<llhd::SignalOp>();
-  if (!signal)
-    return op.emitOpError(
-        "only drives of locally defined signals are supported");
-
-  if (auto time = op.getTime()) {
-    auto delay = time.getDefiningOp<llhd::ConstantTimeOp>();
-    if (!delay || delay.getValue().getTime() != 0 ||
-        delay.getValue().getDelta() != 0)
-      return op.emitOpError("only zero-time, zero-delta drives are supported");
-  }
-
-  auto state = module.getAllocatedSignal(signal);
-  OpBuilder &builder = module.getBuilder(phase);
-  for (auto *user : signal->getUsers()) {
-    auto probe = dyn_cast<llhd::ProbeOp>(user);
-    if (!probe)
-      continue;
-    auto loweredValueKey = std::pair{probe.getResult(), Phase::Old};
-    if (module.loweredValues.contains(loweredValueKey))
-      continue;
-    auto oldValue = StateReadOp::create(builder, probe.getLoc(), state);
-    module.loweredValues[loweredValueKey] = oldValue;
-  }
-  if (enable) {
-    OpBuilder::InsertionGuard guard(builder);
-    auto ifOp = createOrReuseIf(builder, enable, false);
-    builder.setInsertionPoint(ifOp.thenYield());
-    StateWriteOp::create(builder, op.getLoc(), state, value);
-    return success();
-  }
-  StateWriteOp::create(builder, op.getLoc(), state, value);
   return success();
 }
 
@@ -1387,6 +1327,81 @@ LogicalResult OpLowering::lower(hw::OutputOp op) {
   return success();
 }
 
+/// Lower a signal to a storage allocation and a write of its initial value.
+LogicalResult OpLowering::lower(llhd::SignalOp op) {
+  if (phase != Phase::Initial)
+    return op.emitOpError("must be lowered in initial phase");
+  Value init;
+  if (op.getInit())
+    init = lowerValue(op.getInit(), Phase::Initial);
+  if (initial)
+    return success();
+  auto state = module.getAllocatedState(op->getResult(0));
+  module.loweredValues[{op.getResult(), Phase::Initial}] = state;
+  if (op.getInit()) {
+    if (!init)
+      return failure();
+    StateWriteOp::create(module.initialBuilder, op.getLoc(), state, init);
+  }
+  return success();
+}
+
+LogicalResult OpLowering::lower(llhd::AssignOp op) {
+  return lowerImmediateDrive(op);
+}
+
+LogicalResult OpLowering::lower(llhd::DriveOp op) {
+  if (!initial) {
+    auto delay = op.getTime().getDefiningOp<llhd::ConstantTimeOp>();
+    if (!delay || delay.getValue().getTime() != 0 ||
+        delay.getValue().getDelta() != 0)
+      return op.emitOpError("only zero-time, zero-delta drives are supported");
+  }
+  return lowerImmediateDrive(op);
+}
+
+/// Lower an immediate update to a (conditional) state write.
+LogicalResult OpLowering::lowerImmediateDrive(llhd::DriveLikeOp op) {
+  auto ref = op.getDriven();
+  if (!ref.getDefiningOp<llhd::SignalOp>()) {
+    if (!initial)
+      return op.emitOpError(
+          "only drives of locally defined signals are supported");
+    return success();
+  }
+
+  Value state = lowerValue(ref, phase);
+  Value value = lowerValue(op.getValue(), phase);
+  Value enable;
+  if (op.getEnable())
+    enable = lowerValue(op.getEnable(), phase);
+  if (initial)
+    return success();
+  if (!state || !value || (op.getEnable() && !enable))
+    return failure();
+
+  OpBuilder &builder = module.getBuilder(phase);
+  // Preserve the value before the first write for later old-phase requests.
+  for (auto *user : ref.getUsers()) {
+    auto probe = dyn_cast<llhd::ProbeOp>(user);
+    if (!probe)
+      continue;
+    auto loweredValueKey = std::pair{probe.getResult(), Phase::Old};
+    if (module.loweredValues.contains(loweredValueKey))
+      continue;
+    auto oldValue = StateReadOp::create(builder, probe.getLoc(), state);
+    module.loweredValues[loweredValueKey] = oldValue;
+  }
+
+  OpBuilder::InsertionGuard guard(builder);
+  if (enable) {
+    auto ifOp = createOrReuseIf(builder, enable, false);
+    builder.setInsertionPoint(ifOp.thenYield());
+  }
+  StateWriteOp::create(builder, op.getLoc(), state, value);
+  return success();
+}
+
 /// Lower `seq.initial` ops by inlining them into the `arc.initial` op.
 LogicalResult OpLowering::lower(seq::InitialOp op) {
   assert(phase == Phase::Initial);
@@ -1653,14 +1668,16 @@ Value OpLowering::lowerValue(Value value, Phase phase) {
     return lowerValue(dpiOp, result, phase);
   if (auto readOp = dyn_cast<MemoryReadPortOp>(op))
     return lowerValue(readOp, result, phase);
-  if (auto probeOp = dyn_cast<llhd::ProbeOp>(op))
-    return lowerValue(probeOp, result, phase);
   if (auto fixedPointOp = dyn_cast<FixedPointOp>(op))
     return lowerValue(fixedPointOp, result, phase);
   if (auto initialOp = dyn_cast<seq::InitialOp>(op))
     return lowerValue(initialOp, result, phase);
   if (auto castOp = dyn_cast<seq::FromImmutableOp>(op))
     return lowerValue(castOp, result, phase);
+  if (auto signalOp = dyn_cast<llhd::SignalOp>(op))
+    return lowerValue(signalOp, result, phase);
+  if (auto probeOp = dyn_cast<llhd::ProbeOp>(op))
+    return lowerValue(probeOp, result, phase);
 
   // Otherwise we mark the defining operation as to be lowered first. This will
   // cause the lookup in `loweredValues` above to return a value the next time
@@ -1784,46 +1801,6 @@ Value OpLowering::lowerValue(MemoryReadPortOp op, OpResult result,
                               address);
 }
 
-/// Handle uses of an LLHD signal probe. This creates an `arc.state_read` from
-/// the signal's storage. Reading the new value requires all drives to the
-/// signal to be lowered first, including the coroutines producing their values.
-/// This schedules chains of blocking assignments independently of source order.
-/// Cycles through signal assignments are rejected by the lowering worklist,
-/// since evaluating these would require iteration to a fixed point. Reading the
-/// old value requires that no drives have been lowered in the new phase yet.
-Value OpLowering::lowerValue(llhd::ProbeOp op, OpResult result, Phase phase) {
-  auto signal = op.getSignal().getDefiningOp<llhd::SignalOp>();
-  if (!signal) {
-    if (!initial)
-      op.emitOpError("only probes of locally defined signals are supported");
-    return {};
-  }
-
-  if (initial) {
-    addPending(signal.getResult(), Phase::Initial);
-    if (phase == Phase::New)
-      for (auto *user : signal->getUsers()) {
-        auto drive = dyn_cast<llhd::DriveLikeOp>(user);
-        if (drive && drive.getDriven() == op.getSignal())
-          addPending(drive, Phase::New);
-      }
-    return {};
-  }
-
-  if (phase == Phase::Old) {
-    for (auto *user : signal->getUsers()) {
-      auto drive = dyn_cast<llhd::DriveLikeOp>(user);
-      if (!drive || drive.getDriven() != op.getSignal())
-        continue;
-      assert(!module.loweredOps.contains({drive, Phase::New}) &&
-             "need old signal value but new value already written");
-    }
-  }
-
-  auto state = module.getAllocatedSignal(signal);
-  return StateReadOp::create(module.getBuilder(phase), result.getLoc(), state);
-}
-
 /// Old-phase reads of feedback results use the corresponding initial values,
 /// without depending on the new computation or its invariant inputs. New-phase
 /// reads require the stabilized loop results.
@@ -1884,6 +1861,68 @@ Value OpLowering::lowerValue(seq::FromImmutableOp op, OpResult result,
                              Phase phase) {
   return lowerValue(op.getInput(), phase);
 }
+
+/// Handle uses of a signal. A signal is represented by its state storage, which
+/// is allocated and initialized once in the initial phase and can be referred
+/// to from all phases.
+Value OpLowering::lowerValue(llhd::SignalOp op, OpResult result, Phase phase) {
+  if (initial) {
+    addPending(op.getResult(), Phase::Initial);
+    return {};
+  }
+  return module.loweredValues.lookup({result, Phase::Initial});
+}
+
+/// Handle probes of a signal as reads of its storage. Schedule non-probe
+/// users before new-phase reads only. Old-phase reads must see the value
+/// before any writes, either directly or through a snapshot made by a writer.
+Value OpLowering::lowerValue(llhd::ProbeOp op, OpResult result, Phase phase) {
+  auto ref = op.getSignal();
+  if (!ref.getDefiningOp<llhd::SignalOp>()) {
+    if (!initial)
+      op.emitOpError("only probes of locally defined signals are supported");
+    return {};
+  }
+
+  auto state = lowerValue(ref, phase);
+  if (initial) {
+    if (phase != Phase::New)
+      return {};
+
+    // Mark the ops containing non-probe users of the signal as pending.
+    auto *block = ref.getParentBlock();
+    auto *probeAncestor = block->findAncestorOpInBlock(*op);
+    for (auto *user : ref.getUsers()) {
+      if (isa<llhd::ProbeOp>(user))
+        continue;
+      if (auto drive = dyn_cast<llhd::DriveLikeOp>(user);
+          drive && drive.getDriven() != ref)
+        continue;
+      auto *ancestor = block->findAncestorOpInBlock(*user);
+      if (!ancestor || ancestor == probeAncestor ||
+          isa<seq::InitialOp, llhd::FinalOp>(ancestor))
+        continue;
+      addPending(ancestor, phase);
+    }
+    return {};
+  }
+  if (!state)
+    return {};
+
+  // An old-phase snapshot, if present, was returned by the generic lookup.
+  if (phase == Phase::Old) {
+    for (auto *user : ref.getUsers()) {
+      auto drive = dyn_cast<llhd::DriveLikeOp>(user);
+      if (!drive || drive.getDriven() != ref)
+        continue;
+      assert(!module.loweredOps.contains({drive, Phase::New}) &&
+             "need old signal value but new value already written");
+    }
+  }
+  return StateReadOp::create(module.getBuilder(phase), result.getLoc(), state);
+}
+
+// NOLINTEND(misc-no-recursion)
 
 /// Mark a value as to be lowered before the current op.
 void OpLowering::addPending(Value value, Phase phase) {

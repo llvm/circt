@@ -242,6 +242,10 @@ struct Context {
   Type convertType(const slang::ast::Type &type, LocationAttr loc = {});
   Type convertType(const slang::ast::DeclaredType &type);
 
+  /// Convert Slang AST attributes on `symbol` into `sv::SVAttributeAttr`s and
+  /// attach them to `op`.
+  void convertAttributes(const slang::ast::Symbol &symbol, Operation *op);
+
   /// Convert hierarchy and structure AST nodes to MLIR ops.
   LogicalResult convertCompilation();
   /// Convert a module and its ports to an empty module op in the IR. Also adds
@@ -397,6 +401,9 @@ struct Context {
   FailureOr<moore::SVModuleOp>
   convertUserDefinedPrimitiveDef(const slang::ast::PrimitiveSymbol &primitive);
 
+  FailureOr<moore::SVModuleOp> convertSequentialUserDefinedPrimitiveDef(
+      moore::SVModuleOp moduleOp, const slang::ast::PrimitiveSymbol &primitive);
+
   LogicalResult convertUserDefinedPrimitiveInstance(
       const slang::ast::PrimitiveInstanceSymbol &prim);
 
@@ -491,6 +498,13 @@ struct Context {
   convertSampledValueCallArity1(const slang::ast::SystemSubroutine &subroutine,
                                 Location loc, Value value, Type originalType,
                                 Value clockVal);
+
+  /// Convert sampled value system function calls with two arguments.
+  FailureOr<Value>
+  convertSampledValueCallArity2(const slang::ast::SystemSubroutine &subroutine,
+                                Location loc, Value firstArgVal,
+                                Type originalType, Value clockVal,
+                                const slang::ast::Expression &secondArgExpr);
 
   /// Evaluate the constant value of an expression.
   slang::ConstantValue evaluateConstant(const slang::ast::Expression &expr);

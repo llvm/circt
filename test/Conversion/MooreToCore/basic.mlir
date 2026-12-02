@@ -640,6 +640,20 @@ moore.module @NetType(in %i1net : !moore.net<!moore.i1>, in %structnet : !moore.
   moore.assign %structnet, %2 : net<struct<{a: i8, b: i8}>>
 }
 
+// CHECK-LABEL: hw.module @WaitEventObservesNet
+moore.module @WaitEventObservesNet(in %a : !moore.net<i1>) {
+  // CHECK: [[PRB:%.+]] = llhd.prb_net %a : i1
+  // CHECK: llhd.process {
+  moore.procedure initial {
+    // CHECK: llhd.wait ([[PRB]] : i1)
+    moore.wait_event {
+      %0 = moore.read %a : net<i1>
+      moore.detect_event any %0 : i1
+    }
+    moore.return
+  }
+}
+
 // CHECK-LABEL: hw.module @UnpackedArray
 moore.module @UnpackedArray(in %arr : !moore.uarray<2 x i32>, in %sel : !moore.i1, out c : !moore.i32) {
   // CHECK: hw.array_get %arr[%sel] : !hw.array<2xi32>, i1
@@ -2569,4 +2583,28 @@ func.func @UArrayCmpElementFallback(
 // CHECK-LABEL: hw.module @ModuleWithAttrs() attributes {sv.attributes = [#sv.attribute<"flag_attr">, #sv.attribute<"str_attr" = "\22hello\22">, #sv.attribute<"int_attr" = "42">]}
 moore.module @ModuleWithAttrs() attributes {sv.attributes = [#sv.attribute<"flag_attr">, #sv.attribute<"str_attr" = "\22hello\22">, #sv.attribute<"int_attr" = "42">]} {
   moore.output
+}
+
+// CHECK-LABEL: hw.module @InstanceWithAttrs()
+// CHECK-NEXT:    hw.instance "u0" @ModuleWithAttrs() -> () {sv.attributes = [#sv.attribute<"keep_hierarchy">, #sv.attribute<"mark" = "\22val\22">]}
+// CHECK-NEXT:    hw.output
+moore.module @InstanceWithAttrs() {
+  moore.instance "u0" @ModuleWithAttrs() -> () {sv.attributes = [#sv.attribute<"keep_hierarchy">, #sv.attribute<"mark" = "\22val\22">]}
+  moore.output
+}
+
+// Exercise `InstanceOpConversion` and `HWInstanceOpConversion` with non-core
+// `moore` port types so `sv.attributes` propagation through both patterns is
+// verified.
+// CHECK-LABEL: hw.module private @TypedChild(in %in : i1, out out : i1)
+moore.module private @TypedChild(in %in : !moore.l1, out out : !moore.l1) {
+  moore.output %in : !moore.l1
+}
+
+// CHECK-LABEL: hw.module @TypedInstanceWithAttrs(in %a : i1, out y : i1)
+// CHECK-NEXT:    %u0.out = hw.instance "u0" @TypedChild(in: %a: i1) -> (out: i1) {sv.attributes = [#sv.attribute<"keep_hierarchy">]}
+// CHECK-NEXT:    hw.output %u0.out : i1
+moore.module @TypedInstanceWithAttrs(in %a : !moore.l1, out y : !moore.l1) {
+  %y = moore.instance "u0" @TypedChild(in: %a: !moore.l1) -> (out: !moore.l1) {sv.attributes = [#sv.attribute<"keep_hierarchy">]}
+  moore.output %y : !moore.l1
 }

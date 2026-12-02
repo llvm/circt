@@ -1379,6 +1379,17 @@ firrtl.circuit "ListOfHW" {
 
 // -----
 
+// Options can only contain properties.
+// expected-error @below {{expected property type, found '!firrtl.uint<1>'}}
+firrtl.module @OptionOfHW(in %in: !firrtl.option<uint<1>>) {}
+
+// -----
+
+// expected-error @below {{options cannot be const}}
+firrtl.module @ConstOption(in %in: !firrtl.const.option<integer>) {}
+
+// -----
+
 // Reject list.create with mixed element types.
 firrtl.circuit "MixedList" {
   firrtl.module @MixedList(
@@ -2133,6 +2144,101 @@ firrtl.circuit "LayerBlockDrivesSinksOutsideSubaccess" {
       %b_i = firrtl.subaccess %b[%i] : !firrtl.vector<uint<1>, 2>, !firrtl.uint<1>
       // expected-error @below {{'firrtl.matchingconnect' op connects to a destination which is defined outside its enclosing layer block}}
       firrtl.matchingconnect %b_i, %a : !firrtl.uint<1>
+    }
+  }
+}
+
+// -----
+
+// A layer block may not attach to an analog declared outside the layer block.
+firrtl.circuit "LayerBlockAttachesOutside" {
+  firrtl.layer @A bind {}
+  firrtl.extmodule @Bar(in a: !firrtl.analog<1>)
+  // expected-note @below {{operand is defined here}}
+  firrtl.module @LayerBlockAttachesOutside(in %a: !firrtl.analog<1>) {
+    // expected-note @below {{enclosing layer block is defined here}}
+    firrtl.layerblock @A {
+      %b_a = firrtl.instance b @Bar(in a: !firrtl.analog<1>)
+      // expected-error @below {{'firrtl.attach' op attaches to "a" which is defined outside its enclosing layer block for layer @A}}
+      firrtl.attach %b_a, %a : !firrtl.analog<1>, !firrtl.analog<1>
+    }
+  }
+}
+
+// -----
+
+// A nested layer block may not attach to an analog declared in its parent.
+firrtl.circuit "LayerBlockAttachesOutsideNested" {
+  firrtl.layer @A bind {
+    firrtl.layer @B bind {}
+  }
+  firrtl.module @LayerBlockAttachesOutsideNested() {
+    firrtl.layerblock @A {
+      // expected-note @below {{operand is defined here}}
+      %w = firrtl.wire : !firrtl.analog<1>
+      // expected-note @below {{enclosing layer block is defined here}}
+      firrtl.layerblock @A::@B {
+        %x = firrtl.wire : !firrtl.analog<1>
+        // expected-error @below {{'firrtl.attach' op attaches to "w" which is defined outside its enclosing layer block for layer @A::@B}}
+        firrtl.attach %x, %w : !firrtl.analog<1>, !firrtl.analog<1>
+      }
+    }
+  }
+}
+
+// -----
+
+// A layer block may not attach to a field of an instance declared outside it.
+firrtl.circuit "LayerBlockAttachesOutsideInstance" {
+  firrtl.layer @A inline {}
+  firrtl.extmodule @Bar(in a: !firrtl.bundle<x: analog<1>>)
+  firrtl.module @LayerBlockAttachesOutsideInstance(in %c: !firrtl.uint<1>) {
+    // expected-note @below {{operand is defined here}}
+    %b_a = firrtl.instance b @Bar(in a: !firrtl.bundle<x: analog<1>>)
+    // expected-note @below {{enclosing layer block is defined here}}
+    firrtl.layerblock @A {
+      %w = firrtl.wire : !firrtl.analog<1>
+      firrtl.when %c : !firrtl.uint<1> {
+        %b_a_x = firrtl.subfield %b_a[x] : !firrtl.bundle<x: analog<1>>
+        // expected-error @below {{'firrtl.attach' op attaches to "b.a.x" which is defined outside its enclosing layer block for layer @A}}
+        firrtl.attach %w, %b_a_x : !firrtl.analog<1>, !firrtl.analog<1>
+      }
+    }
+  }
+}
+
+// -----
+
+// A layer block may not attach to an analog declared outside it through a
+// subaccess that sits inside it.
+firrtl.circuit "LayerBlockAttachesOutsideSubaccess" {
+  firrtl.layer @A bind {}
+  firrtl.module @LayerBlockAttachesOutsideSubaccess(in %i: !firrtl.uint<1>) {
+    // expected-note @below {{operand is defined here}}
+    %v = firrtl.wire : !firrtl.vector<analog<1>, 2>
+    // expected-note @below {{enclosing layer block is defined here}}
+    firrtl.layerblock @A {
+      %w = firrtl.wire : !firrtl.analog<1>
+      %v_i = firrtl.subaccess %v[%i] : !firrtl.vector<analog<1>, 2>, !firrtl.uint<1>
+      // expected-error @below {{'firrtl.attach' op attaches to "v" which is defined outside its enclosing layer block for layer @A}}
+      firrtl.attach %w, %v_i : !firrtl.analog<1>, !firrtl.analog<1>
+    }
+  }
+}
+
+// -----
+
+// An enabled layer on the module does not let a layer block of that layer
+// attach to an analog declared outside the layer block.
+firrtl.circuit "LayerBlockAttachesOutsideEnabledLayer" {
+  firrtl.layer @A bind {}
+  // expected-note @below {{operand is defined here}}
+  firrtl.module @LayerBlockAttachesOutsideEnabledLayer(in %a: !firrtl.analog<1>) attributes {layers = [@A]} {
+    // expected-note @below {{enclosing layer block is defined here}}
+    firrtl.layerblock @A {
+      %w = firrtl.wire : !firrtl.analog<1>
+      // expected-error @below {{'firrtl.attach' op attaches to "a" which is defined outside its enclosing layer block for layer @A}}
+      firrtl.attach %w, %a : !firrtl.analog<1>, !firrtl.analog<1>
     }
   }
 }
@@ -3190,6 +3296,42 @@ firrtl.circuit "BindTargetMissingDoNotPrintFlag" {
 
 // -----
 
+firrtl.circuit "VerbatimExprInnerRef" {
+  firrtl.module @VerbatimExprInnerRef() {
+    // expected-error @below {{inner symbol reference #hw.innerNameRef<@VerbatimExprInnerRef::@nonexistent> could not be found}}
+    %0 = firrtl.verbatim.expr "MACRO" : () -> !firrtl.uint<1> {symbols = [#hw.innerNameRef<@VerbatimExprInnerRef::@nonexistent>]}
+  }
+}
+
+// -----
+
+firrtl.circuit "VerbatimWireInnerRef" {
+  firrtl.module @VerbatimWireInnerRef() {
+    // expected-error @below {{inner symbol reference #hw.innerNameRef<@Nonexistent::@w> could not be found}}
+    %0 = firrtl.verbatim.wire "MACRO" : () -> !firrtl.uint<1> {symbols = [#hw.innerNameRef<@Nonexistent::@w>]}
+  }
+}
+
+// -----
+
+firrtl.circuit "VerbatimExprSymbol" {
+  firrtl.module @VerbatimExprSymbol() {
+    // expected-error @below {{'firrtl.verbatim.expr' op references nonexistent symbol 'Nonexistent'}}
+    %0 = firrtl.verbatim.expr "{{0}}" : () -> !firrtl.uint<1> {symbols = [@Nonexistent]}
+  }
+}
+
+// -----
+
+firrtl.circuit "VerbatimWireSymbol" {
+  firrtl.module @VerbatimWireSymbol() {
+    // expected-error @below {{'firrtl.verbatim.wire' op references nonexistent symbol 'Nonexistent'}}
+    %0 = firrtl.verbatim.wire "{{0}}" : () -> !firrtl.uint<1> {symbols = [@Nonexistent]}
+  }
+}
+
+// -----
+
 firrtl.circuit "InvalidCatOperands" {
   firrtl.module @InvalidCatOperands(in %in: !firrtl.vector<uint<4>, 4>) {
     %a = firrtl.wire : !firrtl.uint<4>
@@ -3407,6 +3549,18 @@ firrtl.circuit "NonPropertyTypeInDomainField" {
   // expected-error @below {{an array of domain fields}}
   firrtl.domain @Foo ["bar", !firrtl.uint<1>]
   firrtl.module @NonPropertyTypeInDomainField() {}
+}
+
+// -----
+
+// The names of a domain's fields must be unique.
+firrtl.circuit "DuplicateDomainFieldName" {
+  // expected-error @below {{'firrtl.domain' op has duplicate field name "f"}}
+  firrtl.domain @D [
+    #firrtl.domain.field<"f", !firrtl.integer>,
+    #firrtl.domain.field<"f", !firrtl.string>
+  ]
+  firrtl.module @DuplicateDomainFieldName() {}
 }
 
 // -----
@@ -3777,6 +3931,27 @@ firrtl.circuit "ObjectCreateMissingOperand" {
   firrtl.module @ObjectCreateMissingOperand() {
     // expected-error @below {{missing operand for class input "str"}}
     %obj = firrtl.object.create() : () -> !firrtl.class<@Class(in str: !firrtl.string)>
+  }
+}
+
+// -----
+
+firrtl.circuit "RegistryCustomMismatch" {
+  firrtl.module @RegistryCustomMismatch(in %items: !firrtl.registry<integer>,
+                                         // expected-note @+1 {{prior use here}}
+                                         in %value: !firrtl.string) {
+    // expected-error @+1 {{use of value '%value' expects different type than prior uses: '!firrtl.integer' vs '!firrtl.string'}}
+    firrtl.registry.insert %items, %value : !firrtl.registry<integer>
+  }
+}
+
+// -----
+
+firrtl.circuit "RegistryOutputPort" {
+  firrtl.module @RegistryOutputPort(out %items: !firrtl.registry<integer>) {
+    %one = firrtl.integer 1
+    // expected-error @+1 {{registry has sink flow, expected source or duplex flow}}
+    firrtl.registry.insert %items, %one : !firrtl.registry<integer>
   }
 }
 

@@ -1827,6 +1827,47 @@ circuit PropEqVersionError :
 ;// -----
 FIRRTL version 7.0.0
 
+; CHECK-LABEL: firrtl.circuit "ListLength"
+circuit ListLength :
+  public module ListLength :
+    input strings : List<String>
+    output length : Integer
+
+    ; CHECK: firrtl.list.length %strings : !firrtl.list<string>
+    propassign length, list_length(strings)
+
+;// -----
+FIRRTL version 7.0.0
+
+; CHECK-LABEL: firrtl.circuit "OptionOps"
+circuit OptionOps :
+  class Foo:
+    skip
+
+  public module OptionOps :
+    input integer : Integer
+    input obj : Inst<Foo>
+    output empty : Option<Integer>
+    output present : Option<Integer>
+    output value : Integer
+    output ref : AnyRef
+
+    ; CHECK: firrtl.option.create : !firrtl.option<integer>
+    propassign empty, Option<Integer>()
+    ; CHECK: firrtl.option.create %integer : !firrtl.option<integer>
+    propassign present, Option <Integer>(integer)
+    ; CHECK: [[NONE:%.+]] = firrtl.option.create : !firrtl.option<integer>
+    ; CHECK: firrtl.option.get_or_else [[NONE]], %integer : !firrtl.option<integer>
+    propassign value, option_get_or_else(Option<Integer>(), integer)
+    ; CHECK: [[REF:%.+]] = firrtl.object.anyref_cast %obj
+    ; CHECK: [[SOME:%.+]] = firrtl.option.create [[REF]] : !firrtl.option<anyref>
+    ; CHECK: [[DEFAULT:%.+]] = firrtl.object.anyref_cast %obj
+    ; CHECK: firrtl.option.get_or_else [[SOME]], [[DEFAULT]] : !firrtl.option<anyref>
+    propassign ref, option_get_or_else(Option<AnyRef>(obj), obj)
+
+;// -----
+FIRRTL version 7.0.0
+
 ; CHECK-LABEL: firrtl.circuit "ListContains"
 circuit ListContains :
   class Foo:
@@ -2661,9 +2702,30 @@ circuit WireDomains:
 ;// -----
 FIRRTL version 7.0.0
 circuit RegistryType:
+  ; CHECK-LABEL: firrtl.class private @Item
+  class Item:
+    output items: Registry<Integer>
+    ; CHECK: [[CLASS_ITEMS:%.+]] = firrtl.registry.create : !firrtl.registry<integer>
+    ; CHECK: firrtl.propassign %items, [[CLASS_ITEMS]] : !firrtl.registry<integer>
+    registry local : Registry<Integer>
+    propassign items, local
+
   ; CHECK-LABEL: firrtl.domain @RegistryDomain
   ; CHECK-SAME:    #firrtl.domain.field<"clockGates", !firrtl.registry<path>>
   domain RegistryDomain:
     clockGates: Registry<Path>
 
+  ; CHECK-LABEL: firrtl.module @RegistryType
   public module RegistryType:
+    input ref: AnyRef
+    input obj: Inst<Item>
+    output objects: Registry<AnyRef>
+    ; CHECK: [[ITEMS:%.+]] = firrtl.registry.create : !firrtl.registry<anyref>
+    ; CHECK: firrtl.propassign %objects, [[ITEMS]] : !firrtl.registry<anyref>
+    registry local : Registry<AnyRef>
+    propassign objects, local
+    ; CHECK: firrtl.registry.insert [[ITEMS]], %ref
+    registry_insert local, ref
+    ; CHECK: [[OBJECT_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Item(out items: !firrtl.registry<integer>)>
+    ; CHECK-NEXT: firrtl.registry.insert [[ITEMS]], [[OBJECT_REF]] : !firrtl.registry<anyref>
+    registry_insert local, obj

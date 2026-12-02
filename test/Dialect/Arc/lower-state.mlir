@@ -899,6 +899,129 @@ arc.coroutine.define @DummyCoroutine(%arg: i42) -> (i42, i1, i64) {
   arc.coroutine.halt %arg, %false, %never : i42, i1, i64
 }
 
+// CHECK-LABEL: arc.model @BasicSignals
+hw.module @BasicSignals(in %a : i8, in %en : i1, out o : i8, out p : i8) {
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig name "s" %c0 : <i8>
+  llhd.assign %s, %a : i8
+  %x = llhd.prb %s : i8
+  %t = llhd.sig : <i8>
+  llhd.assign %t, %x if %en : i8
+  %y = llhd.prb %t : i8
+  hw.output %x, %y : i8, i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[T:%.+]] = arc.alloc_state %arg0
+  // CHECK:      arc.initial {
+  // CHECK-NEXT:   [[C0:%.+]] = hw.constant 0 : i8
+  // CHECK-NEXT:   arc.state_write [[S]] = [[C0]]
+  // CHECK:      [[A:%.+]] = arc.state_read %in_a
+  // CHECK-NEXT: arc.state_write [[S]] = [[A]]
+  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
+  // CHECK:      [[EN:%.+]] = arc.state_read %in_en
+  // CHECK-NEXT: scf.if [[EN]] {
+  // CHECK-NEXT:   arc.state_write [[T]] = [[X]]
+  // CHECK-NEXT: }
+  // CHECK:      [[X2:%.+]] = arc.state_read [[S]]
+  // CHECK:      [[Y:%.+]] = arc.state_read [[T]]
+  // CHECK:      arc.state_write %out_o = [[X2]]
+  // CHECK:      arc.state_write %out_p = [[Y]]
+}
+
+// A probe ordered before an assign in the source still reads the value after
+// the assign has been lowered.
+// CHECK-LABEL: arc.model @ProbeBeforeAssign
+hw.module @ProbeBeforeAssign(in %a : i8, out o : i8) {
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %x = llhd.prb %s : i8
+  llhd.assign %s, %a : i8
+  hw.output %x : i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[A:%.+]] = arc.state_read %in_a
+  // CHECK-NEXT: arc.state_write [[S]] = [[A]]
+  // CHECK-NEXT: [[X:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: arc.state_write %out_o = [[X]]
+}
+
+// Every probe depends on all assigns, including conditional ones, but probes
+// don't depend on each other.
+// CHECK-LABEL: arc.model @TwoAssignsTwoProbes
+hw.module @TwoAssignsTwoProbes(in %a : i8, in %b : i8, in %en : i1, out o : i8, out p : i8) {
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %x = llhd.prb %s : i8
+  llhd.assign %s, %a : i8
+  llhd.assign %s, %b if %en : i8
+  %y = llhd.prb %s : i8
+  hw.output %x, %y : i8, i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[A:%.+]] = arc.state_read %in_a
+  // CHECK-NEXT: arc.state_write [[S]] = [[A]]
+  // CHECK-DAG:  [[B:%.+]] = arc.state_read %in_b
+  // CHECK-DAG:  [[EN:%.+]] = arc.state_read %in_en
+  // CHECK:      scf.if [[EN]] {
+  // CHECK-NEXT:   arc.state_write [[S]] = [[B]]
+  // CHECK-NEXT: }
+  // CHECK-NEXT: [[X:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: [[Y:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: arc.state_write %out_o = [[X]]
+  // CHECK-NEXT: arc.state_write %out_p = [[Y]]
+}
+
+// A signal that is only probed has no assigns to wait for.
+// CHECK-LABEL: arc.model @ProbeOnlyNoAssign
+hw.module @ProbeOnlyNoAssign(out o : i8) {
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %x = llhd.prb %s : i8
+  hw.output %x : i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: arc.state_write %out_o = [[X]]
+}
+
+// The value computation feeding an assign is lowered before the assign, which
+// in turn is lowered before logic consuming the probe.
+// CHECK-LABEL: arc.model @AssignComputedValue
+hw.module @AssignComputedValue(in %a : i8, in %b : i8, out o : i8) {
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %sum = comb.add %a, %b : i8
+  llhd.assign %s, %sum : i8
+  %x = llhd.prb %s : i8
+  %r = comb.xor %x, %a : i8
+  hw.output %r : i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[A:%.+]] = arc.state_read %in_a
+  // CHECK:      [[B:%.+]] = arc.state_read %in_b
+  // CHECK:      [[SUM:%.+]] = comb.add [[A]], [[B]]
+  // CHECK-NEXT: arc.state_write [[S]] = [[SUM]]
+  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
+  // CHECK:      [[R:%.+]] = comb.xor [[X]],
+  // CHECK-NEXT: arc.state_write %out_o = [[R]]
+}
+
+// A signal's initial value that needs computing is lowered inside the initial
+// block before being written to the signal's storage.
+// CHECK-LABEL: arc.model @SignalComputedInit
+hw.module @SignalComputedInit(out o : i8) {
+  %c1 = hw.constant 1 : i8
+  %c2 = hw.constant 2 : i8
+  %init = comb.add %c1, %c2 : i8
+  %s = llhd.sig %init : <i8>
+  %x = llhd.prb %s : i8
+  hw.output %x : i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      arc.initial {
+  // CHECK-NEXT:   [[C1:%.+]] = hw.constant 1 : i8
+  // CHECK-NEXT:   [[C2:%.+]] = hw.constant 2 : i8
+  // CHECK-NEXT:   [[INIT:%.+]] = comb.add [[C1]], [[C2]]
+  // CHECK-NEXT:   arc.state_write [[S]] = [[INIT]]
+  // CHECK-NEXT: }
+  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: arc.state_write %out_o = [[X]]
+}
+
 // A fixed-point body is lowered once into the condition of an scf.while. Its
 // yielded feedback values are compared against the current iteration arguments
 // and passed through the loop until both are stable.

@@ -993,7 +993,8 @@ def MacroDeclOp : SVOp<"macro.decl", [SymbolName, SymbolVisibility, Symbol]> {
 
 
 def MacroDefOp : SVOp<"macro.def",
-    [DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
+    [DeclareOpInterfaceMethods<SymbolUserOpInterface>,
+     DeclareOpInterfaceMethods<InnerRefUserOpInterface>]> {
   let summary = "System verilog macro definition";
 
   let description = [{
