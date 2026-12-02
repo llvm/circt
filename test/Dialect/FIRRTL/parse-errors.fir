@@ -1420,15 +1420,25 @@ circuit PropEqInvalidRhs:
 ;// -----
 FIRRTL version 7.0.0
 
-circuit PropEqClassAnyRefMismatch:
+circuit PropEqClassIntegerMismatch:
   class Foo:
     skip
 
-  public module PropEqClassAnyRefMismatch:
+  public module PropEqClassIntegerMismatch:
     input obj : Inst<Foo>
+    input integer : Integer
+    ; expected-error @below {{prop_eq operands must have the same type}}
+    propassert prop_eq(obj, integer), "type mismatch"
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit PropEqStringAnyRefMismatch:
+  public module PropEqStringAnyRefMismatch:
+    input string : String
     input ref : AnyRef
     ; expected-error @below {{prop_eq operands must have the same type}}
-    propassert prop_eq(obj, ref), "type mismatch"
+    propassert prop_eq(string, ref), "type mismatch"
 
 ;// -----
 FIRRTL version 7.0.0

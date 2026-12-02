@@ -3088,6 +3088,11 @@ ParseResult FIRStmtParser::parsePropEqExp(Value &result) {
     return emitError(
         loc,
         "rhs of prop_eq must be String, Bool, Integer, Inst, or AnyRef type");
+  // Mixed Class/AnyRef comparisons use AnyRef operands in the IR. Do not
+  // implicitly convert comparisons between different Class types.
+  locationProcessor.setLoc(loc);
+  lhs = emitImplicitAnyRefCast(lhs, rhs.getType());
+  rhs = emitImplicitAnyRefCast(rhs, lhs.getType());
   if (lhs.getType() != rhs.getType())
     return emitError(loc, "prop_eq operands must have the same type");
   if (type_isa<ClassType, AnyRefType>(lhs.getType()) &&
