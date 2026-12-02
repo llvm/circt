@@ -40,7 +40,7 @@ LogicalResult firtool::populatePreprocessTransforms(mlir::PassManager &pm,
        /*noRefTypePorts=*/opt.shouldLowerNoRefTypePortAnnotations()}));
 
   if (opt.shouldEnableDebugInfo())
-    pm.nest<firrtl::CircuitOp>().addNestedPass<firrtl::FModuleOp>(
+    pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
         firrtl::createMaterializeDebugInfo());
 
   pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerIntmodules(
@@ -95,7 +95,7 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
   pm.nest<firrtl::CircuitOp>().addPass(firrtl::createFullReset());
 
   // TODO: Move this to the same location as SpecializeLayers.
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createSpecializeOption(
+  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createSpecializeOption(
       {/*selectDefaultInstanceChoice*/ opt
            .shouldSelectDefaultInstanceChoice()}));
 
@@ -105,10 +105,10 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
     pm.nest<firrtl::CircuitOp>().addPass(firrtl::createDedup());
 
   if (opt.shouldConvertVecOfBundle()) {
-    pm.addNestedPass<firrtl::CircuitOp>(firrtl::createLowerFIRRTLTypes(
+    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerFIRRTLTypes(
         {/*preserveAggregate=*/firrtl::PreserveAggregate::All,
          /*preserveMemories*/ firrtl::PreserveAggregate::All}));
-    pm.addNestedPass<firrtl::CircuitOp>(firrtl::createVBToBV());
+    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createVBToBV());
   }
 
   if (!opt.shouldLowerMemories())
@@ -118,7 +118,7 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
   // The input mlir file could be firrtl dialect so we might need to clean
   // things up.
   //  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createLowerSignaturesPass());
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createLowerFIRRTLTypes(
+  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerFIRRTLTypes(
       {/*preserveAggregate=*/opt.getPreserveAggregate(),
        /*preserveMemory=*/firrtl::PreserveAggregate::None}));
 
@@ -145,11 +145,11 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
   if (opt.shouldStripDomain())
     pm.nest<firrtl::CircuitOp>().addPass(firrtl::createStripDomains());
 
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createCheckCombLoops());
+  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createCheckCombLoops());
 
   // Must run this pass after all diagnostic passes have run, otherwise it can
   // hide errors.
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createSpecializeLayers());
+  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createSpecializeLayers());
 
   // Run after inference, layer specialization.
   if (opt.shouldConvertProbesToSignals())
@@ -185,7 +185,7 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
   if (!opt.shouldDisableOptimization())
     pm.nest<firrtl::CircuitOp>().addPass(firrtl::createIMConstProp());
 
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createAddSeqMemPorts());
+  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createAddSeqMemPorts());
 
   pm.nest<firrtl::CircuitOp>().addPass(firrtl::createCreateSiFiveMetadata(
       {/*replSeqMem=*/opt.shouldReplaceSequentialMemories(),
@@ -194,11 +194,11 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
   // This pass must be run after InjectDUTHierarchy.
   //
   // TODO: This pass should be deleted along with InjectDUTHierarchy.
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createExtractInstances());
+  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createExtractInstances());
 
   // Run SymbolDCE as late as possible, but before InnerSymbolDCE. This is for
   // hierpathop's and just for general cleanup.
-  pm.addNestedPass<firrtl::CircuitOp>(mlir::createSymbolDCEPass());
+  pm.nest<firrtl::CircuitOp>().addPass(mlir::createSymbolDCEPass());
 
   // Run InnerSymbolDCE as late as possible, but before IMDCE.
   pm.nest<firrtl::CircuitOp>().addPass(firrtl::createInnerSymbolDCE());
@@ -283,7 +283,7 @@ LogicalResult firtool::populateLowFIRRTLToHW(mlir::PassManager &pm,
   // collateral is resolved entirely by LowerAnnotations.
   // Run this after output directories are (otherwise) assigned,
   // so generated interfaces can be appropriately marked.
-  pm.addNestedPass<firrtl::CircuitOp>(
+  pm.nest<firrtl::CircuitOp>().addPass(
       firrtl::createGrandCentral({/*companionMode=*/opt.getCompanionMode(),
                                   /*noViews*/ opt.getNoViews()}));
 
@@ -322,7 +322,7 @@ LogicalResult firtool::populateLowFIRRTLToHW(mlir::PassManager &pm,
   pm.addPass(hw::createVerifyInnerRefNamespace());
 
   // Run the verif op verification pass
-  pm.addNestedPass<hw::HWModuleOp>(verif::createVerifyClockedAssertLikePass());
+  pm.nest<hw::HWModuleOp>().addPass(verif::createVerifyClockedAssertLikePass());
 
   return success();
 }
@@ -343,7 +343,7 @@ LogicalResult firtool::populateHWToSV(mlir::PassManager &pm,
        !opt.isRandomEnabled(FirtoolOptions::RandomKind::Mem),
        /*emitSeparateAlwaysBlocks=*/
        opt.shouldEmitSeparateAlwaysBlocks()}));
-  pm.addNestedPass<hw::HWModuleOp>(createLowerVerifToSVPass());
+  pm.nest<hw::HWModuleOp>().addPass(createLowerVerifToSVPass());
   pm.addPass(seq::createHWMemSimImpl(
       {/*disableMemRandomization=*/!opt.isRandomEnabled(
            FirtoolOptions::RandomKind::Mem),
@@ -379,7 +379,7 @@ populatePrepareForExportVerilog(mlir::PassManager &pm,
                                 const firtool::FirtoolOptions &opt) {
 
   // Run the verif op verification pass
-  pm.addNestedPass<hw::HWModuleOp>(verif::createVerifyClockedAssertLikePass());
+  pm.nest<hw::HWModuleOp>().addPass(verif::createVerifyClockedAssertLikePass());
 
   // Legalize unsupported operations within the modules.
   pm.nest<hw::HWModuleOp>().addPass(sv::createHWLegalizeModules());
