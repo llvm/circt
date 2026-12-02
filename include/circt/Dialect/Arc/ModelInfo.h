@@ -56,9 +56,9 @@ struct ModelInfoAnalysis {
   llvm::MapVector<ModelOp, ModelInfo> infoMap;
 };
 
-/// Collects information about states within the provided Arc model storage
-/// `storage`,  assuming default `offset`, and adds it to `states`.
-mlir::LogicalResult collectStates(mlir::Value storage, unsigned offset,
+/// Collects information about the states allocated in the provided Arc model
+/// and adds it to `states`.
+mlir::LogicalResult collectStates(ModelOp modelOp,
                                   llvm::SmallVector<StateInfo> &states);
 
 /// Collects information about all Arc models in the provided `module`,

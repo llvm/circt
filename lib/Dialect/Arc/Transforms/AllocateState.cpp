@@ -9,7 +9,6 @@
 #include "circt/Dialect/Arc/ArcConstants.h"
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/Arc/ArcPasses.h"
-#include "mlir/IR/ImplicitLocOpBuilder.h"
 #include "mlir/Pass/Pass.h"
 #include "llvm/Support/Debug.h"
 
@@ -26,8 +25,6 @@ using namespace mlir;
 using namespace circt;
 using namespace arc;
 
-using llvm::SmallMapVector;
-
 //===----------------------------------------------------------------------===//
 // Pass Implementation
 //===----------------------------------------------------------------------===//
@@ -40,9 +37,6 @@ struct AllocateStatePass
   using AllocateStateBase::AllocateStateBase;
 
   void runOnOperation() override;
-  void allocateBlock(Block *block, Value rootStorage);
-  void allocateOps(Value storage, Block *block, ArrayRef<Operation *> ops,
-                   unsigned padding);
   void tapNamedState(AllocStateOp allocOp, IntegerAttr offset);
 
   SmallVector<Attribute> traceTaps;
@@ -56,11 +50,61 @@ void AllocateStatePass::runOnOperation() {
   LLVM_DEBUG(llvm::dbgs() << "Allocating state in `" << modelOp.getName()
                           << "`\n");
 
-  // Walk the blocks from innermost to outermost and group all state allocations
-  // in that block in one larger allocation.
-  Value rootStorage = modelOp.getBodyBlock().getArgument(0);
-  modelOp.walk([&](Block *block) { allocateBlock(block, rootStorage); });
+  // Helper function to allocate storage aligned to its own size, or 16 bytes
+  // at most. The model header occupies the beginning of the storage.
+  unsigned currentByte = kStateOffset;
+  auto allocBytes = [&](unsigned numBytes) {
+    currentByte = llvm::alignToPowerOf2(
+        currentByte, llvm::bit_ceil(std::min(numBytes, 16U)));
+    unsigned offset = currentByte;
+    currentByte += numBytes;
+    return offset;
+  };
 
+  OpBuilder builder(modelOp);
+  Block *block = &modelOp.getBodyBlock();
+  Value storage = block->getArgument(0);
+
+  // Helper function to replace all uses of an allocated state with a single
+  // accessor placed right behind the allocation.
+  auto replaceUses = [&](Operation *op, IntegerAttr offset) {
+    assert(op->getNumResults() == 1);
+    auto result = op->getResult(0);
+    if (result.use_empty())
+      return;
+    builder.setInsertionPointAfter(op);
+    result.replaceAllUsesWith(StorageGetOp::create(
+        builder, result.getLoc(), result.getType(), storage, offset));
+  };
+
+  // Allocate storage for the allocations. They are located in the model's body
+  // block, and are placed into the model's storage.
+  for (auto &op : llvm::make_early_inc_range(*block)) {
+    if (isa<AllocStateOp, RootInputOp, RootOutputOp>(&op)) {
+      auto result = op.getResult(0);
+      unsigned numBytes = cast<StateType>(result.getType()).getByteWidth();
+      auto offset = builder.getI32IntegerAttr(allocBytes(numBytes));
+      op.setAttr("offset", offset);
+      // Tap before replacing the uses, since tapping annotates the users.
+      if (insertTraceTaps)
+        if (auto allocStateOp = dyn_cast<AllocStateOp>(&op))
+          tapNamedState(allocStateOp, offset);
+      replaceUses(&op, offset);
+      continue;
+    }
+
+    if (auto memOp = dyn_cast<AllocMemoryOp>(&op)) {
+      auto memType = memOp.getType();
+      unsigned stride = memType.getStride();
+      unsigned numBytes = memType.getNumWords() * stride;
+      auto offset = builder.getI32IntegerAttr(allocBytes(numBytes));
+      memOp->setAttr("offset", offset);
+      memOp->setAttr("stride", builder.getI32IntegerAttr(stride));
+      replaceUses(&op, offset);
+    }
+  }
+
+  modelOp.setStorageBytes(currentByte);
   if (!traceTaps.empty())
     modelOp.setTraceTapsAttr(ArrayAttr::get(modelOp.getContext(), traceTaps));
 }
@@ -102,129 +146,5 @@ void AllocateStatePass::tapNamedState(AllocStateOp allocOp,
       writeUser.setTraceTapIndexAttr(indexAttr);
       writeUser.setTraceTapModelAttr(modelSymAttr);
     }
-  }
-}
-
-void AllocateStatePass::allocateBlock(Block *block, Value rootStorage) {
-  SmallMapVector<Value, std::vector<Operation *>, 1> opsByStorage;
-
-  // Group operations by their storage. There is generally just one storage,
-  // passed into the model as a block argument.
-  for (auto &op : *block) {
-    if (isa<AllocStateOp, RootInputOp, RootOutputOp, AllocMemoryOp,
-            AllocStorageOp>(&op))
-      opsByStorage[op.getOperand(0)].push_back(&op);
-  }
-  LLVM_DEBUG(llvm::dbgs() << "- Visiting block in "
-                          << block->getParentOp()->getName() << "\n");
-
-  // Actually allocate each operation. Root storage gets padding for the model
-  // header.
-  bool isRootBlock = block == rootStorage.getParentBlock();
-  // Ensure `allocateOps` runs on the root storage, even without allocations,
-  // to set the `storageBytes` attribute.
-  if (isRootBlock)
-    opsByStorage.insert({rootStorage, {}});
-  for (auto &[storage, ops] : opsByStorage) {
-    unsigned padding = isRootBlock && storage == rootStorage ? kStateOffset : 0;
-    allocateOps(storage, block, ops, padding);
-  }
-}
-
-void AllocateStatePass::allocateOps(Value storage, Block *block,
-                                    ArrayRef<Operation *> ops,
-                                    unsigned padding) {
-  SmallVector<std::tuple<Value, Value, IntegerAttr>> gettersToCreate;
-
-  // Helper function to allocate storage aligned to its own size, or 16 bytes
-  // at most.
-  unsigned currentByte = padding;
-  auto allocBytes = [&](unsigned numBytes) {
-    currentByte = llvm::alignToPowerOf2(
-        currentByte, llvm::bit_ceil(std::min(numBytes, 16U)));
-    unsigned offset = currentByte;
-    currentByte += numBytes;
-    return offset;
-  };
-
-  // Allocate storage for the operations.
-  OpBuilder builder(block->getParentOp());
-  for (auto *op : ops) {
-    if (isa<AllocStateOp, RootInputOp, RootOutputOp>(op)) {
-      auto result = op->getResult(0);
-      auto storage = op->getOperand(0);
-      unsigned numBytes = cast<StateType>(result.getType()).getByteWidth();
-      auto offset = builder.getI32IntegerAttr(allocBytes(numBytes));
-      op->setAttr("offset", offset);
-      gettersToCreate.emplace_back(result, storage, offset);
-      if (insertTraceTaps)
-        if (auto allocStateOp = dyn_cast<AllocStateOp>(op))
-          tapNamedState(allocStateOp, offset);
-      continue;
-    }
-
-    if (auto memOp = dyn_cast<AllocMemoryOp>(op)) {
-      auto memType = memOp.getType();
-      unsigned stride = memType.getStride();
-      unsigned numBytes = memType.getNumWords() * stride;
-      auto offset = builder.getI32IntegerAttr(allocBytes(numBytes));
-      op->setAttr("offset", offset);
-      op->setAttr("stride", builder.getI32IntegerAttr(stride));
-      gettersToCreate.emplace_back(memOp, memOp.getStorage(), offset);
-      continue;
-    }
-
-    if (auto allocStorageOp = dyn_cast<AllocStorageOp>(op)) {
-      auto offset =
-          builder.getI32IntegerAttr(allocBytes(allocStorageOp.getSize()));
-      allocStorageOp.setOffsetAttr(offset);
-      gettersToCreate.emplace_back(allocStorageOp, allocStorageOp.getInput(),
-                                   offset);
-      continue;
-    }
-
-    assert("unsupported op for allocation" && false);
-  }
-
-  // For every user of the alloc op, create a local `StorageGetOp`.
-  // First, create an ordering of operations to avoid a very expensive
-  // combination of isBeforeInBlock and moveBefore calls (which can be O(n²))
-  DenseMap<Operation *, unsigned> opOrder;
-  block->walk([&](Operation *op) { opOrder.insert({op, opOrder.size()}); });
-  SmallVector<StorageGetOp> getters;
-  for (auto [result, storage, offset] : gettersToCreate) {
-    SmallDenseMap<Block *, StorageGetOp> getterForBlock;
-    for (auto *user : llvm::make_early_inc_range(result.getUsers())) {
-      auto &getter = getterForBlock[user->getBlock()];
-      // Create a local getter in front of each user, except for
-      // `AllocStorageOp`s, for which we create a block-wider accessor.
-      auto userOrder = opOrder.lookup(user);
-      if (!getter || !result.getDefiningOp<AllocStorageOp>()) {
-        ImplicitLocOpBuilder builder(result.getLoc(), user);
-        getter =
-            StorageGetOp::create(builder, result.getType(), storage, offset);
-        getters.push_back(getter);
-        opOrder[getter] = userOrder;
-      } else if (userOrder < opOrder.lookup(getter)) {
-        getter->moveBefore(user);
-        opOrder[getter] = userOrder;
-      }
-      user->replaceUsesOfWith(result, getter);
-    }
-  }
-
-  // Create the substorage accessor at the beginning of the block, or update the
-  // root storage type to reflect the total allocation size. Root storage is
-  // indicated by non-zero padding.
-  if (padding != 0) {
-    getOperation().setStorageBytes(currentByte);
-  } else {
-    auto substorage = AllocStorageOp::create(
-        builder, block->getParentOp()->getLoc(),
-        StorageType::get(&getContext()), storage, currentByte, {});
-    for (auto *op : ops)
-      op->replaceUsesOfWith(storage, substorage);
-    for (auto op : getters)
-      op->replaceUsesOfWith(storage, substorage);
   }
 }

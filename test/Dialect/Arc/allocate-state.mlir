@@ -2,101 +2,77 @@
 // RUN: circt-opt %s --arc-allocate-state=trace-taps=true  | FileCheck %s --check-prefixes=CHECK,TAPS
 
 // CHECK-LABEL: arc.model @test
-// CHECK-SAME:  storageBytes 5815
+// CHECK-SAME:  storageBytes 5797
 // NOTAPS-NOT:  traceTaps
-// TAPS-SAME:   traceTaps [#arc.trace_tap<i16, 0, ["foo", "bar"]>, #arc.trace_tap<i1, 2, ["baz"]>]
+// TAPS-SAME:   traceTaps [#arc.trace_tap<i16, 5794, ["foo", "bar"]>, #arc.trace_tap<i1, 5796, ["baz"]>]
 arc.model @test io !hw.modty<input x : i1, output y : i1> {
 ^bb0(%arg0: !arc.storage):
   // CHECK-NEXT: ([[PTR:%.+]]: !arc.storage):
+  %0 = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i1>
+  arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i8>
+  arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i16>
+  arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i32>
+  arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i64>
+  arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i1> // make sure the current offset is not already 16-byte aligned
+  arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i9001>
+  %1 = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i1>
+  // CHECK-NEXT: arc.alloc_state [[PTR]] {offset = 24 : i32}
+  // CHECK-NEXT: [[S0:%.+]] = arc.storage.get [[PTR]][24] : !arc.storage -> !arc.state<i1>
+  // CHECK-NEXT: arc.alloc_state [[PTR]] {offset = 25 : i32}
+  // CHECK-NEXT: arc.alloc_state [[PTR]] {offset = 26 : i32}
+  // CHECK-NEXT: arc.alloc_state [[PTR]] {offset = 28 : i32}
+  // CHECK-NEXT: arc.alloc_state [[PTR]] {offset = 32 : i32}
+  // CHECK-NEXT: arc.alloc_state [[PTR]] {offset = 40 : i32}
+  // CHECK-NEXT: arc.alloc_state [[PTR]] {offset = 48 : i32}
+  // CHECK-NEXT: arc.alloc_state [[PTR]] {offset = 1174 : i32}
+  // CHECK-NEXT: [[S1:%.+]] = arc.storage.get [[PTR]][1174] : !arc.storage -> !arc.state<i1>
+  arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i1, i1>
+  arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i8, i1>
+  arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i16, i1>
+  arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i32, i1>
+  arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i64, i1>
+  arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i9001, i1>
+  // CHECK-NEXT: arc.alloc_memory [[PTR]] {offset = 1176 : i32, stride = 1 : i32} : (!arc.storage) -> !arc.memory<4 x i1, i1>
+  // CHECK-NEXT: arc.alloc_memory [[PTR]] {offset = 1180 : i32, stride = 1 : i32} : (!arc.storage) -> !arc.memory<4 x i8, i1>
+  // CHECK-NEXT: arc.alloc_memory [[PTR]] {offset = 1184 : i32, stride = 2 : i32} : (!arc.storage) -> !arc.memory<4 x i16, i1>
+  // CHECK-NEXT: arc.alloc_memory [[PTR]] {offset = 1200 : i32, stride = 4 : i32} : (!arc.storage) -> !arc.memory<4 x i32, i1>
+  // CHECK-NEXT: arc.alloc_memory [[PTR]] {offset = 1216 : i32, stride = 8 : i32} : (!arc.storage) -> !arc.memory<4 x i64, i1>
+  // CHECK-NEXT: arc.alloc_memory [[PTR]] {offset = 1248 : i32, stride = 1136 : i32} : (!arc.storage) -> !arc.memory<4 x i9001, i1>
+  arc.root_input "x", %arg0 : (!arc.storage) -> !arc.state<i1>
+  arc.root_output "y", %arg0 : (!arc.storage) -> !arc.state<i1>
+  // CHECK-NEXT: arc.root_input "x", [[PTR]] {offset = 5792 : i32}
+  // CHECK-NEXT: arc.root_output "y", [[PTR]] {offset = 5793 : i32}
+  %2 = arc.alloc_state %arg0 {names = ["foo", "bar"]} : (!arc.storage) -> !arc.state<i16>
+  %3 = arc.alloc_state %arg0 {name = "baz"} : (!arc.storage) -> !arc.state<i1>
+  // CHECK-NEXT: arc.alloc_state [[PTR]] {names = ["foo", "bar"], offset = 5794 : i32}
+  // CHECK-NEXT: [[S2:%.+]] = arc.storage.get [[PTR]][5794] : !arc.storage -> !arc.state<i16>
+  // CHECK-NEXT: arc.alloc_state [[PTR]] {name = "baz", offset = 5796 : i32}
+  // CHECK-NEXT: [[S3:%.+]] = arc.storage.get [[PTR]][5796] : !arc.storage -> !arc.state<i1>
 
-  // CHECK-NEXT: arc.alloc_storage [[PTR]][32], 1159
+  // All uses of a state share a single accessor.
   // CHECK-NEXT: arc.initial {
   arc.initial {
-    // CHECK-NEXT: [[SUBPTR:%.+]] = arc.storage.get [[PTR]][32] : !arc.storage -> !arc.storage
-    %0 = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i1>
-    arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i8>
-    arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i16>
-    arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i32>
-    arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i64>
-    arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i1> // make sure the current offset is not already 16-byte aligned
-    arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i9001>
-    %1 = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i1>
-    // CHECK-NEXT: arc.alloc_state [[SUBPTR]] {offset = 0 : i32}
-    // CHECK-NEXT: arc.alloc_state [[SUBPTR]] {offset = 1 : i32}
-    // CHECK-NEXT: arc.alloc_state [[SUBPTR]] {offset = 2 : i32}
-    // CHECK-NEXT: arc.alloc_state [[SUBPTR]] {offset = 4 : i32}
-    // CHECK-NEXT: arc.alloc_state [[SUBPTR]] {offset = 8 : i32}
-    // CHECK-NEXT: arc.alloc_state [[SUBPTR]] {offset = 16 : i32}
-    // CHECK-NEXT: arc.alloc_state [[SUBPTR]] {offset = 32 : i32}
-    // CHECK-NEXT: arc.alloc_state [[SUBPTR]] {offset = 1158 : i32}
     // CHECK-NEXT: scf.execute_region {
     scf.execute_region {
+      // CHECK-NEXT: arc.state_read [[S0]] : <i1>
       arc.state_read %0 : <i1>
-      // CHECK-NEXT: [[SUBPTR:%.+]] = arc.storage.get [[PTR]][32] : !arc.storage -> !arc.storage
-      // CHECK-NEXT: [[STATE:%.+]] = arc.storage.get [[SUBPTR]][0] : !arc.storage -> !arc.state<i1>
-      // CHECK-NEXT: arc.state_read [[STATE]] : <i1>
+      // CHECK-NEXT: arc.state_read [[S1]] : <i1>
       arc.state_read %1 : <i1>
-      // CHECK-NEXT: [[STATE:%.+]] = arc.storage.get [[SUBPTR]][1158] : !arc.storage -> !arc.state<i1>
-      // CHECK-NEXT: arc.state_read [[STATE]] : <i1>
       scf.yield
-      // CHECK-NEXT: scf.yield
     }
-    // CHECK-NEXT: }
   }
-  // CHECK-NEXT: }
 
-  // CHECK-NEXT: arc.alloc_storage [[PTR]][1200], 4609
-  // CHECK-NEXT: arc.initial {
-  arc.initial {
-    // CHECK-NEXT: [[SUBPTR:%.+]] = arc.storage.get [[PTR]][1200] : !arc.storage -> !arc.storage
-    arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i1, i1>
-    arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i8, i1>
-    arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i16, i1>
-    arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i32, i1>
-    arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i64, i1>
-    arc.alloc_memory %arg0 : (!arc.storage) -> !arc.memory<4 x i9001, i1>
-    arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i1>
-    // CHECK-NEXT: arc.alloc_memory [[SUBPTR]] {offset = 0 : i32, stride = 1 : i32}
-    // CHECK-SAME: -> !arc.memory<4 x i1, i1>
-    // CHECK-NEXT: arc.alloc_memory [[SUBPTR]] {offset = 4 : i32, stride = 1 : i32}
-    // CHECK-SAME: -> !arc.memory<4 x i8, i1>
-    // CHECK-NEXT: arc.alloc_memory [[SUBPTR]] {offset = 8 : i32, stride = 2 : i32}
-    // CHECK-SAME: -> !arc.memory<4 x i16, i1>
-    // CHECK-NEXT: arc.alloc_memory [[SUBPTR]] {offset = 16 : i32, stride = 4 : i32}
-    // CHECK-SAME: -> !arc.memory<4 x i32, i1>
-    // CHECK-NEXT: arc.alloc_memory [[SUBPTR]] {offset = 32 : i32, stride = 8 : i32}
-    // CHECK-SAME: -> !arc.memory<4 x i64, i1>
-    // CHECK-NEXT: arc.alloc_memory [[SUBPTR]] {offset = 64 : i32, stride = 1136 : i32}
-    // CHECK-SAME: -> !arc.memory<4 x i9001, i1>
-    // CHECK-NEXT: arc.alloc_state [[SUBPTR]] {offset = 4608 : i32}
-  }
-  // CHECK-NEXT: }
-
-  // CHECK-NEXT: arc.alloc_storage %arg0[5810], 2
-  // CHECK-NEXT: arc.initial {
-  arc.initial {
-    arc.root_input "x", %arg0 : (!arc.storage) -> !arc.state<i1>
-    arc.root_output "y", %arg0 : (!arc.storage) -> !arc.state<i1>
-    // CHECK-NEXT: [[SUBPTR:%.+]] = arc.storage.get [[PTR]][5810] : !arc.storage -> !arc.storage
-    // CHECK-NEXT: arc.root_input "x", [[SUBPTR]] {offset = 0 : i32}
-    // CHECK-NEXT: arc.root_output "y", [[SUBPTR]] {offset = 1 : i32}
-  }
-  // CHECK-NEXT: }
-
-  // CHECK-NEXT: arc.alloc_storage [[PTR]][5812], 3
-  // CHECK-NEXT: arc.initial {
+  // CHECK: arc.initial {
   arc.initial {
     %cstCAFE = hw.constant 0xCAFE: i16
     %cstTrue = hw.constant 1 : i1
-    %0 = arc.alloc_state %arg0 {names = ["foo", "bar"]} : (!arc.storage) -> !arc.state<i16>
-    %1 = arc.alloc_state %arg0 {name = "baz"} : (!arc.storage) -> !arc.state<i1>
-    // TAPS:   arc.state_write %{{.+}} = %{{.+}} tap @test[0] : <i16>
-    // NOTAPS: arc.state_write %{{.+}} = %{{.+}} : <i16>
-    arc.state_write %0 = %cstCAFE : !arc.state<i16>
+    // TAPS:   arc.state_write [[S2]] = %{{.+}} tap @test[0] : <i16>
+    // NOTAPS: arc.state_write [[S2]] = %{{.+}} : <i16>
+    arc.state_write %2 = %cstCAFE : !arc.state<i16>
     scf.execute_region {
-      // TAPS:   arc.state_write %{{.+}} = %{{.+}} tap @test[1] : <i1>
-      // NOTAPS: arc.state_write %{{.+}} = %{{.+}} : <i1>
-      arc.state_write %1 = %cstTrue : !arc.state<i1>
+      // TAPS:   arc.state_write [[S3]] = %{{.+}} tap @test[1] : <i1>
+      // NOTAPS: arc.state_write [[S3]] = %{{.+}} : <i1>
+      arc.state_write %3 = %cstTrue : !arc.state<i1>
       scf.yield
     }
   }
