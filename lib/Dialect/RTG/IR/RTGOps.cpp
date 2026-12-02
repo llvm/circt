@@ -1368,7 +1368,6 @@ void TestOp::print(OpAsmPrinter &p) {
   p << ' ';
   p.printSymbolName(getSymNameAttr().getValue());
   p << "(";
-  SmallString<32> resultNameStr;
   llvm::interleaveComma(
       llvm::zip(getTargetType().getEntries(), getBody()->getArguments()), p,
       [&](auto entryAndArg) {

@@ -442,7 +442,6 @@ public:
     populateTypeConversionPatterns(typeConverter);
 
     RewritePatternSet patterns(ctx);
-    SetVector<StringRef> rewrittenCallees;
     patterns.add<LoadOpConversion, StoreOpConversion, AllocOpConversion,
                  AllocaOpConversion, ReshapeOpConversion,
                  OperandConversionPattern<func::ReturnOp>,
