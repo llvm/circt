@@ -187,7 +187,7 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
 
   pm.addNestedPass<firrtl::CircuitOp>(firrtl::createAddSeqMemPorts());
 
-  pm.addPass(firrtl::createCreateSiFiveMetadata(
+  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createCreateSiFiveMetadata(
       {/*replSeqMem=*/opt.shouldReplaceSequentialMemories(),
        /*replSeqMemFile=*/opt.getReplaceSequentialMemoriesFile().str()}));
 
