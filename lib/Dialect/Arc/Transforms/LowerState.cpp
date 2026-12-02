@@ -144,7 +144,6 @@ struct ModuleLowering {
   OpBuilder finalBuilder;
 
   /// The storage value that can be used for `arc.alloc_state` and friends.
-  Value storageArg;
   Value arcContext;
 
   /// The symbol table of the enclosing top-level module. Used to resolve
@@ -210,10 +209,9 @@ LogicalResult ModuleLowering::run() {
       IntegerAttr{}, FlatSymbolRefAttr{}, FlatSymbolRefAttr{},
       FlatSymbolRefAttr{}, ArrayAttr{});
   auto &modelBlock = modelOp.getBody().emplaceBlock();
-  storageArg = modelBlock.addArgument(StorageType::get(builder.getContext()),
+  arcContext = modelBlock.addArgument(ContextType::get(builder.getContext()),
                                       modelOp.getLoc());
   builder.setInsertionPointToStart(&modelBlock);
-  arcContext = AsContextOp::create(builder, moduleOp.getLoc(), storageArg);
 
   // Reset the next wakeup slot to `UINT64_MAX` ("no wakeup pending") at the
   // start of every eval. Process suspension code lowers the value to the
@@ -238,9 +236,8 @@ LogicalResult ModuleLowering::run() {
   // Allocate storage for the inputs.
   for (auto arg : moduleOp.getBodyBlock()->getArguments()) {
     auto name = moduleOp.getArgName(arg.getArgNumber());
-    auto state =
-        RootInputOp::create(allocBuilder, arg.getLoc(),
-                            StateType::get(arg.getType()), name, storageArg);
+    auto state = RootInputOp::create(allocBuilder, arg.getLoc(),
+                                     StateType::get(arg.getType()), name);
     allocatedInputs.push_back(state);
   }
 
@@ -345,7 +342,7 @@ Value ModuleLowering::getAllocatedState(OpResult result) {
   if (auto memOp = dyn_cast<MemoryOp>(result.getOwner())) {
     auto alloc =
         AllocMemoryOp::create(allocBuilder, memOp.getLoc(), memOp.getType(),
-                              storageArg, memOp->getAttrs());
+                              ValueRange{}, memOp->getAttrs());
     allocatedStates.insert({result, alloc});
     return alloc;
   }
@@ -355,7 +352,7 @@ Value ModuleLowering::getAllocatedState(OpResult result) {
   if (auto refType = dyn_cast<llhd::RefType>(stateType))
     stateType = refType.getNestedType();
   auto alloc = AllocStateOp::create(allocBuilder, result.getLoc(),
-                                    StateType::get(stateType), storageArg);
+                                    StateType::get(stateType));
   allocatedStates.insert({result, alloc});
 
   // HACK: If the result comes from an LLHD signal, add its name as an attribute
@@ -393,8 +390,8 @@ Value ModuleLowering::detectPosedge(Value clock) {
     clock = seq::FromClockOp::create(builder, loc, clock);
 
   // Allocate storage to store the previous clock value.
-  auto oldStorage = AllocStateOp::create(
-      allocBuilder, loc, StateType::get(builder.getI1Type()), storageArg);
+  auto oldStorage = AllocStateOp::create(allocBuilder, loc,
+                                         StateType::get(builder.getI1Type()));
 
   // Read the old clock value from storage and write the new clock value to
   // storage.
@@ -831,8 +828,7 @@ LogicalResult OpLowering::lower(TapOp op) {
   auto &state = module.allocatedTaps[op];
   if (!state) {
     auto alloc = AllocStateOp::create(module.allocBuilder, op.getLoc(),
-                                      StateType::get(value.getType()),
-                                      module.storageArg, true);
+                                      StateType::get(value.getType()), true);
     alloc->setAttr("names", op.getNamesAttr());
     state = alloc;
   }
@@ -859,8 +855,7 @@ LogicalResult OpLowering::lower(InstanceOp op) {
   // value.
   for (auto [value, name] : llvm::zip(values, op.getArgNames())) {
     auto state = AllocStateOp::create(module.allocBuilder, value.getLoc(),
-                                      StateType::get(value.getType()),
-                                      module.storageArg);
+                                      StateType::get(value.getType()));
     state->setAttr("name", module.builder.getStringAttr(
                                op.getInstanceName() + "/" +
                                cast<StringAttr>(name).getValue()));
@@ -922,12 +917,12 @@ LogicalResult OpLowering::lower(CoroutineInstanceOp op) {
   // Allocate the persistent program counter, state, and wakeup slots. Their
   // zero-initialized contents represent the coroutine's start program counter,
   // an unread initial state, and a wakeup time of zero ("run immediately").
-  auto pcSlot = AllocStateOp::create(module.allocBuilder, loc,
-                                     StateType::get(pcType), module.storageArg);
-  auto stateSlot = AllocStateOp::create(
-      module.allocBuilder, loc, StateType::get(stateType), module.storageArg);
-  auto wakeupSlot = AllocStateOp::create(
-      module.allocBuilder, loc, StateType::get(i64Type), module.storageArg);
+  auto pcSlot =
+      AllocStateOp::create(module.allocBuilder, loc, StateType::get(pcType));
+  auto stateSlot =
+      AllocStateOp::create(module.allocBuilder, loc, StateType::get(stateType));
+  auto wakeupSlot =
+      AllocStateOp::create(module.allocBuilder, loc, StateType::get(i64Type));
 
   // Allocate a slot for each yielded value so that it persists across
   // evaluations where the coroutine does not run.
@@ -950,15 +945,14 @@ LogicalResult OpLowering::lower(CoroutineInstanceOp op) {
                                            module.builder.getI1Type(), 0);
   if (!inputs.empty()) {
     auto maskType = module.builder.getIntegerType(inputs.size());
-    maskSlot = AllocStateOp::create(
-        module.allocBuilder, loc, StateType::get(maskType), module.storageArg);
+    maskSlot = AllocStateOp::create(module.allocBuilder, loc,
+                                    StateType::get(maskType));
     auto mask = StateReadOp::create(module.builder, loc, maskSlot);
     for (auto [index, input] : llvm::enumerate(inputs)) {
       if (!op.getSensitivityMask()[index])
         continue;
       auto prevSlot = AllocStateOp::create(module.allocBuilder, loc,
-                                           StateType::get(input.getType()),
-                                           module.storageArg);
+                                           StateType::get(input.getType()));
       auto prev = StateReadOp::create(module.builder, loc, prevSlot);
       StateWriteOp::create(module.builder, loc, prevSlot, input);
       auto changed = comb::ICmpOp::create(module.builder, loc,
@@ -1088,9 +1082,9 @@ LogicalResult OpLowering::lower(hw::OutputOp op) {
   // Then allocate storage for each output and assign the corresponding value.
   for (auto [value, name] :
        llvm::zip(values, module.moduleOp.getOutputNames())) {
-    auto state = RootOutputOp::create(
-        module.allocBuilder, value.getLoc(), StateType::get(value.getType()),
-        cast<StringAttr>(name), module.storageArg);
+    auto state = RootOutputOp::create(module.allocBuilder, value.getLoc(),
+                                      StateType::get(value.getType()),
+                                      cast<StringAttr>(name));
     StateWriteOp::create(module.builder, value.getLoc(), state, value);
   }
   return success();
@@ -1498,8 +1492,7 @@ Value OpLowering::lowerValue(seq::InitialOp op, OpResult result, Phase phase) {
   auto &state = module.allocatedInitials[result];
   if (!state) {
     state = AllocStateOp::create(module.allocBuilder, value.getLoc(),
-                                 StateType::get(value.getType()),
-                                 module.storageArg);
+                                 StateType::get(value.getType()));
     OpBuilder::InsertionGuard guard(module.initialBuilder);
     module.initialBuilder.setInsertionPointAfterValue(value);
     StateWriteOp::create(module.initialBuilder, value.getLoc(), state, value);

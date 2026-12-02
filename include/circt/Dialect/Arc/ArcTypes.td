@@ -47,10 +47,6 @@ def MemoryType : ArcTypeDef<"Memory"> {
   }];
 }
 
-def StorageType : ArcTypeDef<"Storage"> {
-  let mnemonic = "storage";
-}
-
 def ContextType : ArcTypeDef<"Context"> {
   let summary = "Generic model instance context";
   let description = [{

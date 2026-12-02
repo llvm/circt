@@ -12,17 +12,17 @@
 // CHECK-SAME:    i64
 // CHECK-SAME:  )> {
 func.func @Types(
-  %arg0: !arc.storage,
+  %arg0: !arc.context,
   %arg1: !arc.state<i1>,
   %arg2: !arc.memory<4 x i7, i2>,
   %arg3: !llhd.time
 ) -> (
-  !arc.storage,
+  !arc.context,
   !arc.state<i1>,
   !arc.memory<4 x i7, i2>,
   !llhd.time
 ) {
-  return %arg0, %arg1, %arg2, %arg3 : !arc.storage, !arc.state<i1>, !arc.memory<4 x i7, i2>, !llhd.time
+  return %arg0, %arg1, %arg2, %arg3 : !arc.context, !arc.state<i1>, !arc.memory<4 x i7, i2>, !llhd.time
   // CHECK: llvm.return
   // CHECK-SAME: !llvm.struct<(ptr, ptr, ptr, i64)>
 }
@@ -34,41 +34,7 @@ func.func @Types(
 // CHECK-SAME:    ptr
 // CHECK-SAME:    ptr
 // CHECK-SAME:  )> {
-func.func @StorageTypes(%arg0: !arc.storage) -> (!arc.state<i1>, !arc.memory<4 x i1, i2>) {
-  %0 = arc.storage.get %arg0[42] : !arc.storage -> !arc.state<i1>
-  // CHECK-NEXT: [[OFFSET:%.+]] = llvm.mlir.constant(42 :
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[[[OFFSET]]]
-  %1 = arc.storage.get %arg0[43] : !arc.storage -> !arc.memory<4 x i1, i2>
-  // CHECK-NEXT: [[OFFSET:%.+]] = llvm.mlir.constant(43 :
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[[[OFFSET]]]
-  return %0, %1 : !arc.state<i1>, !arc.memory<4 x i1, i2>
-  // CHECK: llvm.return
-}
-// CHECK-NEXT: }
-
-// CHECK-LABEL: llvm.func @StateAllocation(
-// CHECK-SAME:    %arg0: !llvm.ptr) {
-func.func @StateAllocation(%arg0: !arc.storage) {
-  arc.root_input "a", %arg0 {offset = 0} : (!arc.storage) -> !arc.state<i1>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[0]
-  arc.root_output "b", %arg0 {offset = 1} : (!arc.storage) -> !arc.state<i2>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[1]
-  arc.alloc_state %arg0 {offset = 2} : (!arc.storage) -> !arc.state<i3>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[2]
-  arc.alloc_memory %arg0 {offset = 3, stride = 1} : (!arc.storage) -> !arc.memory<4 x i1, i2>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[3]
-  return
-  // CHECK-NEXT: llvm.return
-}
-// CHECK-NEXT: }
-
-// CHECK-LABEL: llvm.func @ContextStateOffset(
-// CHECK-SAME:    %arg0: !llvm.ptr
-// CHECK-SAME:  ) -> !llvm.struct<(
-// CHECK-SAME:    ptr
-// CHECK-SAME:    ptr
-// CHECK-SAME:  )> {
-func.func @ContextStateOffset(%arg0: !arc.context) -> (!arc.state<i1>, !arc.memory<4 x i1, i2>) {
+func.func @StorageTypes(%arg0: !arc.context) -> (!arc.state<i1>, !arc.memory<4 x i1, i2>) {
   %0 = arc.context.state_offset %arg0[42] : !arc.state<i1>
   // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[66]
   %1 = arc.context.state_offset %arg0[43] : !arc.memory<4 x i1, i2>
@@ -80,9 +46,9 @@ func.func @ContextStateOffset(%arg0: !arc.context) -> (!arc.state<i1>, !arc.memo
 
 // CHECK-LABEL: llvm.func @StateUpdates(
 // CHECK-SAME:    %arg0: !llvm.ptr) {
-func.func @StateUpdates(%arg0: !arc.storage) {
-  %0 = arc.alloc_state %arg0 {offset = 0} : (!arc.storage) -> !arc.state<i1>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[0]
+func.func @StateUpdates(%arg0: !arc.context) {
+  %0 = arc.context.state_offset %arg0[0] : !arc.state<i1>
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[24]
   %1 = arc.state_read %0 : <i1>
   // CHECK-NEXT: [[LOAD:%.+]] = llvm.load [[PTR]] : !llvm.ptr -> i1
   arc.state_write %0 = %1 : <i1>
@@ -94,9 +60,9 @@ func.func @StateUpdates(%arg0: !arc.storage) {
 
 // CHECK-LABEL: llvm.func @MemoryUpdates(
 // CHECK-SAME:    %arg0: !llvm.ptr, %arg1: i1) {
-func.func @MemoryUpdates(%arg0: !arc.storage, %enable: i1) {
-  %0 = arc.alloc_memory %arg0 {offset = 0, stride = 6} : (!arc.storage) -> !arc.memory<4 x i42, i19>
-  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[0]
+func.func @MemoryUpdates(%arg0: !arc.context, %enable: i1) {
+  %0 = arc.context.state_offset %arg0[0] : !arc.memory<4 x i42, i19>
+  // CHECK-NEXT: [[PTR:%.+]] = llvm.getelementptr %arg0[24]
 
   %clk = hw.constant true
   %c3_i19 = hw.constant 3 : i19
@@ -237,21 +203,21 @@ func.func @ExecuteEmpty() {
 }
 
 // CHECK-LABEL: llvm.func @ExecuteWithOperandsAndResults
-func.func @ExecuteWithOperandsAndResults(%arg0: i42, %arg1: !hw.array<4xi19>, %arg2: !arc.storage) {
+func.func @ExecuteWithOperandsAndResults(%arg0: i42, %arg1: !hw.array<4xi19>, %arg2: !arc.context) {
   // CHECK-NEXT: llvm.br [[BB:\^.+]](%arg0, %arg1, %arg2 : i42, !llvm.array<4 x i19>, !llvm.ptr)
   // CHECK-NEXT: [[BB]]([[ARG0:%.+]]: i42, [[ARG1:%.+]]: !llvm.array<4 x i19>, [[ARG2:%.+]]: !llvm.ptr):
-  %4:3 = arc.execute (%arg0, %arg1, %arg2 : i42, !hw.array<4xi19>, !arc.storage) -> (i42, !hw.array<4xi19>, !arc.storage) {
-  ^bb0(%0: i42, %1: !hw.array<4xi19>, %2: !arc.storage):
+  %4:3 = arc.execute (%arg0, %arg1, %arg2 : i42, !hw.array<4xi19>, !arc.context) -> (i42, !hw.array<4xi19>, !arc.context) {
+  ^bb0(%0: i42, %1: !hw.array<4xi19>, %2: !arc.context):
     // CHECK-NEXT: llvm.br [[BB:\^.+]]([[ARG2]] : !llvm.ptr)
-    cf.br ^bb1(%2 : !arc.storage)
-  ^bb1(%3: !arc.storage):
+    cf.br ^bb1(%2 : !arc.context)
+  ^bb1(%3: !arc.context):
     // CHECK-NEXT: [[BB]]([[ARG2:%.+]]: !llvm.ptr):
     // CHECK-NEXT: llvm.br [[BB:\^.+]]([[ARG0]], [[ARG1]], [[ARG2]] : i42, !llvm.array<4 x i19>, !llvm.ptr)
-    arc.output %0, %1, %3 : i42, !hw.array<4xi19>, !arc.storage
+    arc.output %0, %1, %3 : i42, !hw.array<4xi19>, !arc.context
   }
   // CHECK-NEXT: [[BB]]([[ARG0:%.+]]: i42, [[ARG1:%.+]]: !llvm.array<4 x i19>, [[ARG2:%.+]]: !llvm.ptr):
   // CHECK-NEXT: llvm.call @Dummy([[ARG0:%.+]], [[ARG1:%.+]], [[ARG2:%.+]]) : (i42, !llvm.array<4 x i19>, !llvm.ptr) -> ()
-  call @Dummy(%4#0, %4#1, %4#2) : (i42, !hw.array<4xi19>, !arc.storage) -> ()
+  call @Dummy(%4#0, %4#1, %4#2) : (i42, !hw.array<4xi19>, !arc.context) -> ()
   // CHECK-NEXT: llvm.return
   return
 }
@@ -310,22 +276,21 @@ func.func @issue9171(%arg0: !arc.state<!hw.array<4xi1>>, %idx: i2) -> (i1) {
 
 arc.runtime.model @arcRuntimeModel_fooModelSym "fooModelName" numStateBytes 1234567 initial @fooModelInit eval @fooModelEval
 
-func.func private @fooModelInit(!arc.storage)
-func.func private @fooModelEval(!arc.storage)
+func.func private @fooModelInit(!arc.context)
+func.func private @fooModelEval(!arc.context)
 
-func.func private @Dummy(%arg0: i42, %arg1: !hw.array<4xi19>, %arg2: !arc.storage)
+func.func private @Dummy(%arg0: i42, %arg1: !hw.array<4xi19>, %arg2: !arc.context)
 
 
 // CHECK-LABEL: llvm.func @Time
 // CHECK-SAME: (%arg0: !llvm.ptr)
 // CHECK-SAME: -> !llvm.struct<(i64, i64, i64)>
-func.func @Time(%arg0: !arc.storage) -> (i64, !llhd.time, i64) {
+func.func @Time(%arg0: !arc.context) -> (i64, !llhd.time, i64) {
   // The context is the same pointer as the storage, so it folds away.
   // CHECK-NEXT: [[TIME:%.+]] = llvm.load %arg0 : !llvm.ptr -> i64
   // CHECK-NOT: int_to_time
   // CHECK-NOT: time_to_int
-  %ctx = arc.as_context %arg0 : !arc.storage
-  %0 = arc.current_time %ctx
+  %0 = arc.current_time %arg0
   %1 = llhd.int_to_time %0
   %2 = llhd.time_to_int %1
   // CHECK-NEXT: [[TMP1:%.+]] = llvm.mlir.poison : !llvm.struct<(i64, i64, i64)>
@@ -352,14 +317,13 @@ func.func @ConstantTime() -> (!llhd.time, !llhd.time, !llhd.time) {
 
 // CHECK-LABEL: llvm.func @NextWakeup
 // CHECK-SAME: (%[[STATE:.*]]: !llvm.ptr, %[[T:.*]]: i64)
-func.func @NextWakeup(%state: !arc.storage, %t: i64) -> i64 {
-  %ctx = arc.as_context %state : !arc.storage
+func.func @NextWakeup(%state: !arc.context, %t: i64) -> i64 {
   // CHECK-NEXT: %[[WGEP:.*]] = llvm.getelementptr %[[STATE]][16] : (!llvm.ptr) -> !llvm.ptr, i8
   // CHECK-NEXT: llvm.store %[[T]], %[[WGEP]] : i64, !llvm.ptr
-  arc.set_next_wakeup %ctx, %t
+  arc.set_next_wakeup %state, %t
   // CHECK-NEXT: %[[RGEP:.*]] = llvm.getelementptr %[[STATE]][16] : (!llvm.ptr) -> !llvm.ptr, i8
   // CHECK-NEXT: %[[OUT:.*]] = llvm.load %[[RGEP]] : !llvm.ptr -> i64
-  %0 = arc.get_next_wakeup %ctx
+  %0 = arc.get_next_wakeup %state
   // CHECK-NEXT: llvm.return %[[OUT]]
   return %0 : i64
 }
@@ -367,33 +331,31 @@ func.func @NextWakeup(%state: !arc.storage, %t: i64) -> i64 {
 
 // CHECK-LABEL: llvm.func @test_success_eval
 // CHECK-SAME: (%[[STATE:.*]]: !llvm.ptr, %[[COND:.*]]: i1)
-func.func @test_success_eval(%state: !arc.storage, %cond: i1) {
-  %ctx = arc.as_context %state : !arc.storage
+func.func @test_success_eval(%state: !arc.context, %cond: i1) {
   // CHECK-NEXT: %[[GEP:.*]] = llvm.getelementptr %[[STATE]][8] : (!llvm.ptr) -> !llvm.ptr, i8
   // CHECK-NEXT: %[[VAL:.*]] = llvm.mlir.constant(1 : i8) : i8
   // CHECK-NEXT: llvm.store %[[VAL]], %[[GEP]] : i8, !llvm.ptr
   // CHECK-NEXT: llvm.return
-  arc.terminate %ctx, true
+  arc.terminate %state, true
   return
 }
 
 // CHECK-LABEL: llvm.func @test_failure_eval
 // CHECK-SAME: (%[[STATE:.*]]: !llvm.ptr, %[[COND:.*]]: i1)
-func.func @test_failure_eval(%state: !arc.storage, %cond: i1) {
-  %ctx = arc.as_context %state : !arc.storage
+func.func @test_failure_eval(%state: !arc.context, %cond: i1) {
   // CHECK-NEXT: %[[GEP_FAIL:.*]] = llvm.getelementptr %[[STATE]][8] : (!llvm.ptr) -> !llvm.ptr, i8
   // CHECK-NEXT: %[[VAL_FAIL:.*]] = llvm.mlir.constant(2 : i8) : i8
   // CHECK-NEXT: llvm.store %[[VAL_FAIL]], %[[GEP_FAIL]] : i8, !llvm.ptr
   // CHECK-NEXT: llvm.return
-  arc.terminate %ctx, false
+  arc.terminate %state, false
   return
 }
 
 // The model is removed.
 // CHECK-NOT: arc.model
 arc.model @fooModelName io !hw.modty<> storageBytes 1234567 initial @fooModelInit eval @fooModelEval {
-^bb0(%arg0: !arc.storage):
-  arc.alloc_state %arg0 {offset = 16 : i32} : (!arc.storage) -> !arc.state<i42>
+^bb0(%arg0: !arc.context):
+  arc.alloc_state {offset = 16 : i32} : !arc.state<i42>
 }
 
 // Instances go through the runtime's lifecycle functions, which report the

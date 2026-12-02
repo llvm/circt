@@ -72,14 +72,6 @@ unsigned arcMemoryTypeGetStride(MlirType type) {
   return llvm::cast<MemoryType>(unwrap(type)).getStride();
 }
 
-bool arcTypeIsAStorage(MlirType type) {
-  return llvm::isa<StorageType>(unwrap(type));
-}
-
-MlirType arcStorageTypeGet(MlirContext ctx) {
-  return wrap(StorageType::get(unwrap(ctx)));
-}
-
 bool arcTypeIsASimModelInstance(MlirType type) {
   return llvm::isa<SimModelInstanceType>(unwrap(type));
 }

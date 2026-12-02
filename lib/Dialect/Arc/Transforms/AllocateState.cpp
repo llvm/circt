@@ -63,22 +63,24 @@ void AllocateStatePass::runOnOperation() {
 
   OpBuilder builder(modelOp);
   Block *block = &modelOp.getBodyBlock();
-  Value storage = block->getArgument(0);
+  Value arcContext = block->getArgument(0);
 
   // Helper function to replace all uses of an allocated state with a single
-  // accessor placed right behind the allocation.
+  // accessor placed right behind the allocation. The accessor's offset is
+  // relative to the model state behind the context header.
   auto replaceUses = [&](Operation *op, IntegerAttr offset) {
     assert(op->getNumResults() == 1);
     auto result = op->getResult(0);
     if (result.use_empty())
       return;
     builder.setInsertionPointAfter(op);
-    result.replaceAllUsesWith(StorageGetOp::create(
-        builder, result.getLoc(), result.getType(), storage, offset));
+    result.replaceAllUsesWith(ContextStateOffsetOp::create(
+        builder, result.getLoc(), result.getType(), arcContext,
+        offset.getInt() - kStateOffset));
   };
 
-  // Allocate storage for the allocations. They are located in the model's body
-  // block, and are placed into the model's storage.
+  // Allocate storage for the allocations. They can only be located in the
+  // model's body block, and are placed into the model's storage.
   for (auto &op : llvm::make_early_inc_range(*block)) {
     if (isa<AllocStateOp, RootInputOp, RootOutputOp>(&op)) {
       auto result = op.getResult(0);

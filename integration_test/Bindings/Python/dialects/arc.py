@@ -41,11 +41,6 @@ with Context() as ctx, Location.unknown():
   print(f"address_type: {memory_type.address_type}")
   print(f"stride: {memory_type.stride}")
 
-  # Test StorageType
-  # CHECK: !arc.storage
-  storage_type = arc.StorageType.get(ctx)
-  print(storage_type)
-
   # Test SimModelInstanceType
   # CHECK: !arc.sim.instance<@model_name>
   sim_model_attr = FlatSymbolRefAttr.get("model_name")

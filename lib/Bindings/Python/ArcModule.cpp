@@ -57,14 +57,6 @@ void circt::python::populateDialectArcSubmodule(nb::module_ &m) {
       .def_property_readonly(
           "stride", [](MlirType self) { return arcMemoryTypeGetStride(self); });
 
-  mlir_type_subclass(m, "StorageType", arcTypeIsAStorage)
-      .def_classmethod(
-          "get",
-          [](nb::object cls, MlirContext ctx) {
-            return cls(arcStorageTypeGet(ctx));
-          },
-          nb::arg("cls"), nb::arg("context") = nb::none());
-
   mlir_type_subclass(m, "SimModelInstanceType", arcTypeIsASimModelInstance)
       .def_classmethod(
           "get",

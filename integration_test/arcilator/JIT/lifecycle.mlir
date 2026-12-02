@@ -10,7 +10,7 @@
 // CHECK-NEXT: after
 
 arc.model @Foo io !hw.modty<> {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
   arc.initial {
     %0 = llvm.mlir.addressof @str_initial : !llvm.ptr
     func.call @puts(%0) : (!llvm.ptr) -> i32
