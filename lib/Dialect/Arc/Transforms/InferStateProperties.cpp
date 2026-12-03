@@ -30,9 +30,25 @@ using namespace arc;
 // Helpers
 //===----------------------------------------------------------------------===//
 
+// NOLINTNEXTLINE(misc-no-recursion)
+static bool isZeroAttribute(Attribute attr) {
+  if (auto intAttr = dyn_cast<IntegerAttr>(attr))
+    return intAttr.getValue().isZero();
+  if (auto arrayAttr = dyn_cast<ArrayAttr>(attr))
+    return llvm::all_of(arrayAttr.getValue(), isZeroAttribute);
+  return false;
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
 static bool isConstZero(Value value) {
   if (auto constOp = value.getDefiningOp<hw::ConstantOp>())
     return constOp.getValue().isZero();
+
+  if (auto aggConstOp = value.getDefiningOp<hw::AggregateConstantOp>())
+    return isZeroAttribute(aggConstOp.getFieldsAttr());
+
+  if (auto arrayCreateOp = value.getDefiningOp<hw::ArrayCreateOp>())
+    return llvm::all_of(arrayCreateOp.getInputs(), isConstZero);
 
   return false;
 }
