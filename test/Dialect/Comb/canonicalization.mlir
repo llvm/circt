@@ -2567,3 +2567,40 @@ hw.module @narrowShlSingleBitExtractToICmp(in %s: i4, out o: i1) {
   %res = comb.extract %shl from 0 : (i8) -> i1
   hw.output %res : i1
 }
+
+// CHECK-LABEL: hw.module @muxOfArrayInjectSameConstIdx(
+// CHECK-DAG: %[[C1:.+]] = hw.constant 1 : i2
+// CHECK-DAG: %[[OLD:.+]] = hw.array_get %arr[%[[C1]]] : !hw.array<4xi8>, i2
+// CHECK-DAG: %[[ELEM:.+]] = comb.mux %c, %v, %[[OLD]] : i8
+// CHECK: %[[INJ:.+]] = hw.array_inject %arr[%[[C1]]], %[[ELEM]] {sv.namehint = "picked"} : !hw.array<4xi8>, i2
+// CHECK-NEXT: hw.output %[[INJ]] : !hw.array<4xi8>
+hw.module @muxOfArrayInjectSameConstIdx(in %c: i1, in %arr: !hw.array<4xi8>, in %v: i8, out o: !hw.array<4xi8>) {
+  %c1_i2 = hw.constant 1 : i2
+  %inj = hw.array_inject %arr[%c1_i2], %v : !hw.array<4xi8>, i2
+  %res = comb.mux %c, %inj, %arr {sv.namehint = "picked"} : !hw.array<4xi8>
+  hw.output %res : !hw.array<4xi8>
+}
+
+// CHECK-LABEL: hw.module @muxOfArrayInjectFalseBranchConstIdx(
+// CHECK-DAG: %[[C1:.+]] = hw.constant 1 : i2
+// CHECK-DAG: %[[OLD:.+]] = hw.array_get %arr[%[[C1]]] : !hw.array<4xi8>, i2
+// CHECK-DAG: %[[ELEM:.+]] = comb.mux %c, %[[OLD]], %v : i8
+// CHECK: %[[INJ:.+]] = hw.array_inject %arr[%[[C1]]], %[[ELEM]] : !hw.array<4xi8>, i2
+// CHECK-NEXT: hw.output %[[INJ]] : !hw.array<4xi8>
+hw.module @muxOfArrayInjectFalseBranchConstIdx(in %c: i1, in %arr: !hw.array<4xi8>, in %v: i8, out o: !hw.array<4xi8>) {
+  %c1_i2 = hw.constant 1 : i2
+  %inj = hw.array_inject %arr[%c1_i2], %v : !hw.array<4xi8>, i2
+  %res = comb.mux %c, %arr, %inj : !hw.array<4xi8>
+  hw.output %res : !hw.array<4xi8>
+}
+
+// CHECK-LABEL: hw.module @muxOfTwoArrayInjectsSameDynIdx(
+// CHECK-NEXT: %[[ELEM:.+]] = comb.mux %c, %v1, %v2 : i8
+// CHECK-NEXT: %[[INJ:.+]] = hw.array_inject %arr[%idx], %[[ELEM]] : !hw.array<4xi8>, i2
+// CHECK-NEXT: hw.output %[[INJ]] : !hw.array<4xi8>
+hw.module @muxOfTwoArrayInjectsSameDynIdx(in %c: i1, in %arr: !hw.array<4xi8>, in %idx: i2, in %v1: i8, in %v2: i8, out o: !hw.array<4xi8>) {
+  %inj1 = hw.array_inject %arr[%idx], %v1 : !hw.array<4xi8>, i2
+  %inj2 = hw.array_inject %arr[%idx], %v2 : !hw.array<4xi8>, i2
+  %res = comb.mux %c, %inj1, %inj2 : !hw.array<4xi8>
+  hw.output %res : !hw.array<4xi8>
+}
