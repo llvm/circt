@@ -467,6 +467,52 @@ hw.module @signs(in %in1: i4, in %in2: i4, in %in3: i4, in %in4: i4)  {
   hw.output
 }
 
+// https://github.com/llvm/circt/issues/11575
+// CHECK-LABEL: module RhsPrecedence(
+// CHECK:      assign o1 = a * (b / c);
+// CHECK-NEXT: assign o2 = a * (b % c);
+// CHECK-NEXT: assign o3 = a * (b / c * c);
+// CHECK-NEXT: assign o4 = a * b * c;
+// CHECK-NEXT: assign o5 = a + b - c;
+// CHECK-NEXT: assign o6 = a - (b - c);
+// CHECK-NEXT: assign o7 = a * c * (b / c);
+hw.module @RhsPrecedence(in %a: i4, in %b: i4, in %c: i4,
+                         out o1: i4, out o2: i4, out o3: i4, out o4: i4,
+                         out o5: i4, out o6: i4, out o7: i4) {
+  %0 = comb.divu %b, %c : i4
+  %1 = comb.mul %a, %0 : i4
+  %2 = comb.modu %b, %c : i4
+  %3 = comb.mul %a, %2 : i4
+  %4 = comb.divu %b, %c : i4
+  %5 = comb.mul %4, %c : i4
+  %6 = comb.mul %a, %5 : i4
+  %7 = comb.mul %b, %c : i4
+  %8 = comb.mul %a, %7 : i4
+  %9 = comb.sub %b, %c : i4
+  %10 = comb.add %a, %9 : i4
+  %11 = comb.sub %b, %c : i4
+  %12 = comb.sub %a, %11 : i4
+  %13 = comb.divu %b, %c : i4
+  %14 = comb.mul %a, %c, %13 : i4
+  hw.output %1, %3, %6, %8, %10, %12, %14 : i4, i4, i4, i4, i4, i4, i4
+}
+
+// CHECK-LABEL: module RhsPrecedenceParam
+// CHECK:      assign o1 = a * ($unsigned(P) / $unsigned(Q));
+// CHECK-NEXT: assign o2 = a * ($unsigned(P) / $unsigned(Q) * c);
+// CHECK-NEXT: assign o3 = $unsigned(P) / $unsigned(Q) * ($unsigned(P) / $unsigned(R));
+hw.module @RhsPrecedenceParam<P: i4, Q: i4, R: i4>(in %a: i4, in %c: i4,
+                                                   out o1: i4, out o2: i4,
+                                                   out o3: i4) {
+  %0 = hw.param.value i4 = #hw.param.expr.divu<#hw.param.decl.ref<"P">, #hw.param.decl.ref<"Q">>
+  %1 = comb.mul %a, %0 : i4
+  %2 = hw.param.value i4 = #hw.param.expr.divu<#hw.param.decl.ref<"P">, #hw.param.decl.ref<"Q">>
+  %3 = comb.mul %2, %c : i4
+  %4 = comb.mul %a, %3 : i4
+  %5 = hw.param.value i4 = #hw.param.expr.mul<#hw.param.expr.divu<#hw.param.decl.ref<"P">, #hw.param.decl.ref<"Q">>, #hw.param.expr.divu<#hw.param.decl.ref<"P">, #hw.param.decl.ref<"R">>>
+  hw.output %1, %4, %5 : i4, i4, i4
+}
+
 
 // CHECK-LABEL: module casts(
 // CHECK-NEXT: input  [6:0]      in1,
