@@ -13,6 +13,7 @@
 #include "circt/Analysis/FIRRTLInstanceInfo.h"
 #include "circt/Dialect/FIRRTL/AnnotationDetails.h"
 #include "circt/Dialect/FIRRTL/FIRRTLAnnotations.h"
+#include "circt/Dialect/FIRRTL/FIRRTLInstanceGraph.h"
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
 #include "circt/Dialect/FIRRTL/Passes.h"
 #include "mlir/Pass/Pass.h"
@@ -51,6 +52,7 @@ struct AnnotateInputOnlyModulesPass
 void AnnotateInputOnlyModulesPass::runOnOperation() {
   auto circuit = getOperation();
   bool changed = false;
+  auto &instanceGraph = getAnalysis<InstanceGraph>();
   auto &instanceInfo = getAnalysis<InstanceInfo>();
   for (auto module : circuit.getOps<FModuleOp>()) {
     // Inline input only modules in design.
@@ -68,6 +70,16 @@ void AnnotateInputOnlyModulesPass::runOnOperation() {
 
     // If the module has only input ports, add InlineAnnotation
     if (hasHardwareOutputPort)
+      continue;
+
+    // Don't inline if the inliner can't remove every instance. Instance
+    // choices are never inlined. An inner symbol means something else, such as
+    // a hierpath or an OM path, refers to the instance itself.
+    if (llvm::any_of(instanceGraph.lookup(module)->uses(),
+                     [](igraph::InstanceRecord *use) {
+                       auto inst = use->getInstance<InstanceOp>();
+                       return !inst || inst.getInnerSymAttr();
+                     }))
       continue;
 
     AnnotationSet annos(module);
