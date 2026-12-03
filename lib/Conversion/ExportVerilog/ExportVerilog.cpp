@@ -1549,6 +1549,19 @@ public:
   Operation *currentModuleOp;
   Operation *currentPackage = nullptr;
 
+  /// Cached port list for the current module being emitted. This avoids
+  /// recomputing the port list (which involves O(numPorts) attribute lookups)
+  /// on every instance or output statement emission.
+  std::optional<ModulePortInfo> cachedCurrentModulePortList;
+
+  /// Returns the cached port list for the current HWModuleOp.
+  const ModulePortInfo &getCurrentModulePortList() {
+    if (!cachedCurrentModulePortList)
+      cachedCurrentModulePortList.emplace(
+          cast<HWModuleOp>(currentModuleOp).getPortList());
+    return *cachedCurrentModulePortList;
+  }
+
   /// This set keeps track of expressions that were emitted into their
   /// 'automatic logic' or 'localparam' declaration.  This is only used for
   /// expressions in a procedural region, because we otherwise just emit wires
@@ -4635,6 +4648,9 @@ LogicalResult StmtEmitter::emitOutputLikeOp(Operation *op,
 }
 
 LogicalResult StmtEmitter::visitStmt(OutputOp op) {
+  // Use the cached port list from the ModuleEmitter to avoid recomputing it.
+  if (isa_and_nonnull<HWModuleOp>(emitter.currentModuleOp))
+    return emitOutputLikeOp(op, emitter.getCurrentModulePortList());
   auto parent = op->getParentOfType<PortList>();
   ModulePortInfo ports(parent.getPortList());
   return emitOutputLikeOp(op, ports);
@@ -5909,8 +5925,10 @@ void StmtEmitter::emitInstancePortList(Operation *op,
   SmallPtrSet<Operation *, 8> ops;
   ops.insert(op);
 
-  auto containingModule = cast<HWModuleOp>(emitter.currentModuleOp);
-  ModulePortInfo containingPortList(containingModule.getPortList());
+  // Use the cached port list from the ModuleEmitter to avoid recomputing it
+  // for every instance.
+  const ModulePortInfo &containingPortList =
+      emitter.getCurrentModulePortList();
 
   ps << " (";
 
@@ -6534,7 +6552,12 @@ void ModuleEmitter::emitBind(BindOp op) {
   InstanceOp inst = op.getReferencedInstance(&state.symbolCache);
 
   HWModuleOp parentMod = inst->getParentOfType<hw::HWModuleOp>();
-  ModulePortInfo parentPortList(parentMod.getPortList());
+  // Use the cached port list if we're emitting from within the current module.
+  std::optional<ModulePortInfo> ownedParentPortList;
+  const ModulePortInfo &parentPortList =
+      (currentModuleOp == parentMod.getOperation())
+          ? getCurrentModulePortList()
+          : ownedParentPortList.emplace(parentMod.getPortList());
   auto parentVerilogName = getVerilogModuleNameAttr(parentMod);
 
   Operation *childMod =
@@ -6548,7 +6571,6 @@ void ModuleEmitter::emitBind(BindOp op) {
      << PPExtString(getSymOpName(inst)) << " (";
   bool isFirst = true; // True until we print a port.
   ps.scopedBox(PP::bbox2, [&]() {
-    auto parentPortInfo = parentMod.getPortList();
     ModulePortInfo childPortInfo(cast<PortList>(childMod).getPortList());
 
     // Get the max port name length so we can align the '('.
@@ -6964,6 +6986,9 @@ void ModuleEmitter::emitPortList(Operation *module,
 void ModuleEmitter::emitHWModule(HWModuleOp module) {
   currentModuleOp = module;
 
+  // Compute and cache the port list once for the entire module emission.
+  cachedCurrentModulePortList.emplace(module.getPortList());
+
   emitComment(module.getCommentAttr());
   emitSVAttributes(module);
   startStatement();
@@ -6973,7 +6998,7 @@ void ModuleEmitter::emitHWModule(HWModuleOp module) {
   // If we have any parameters, print them on their own line.
   emitParameters(module, module.getParameters());
 
-  emitPortList(module, ModulePortInfo(module.getPortList()));
+  emitPortList(module, *cachedCurrentModulePortList);
 
   assert(state.pendingNewline);
 
@@ -6986,6 +7011,7 @@ void ModuleEmitter::emitHWModule(HWModuleOp module) {
   setPendingNewline();
 
   currentModuleOp = nullptr;
+  cachedCurrentModulePortList.reset();
 }
 
 void ModuleEmitter::emitFunc(FuncOp func) {
