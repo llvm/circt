@@ -175,6 +175,38 @@ firrtl.circuit "Osc" {
 
 // -----
 
+// Outputs that alias in a multiply instantiated module alias at each instance,
+// but not across instances.
+// CHECK-LABEL: clock-aliases @SharedOutput
+// CHECK-NEXT:  clock-alias-class: base=<none> members=[SharedOutput.g1.o, SharedOutput.g1.p]
+// CHECK-NEXT:  clock-alias-class: base=<none> members=[SharedOutput.g2.o, SharedOutput.g2.p]
+// CHECK-NEXT:  clock-alias-class: base=Gen.<firrtl.int.clock_div#0> members=[Gen.<firrtl.int.clock_div#0>, Gen.o, Gen.p]
+// CHECK-NEXT:  clock-alias-class: base=SharedOutput.clk members=[Gen.clk, SharedOutput.clk, SharedOutput.g1.clk, SharedOutput.g2.clk]
+firrtl.circuit "SharedOutput" {
+  firrtl.module private @Gen(in %clk: !firrtl.clock, out %o: !firrtl.clock,
+                             out %p: !firrtl.clock) {
+    %c = firrtl.int.clock_div %clk by 1
+    firrtl.matchingconnect %o, %c : !firrtl.clock
+    firrtl.matchingconnect %p, %c : !firrtl.clock
+  }
+  firrtl.module @SharedOutput(in %clk: !firrtl.clock, in %d: !firrtl.uint<8>) {
+    %c1, %o1, %p1 = firrtl.instance g1 @Gen(in clk: !firrtl.clock, out o: !firrtl.clock, out p: !firrtl.clock)
+    firrtl.matchingconnect %c1, %clk : !firrtl.clock
+    %c2, %o2, %p2 = firrtl.instance g2 @Gen(in clk: !firrtl.clock, out o: !firrtl.clock, out p: !firrtl.clock)
+    firrtl.matchingconnect %c2, %clk : !firrtl.clock
+    %r1 = firrtl.reg %o1 : !firrtl.clock, !firrtl.uint<8>
+    %r2 = firrtl.reg %p1 : !firrtl.clock, !firrtl.uint<8>
+    %r3 = firrtl.reg %o2 : !firrtl.clock, !firrtl.uint<8>
+    %r4 = firrtl.reg %p2 : !firrtl.clock, !firrtl.uint<8>
+    firrtl.matchingconnect %r1, %d : !firrtl.uint<8>
+    firrtl.matchingconnect %r2, %d : !firrtl.uint<8>
+    firrtl.matchingconnect %r3, %d : !firrtl.uint<8>
+    firrtl.matchingconnect %r4, %d : !firrtl.uint<8>
+  }
+}
+
+// -----
+
 // Muxes, dividers, inverters and top-level ports are base clocks.
 // CHECK-LABEL: clock-aliases @NewBases
 // CHECK-NEXT:  clock-alias-class: base=NewBases.<firrtl.int.clock_div#0> members=[NewBases.<firrtl.int.clock_div#0>]
@@ -384,6 +416,38 @@ firrtl.circuit "InvertersThroughPort" {
     %r1 = firrtl.reg %c_o : !firrtl.clock, !firrtl.uint<8>
     %r2 = firrtl.reg %inv : !firrtl.clock, !firrtl.uint<8>
     firrtl.matchingconnect %r1, %d : !firrtl.uint<8>
+    firrtl.matchingconnect %r2, %d : !firrtl.uint<8>
+  }
+}
+
+// -----
+
+// A public module may also be instantiated outside the circuit, so its ports
+// do not join its one caller's class, and its input is a base clock. Its
+// instance is still related per instance: `b.o` passes `b.i` through, so its
+// base is the caller's clock, while `b.g`, generated inside `Buf`, is a base
+// clock of its own, as in the conversion.
+// CHECK-LABEL: clock-aliases @PublicChild
+// CHECK-NEXT:  clock-alias-class: base=Buf.<firrtl.int.clock_div#0> members=[Buf.<firrtl.int.clock_div#0>, Buf.g]
+// CHECK-NEXT:  clock-alias-class: base=Buf.i members=[Buf.i, Buf.o]
+// CHECK-NEXT:  clock-alias-class: base=PublicChild.b.g members=[PublicChild.b.g]
+// CHECK-NEXT:  clock-alias-class: base=PublicChild.clk members=[PublicChild.b.i, PublicChild.b.o, PublicChild.clk]
+firrtl.circuit "PublicChild" {
+  firrtl.module @Buf(in %i: !firrtl.clock, out %o: !firrtl.clock,
+                     out %g: !firrtl.clock, in %d: !firrtl.uint<8>) {
+    firrtl.matchingconnect %o, %i : !firrtl.clock
+    %c = firrtl.int.clock_div %i by 1
+    firrtl.matchingconnect %g, %c : !firrtl.clock
+    %r = firrtl.reg %i : !firrtl.clock, !firrtl.uint<8>
+    firrtl.matchingconnect %r, %d : !firrtl.uint<8>
+  }
+  firrtl.module @PublicChild(in %clk: !firrtl.clock, in %d: !firrtl.uint<8>) {
+    %i, %o, %g, %bd = firrtl.instance b @Buf(in i: !firrtl.clock, out o: !firrtl.clock, out g: !firrtl.clock, in d: !firrtl.uint<8>)
+    firrtl.matchingconnect %i, %clk : !firrtl.clock
+    firrtl.matchingconnect %bd, %d : !firrtl.uint<8>
+    %r = firrtl.reg %o : !firrtl.clock, !firrtl.uint<8>
+    %r2 = firrtl.reg %g : !firrtl.clock, !firrtl.uint<8>
+    firrtl.matchingconnect %r, %d : !firrtl.uint<8>
     firrtl.matchingconnect %r2, %d : !firrtl.uint<8>
   }
 }

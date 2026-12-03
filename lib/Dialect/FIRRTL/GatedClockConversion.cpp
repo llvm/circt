@@ -25,6 +25,7 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
 #include <deque>
 
@@ -33,6 +34,7 @@
 using namespace circt;
 using namespace firrtl;
 
+/// The name of `kind`, for debug output.
 static StringRef edgeKindName(EdgeKind kind) {
   switch (kind) {
   case EdgeKind::Gate:
@@ -42,7 +44,7 @@ static StringRef edgeKindName(EdgeKind kind) {
   case EdgeKind::InstanceOut:
     return "InstanceOut";
   }
-  return "?";
+  llvm_unreachable("unknown EdgeKind");
 }
 
 /// `ns` holds the module's port names, so the new names do not collide with
@@ -58,6 +60,8 @@ makeGatedClockPortInfos(MLIRContext *ctx, Namespace &ns, StringRef tag,
                u1Type, dir, /*symName=*/StringAttr(), loc)};
 }
 
+/// The module that defines `value`. A block argument must be a port of an
+/// `FModuleOp`.
 static FModuleOp getParentModule(Value value) {
   if (isa<BlockArgument>(value))
     return cast<FModuleOp>(value.getParentBlock()->getParentOp());
@@ -105,18 +109,34 @@ static Value clockDriver(Value clk) {
   }
 }
 
-/// A driver-normal clock that is neither a gate nor passed in through a port.
+/// Whether `clk` is neither a gate nor passed in through a port. As in
+/// `analyze()`, the input ports of a public module are base clocks, since it
+/// may also be instantiated outside the circuit. `clk` must be driver-normal,
+/// i.e. `clockDriver(clk) == clk`; the caller has already traced it.
 static bool isBaseClock(Value clk, InstanceGraph &ig) {
-  if (clockDriver(clk) != clk)
-    return false;
-  if (auto arg = dyn_cast<BlockArgument>(clk))
-    return ig.lookup(getParentModule(arg))->noUses();
+  if (auto arg = dyn_cast<BlockArgument>(clk)) {
+    FModuleOp mod = getParentModule(arg);
+    return mod.isPublic() || ig.lookup(mod)->noUses();
+  }
   Operation *op = clk.getDefiningOp();
   if (isa<ClockGateIntrinsicOp>(op))
     return false;
   if (auto inst = dyn_cast<InstanceOp>(op))
     return !isa<FModuleOp>(inst.getReferencedModule(ig).getOperation());
   return true;
+}
+
+/// An output of an instance of a public module, which `analyze()` treats as a
+/// base clock without tracing into the module.
+static bool isPublicInstanceOutput(Value clk, InstanceGraph &ig) {
+  auto inst = clk.getDefiningOp<InstanceOp>();
+  if (!inst)
+    return false;
+  auto mod =
+      dyn_cast_or_null<FModuleOp>(inst.getReferencedModule(ig).getOperation());
+  return mod && mod.isPublic() &&
+         inst.getPortDirection(cast<OpResult>(clk).getResultNumber()) ==
+             Direction::Out;
 }
 
 //===----------------------------------------------------------------------===//
@@ -130,53 +150,73 @@ Value GatedClockConversion::live(Value v) const {
   return v;
 }
 
-Value GatedClockConversion::gateEnableOf(ClockGateIntrinsicOp gate) {
+Value GatedClockConversion::gateEnableOf(OpBuilder &builder,
+                                         ClockGateIntrinsicOp gate) {
   if (!gate.getTestEnable())
     return gate.getEnable();
-  ImplicitLocOpBuilder b(gate.getLoc(), gate);
-  return b.createOrFold<OrPrimOp>(gate.getEnable(), gate.getTestEnable());
+  OpBuilder::InsertionGuard guard(builder);
+  builder.setInsertionPoint(gate);
+  return builder.createOrFold<OrPrimOp>(gate.getLoc(), gate.getEnable(),
+                                        gate.getTestEnable());
 }
 
-Value GatedClockConversion::andEnables(Value upstream, Value gateEn,
+Value GatedClockConversion::andEnables(OpBuilder &builder, Value upstream,
+                                       Value gateEn,
                                        ClockGateIntrinsicOp gate) {
   if (!upstream)
     return gateEn;
   // No single point may see both enables, e.g. when `gate` is in a layer block
   // and `upstream` is defined after it in the parent block, so carry
   // `upstream` to the gate instead.
-  ImplicitLocOpBuilder builder(gate.getLoc(), gate);
-  return builder.createOrFold<AndPrimOp>(bounceValue(gate, upstream), gateEn);
+  Value bounced = bounceValue(builder, gate, upstream);
+  OpBuilder::InsertionGuard guard(builder);
+  builder.setInsertionPoint(gate);
+  return builder.createOrFold<AndPrimOp>(gate.getLoc(), bounced, gateEn);
 }
 
-Value GatedClockConversion::getOrCreateConstU1One(FModuleOp mod) {
+Value GatedClockConversion::getOrCreateConstU1One(OpBuilder &builder,
+                                                  FModuleOp mod) {
   auto it = constU1Cache.find(mod);
   if (it != constU1Cache.end())
     return it->second;
 
   // At the top of the body, so it dominates every use.
-  ImplicitLocOpBuilder builder(mod.getLoc(), context);
+  OpBuilder::InsertionGuard guard(builder);
   builder.setInsertionPointToStart(mod.getBodyBlock());
   Value constOne = builder.createOrFold<ConstantOp>(
+      mod.getLoc(),
       APSInt(APInt(1, 1, /*isSigned=*/false), /*isUnsigned=*/true));
   constU1Cache[mod] = constOne;
   return constOne;
 }
 
-void GatedClockConversion::drivePair(Location loc, Value dstClk, Value dstEn,
-                                     Value clk, Value en) {
+void GatedClockConversion::drivePair(OpBuilder &builder, Location loc,
+                                     Value dstClk, Value dstEn, Value clk,
+                                     Value en) {
   if (!en)
-    en = getOrCreateConstU1One(getParentModule(dstClk));
+    en = getOrCreateConstU1One(builder, getParentModule(dstClk));
   // At the end of the block, after any value defined in it. A value defined
   // later in an enclosing block, e.g. when the instance is in a layer block,
   // is carried in by a bounce wire.
-  auto builder = ImplicitLocOpBuilder::atBlockEnd(loc, dstClk.getParentBlock());
-  for (auto [dst, src] : {std::pair(dstClk, clk), std::pair(dstEn, en)}) {
-    auto connect = MatchingConnectOp::create(builder, dst, src);
-    connect.getSrcMutable().assign(bounceValue(connect, src));
-  }
+  Block *block = dstClk.getParentBlock();
+  OpBuilder::InsertionGuard guard(builder);
+  builder.setInsertionPointToEnd(block);
+  for (auto [dst, src] : {std::pair(dstClk, clk), std::pair(dstEn, en)})
+    MatchingConnectOp::create(builder, loc, dst,
+                              bounceValueToBlockEnd(builder, block, src));
 }
 
-Value GatedClockConversion::bounceValue(Operation *user, Value v) {
+Value GatedClockConversion::bounceValueToBlockEnd(OpBuilder &builder,
+                                                  Block *block, Value v) {
+  // The end of `block` sees every value defined in it. Any other value must
+  // dominate the op that holds `block`.
+  if (v.getParentBlock() == block)
+    return v;
+  return bounceValue(builder, block->getParentOp(), v);
+}
+
+Value GatedClockConversion::bounceValue(OpBuilder &builder, Operation *user,
+                                        Value v) {
   if (domInfo.properlyDominates(v, user))
     return v;
 
@@ -187,11 +227,11 @@ Value GatedClockConversion::bounceValue(Operation *user, Value v) {
          "a value is used within the block that defines it");
   auto [it, inserted] = bounceWires.try_emplace(v);
   if (inserted) {
-    ImplicitLocOpBuilder builder(v.getLoc(), context);
+    OpBuilder::InsertionGuard guard(builder);
     builder.setInsertionPointToStart(defBlock);
-    it->second = WireOp::create(builder, v.getType()).getData();
+    it->second = WireOp::create(builder, v.getLoc(), v.getType()).getData();
     builder.setInsertionPointAfterValue(v);
-    MatchingConnectOp::create(builder, it->second, v);
+    MatchingConnectOp::create(builder, v.getLoc(), it->second, v);
   }
   return it->second;
 }
@@ -205,9 +245,9 @@ LogicalResult GatedClockConversion::addRoot(Operation *op) {
   Value clk = clockOperandOf(op);
   if (!clk)
     return op->emitError(
-        "unsupported operation type for gated clock "
-        "conversion; expected RefForceOp, RefReleaseOp, RegOp, "
-        "RegResetOp or ClockGateIntrinsicOp");
+        "gated clock conversion: unsupported operation type; expected "
+        "RefForceOp, RefReleaseOp, RegOp, RegResetOp or "
+        "ClockGateIntrinsicOp");
   Root root{op, clk};
 
   // The enable is sunk into the register's write, so there must be exactly one.
@@ -393,45 +433,24 @@ SmallVector<Value> GatedClockConversion::markGatedAndSelectPortPairs() {
 }
 
 LogicalResult GatedClockConversion::checkSelection() {
-  // A clock missing from `gated` is not reachable from any base clock, so it is
-  // driven by a clock loop and has no pair. Nothing would rebase a root on such
-  // a clock, or drive a caller's half of an input port pair from it.
-  LogicalResult result = success();
-  DenseSet<Value> reportedClocks;
-  for (const Root &root : roots) {
-    if (gated.contains(root.key) || !reportedClocks.insert(root.key).second)
-      continue;
-    mlir::emitError(root.key.getLoc())
-        << "gated clock conversion: this clock is driven by a clock loop, and "
-           "is not reachable from any base clock";
-    result = failure();
-  }
-
   // Ports can only be added to the instances of a module if they are all
   // `InstanceOp`s. This is the only place that checks it, so a module used by
   // an `instance_choice` is only rejected if it needs a port pair, and each
   // such use is reported once.
+  LogicalResult result = success();
   DenseSet<Operation *> reportedInsts;
   for (auto &[key, portPair] : portPairs) {
-    auto [mod, portIdx] = key;
-    for (auto *use : ig.lookup(mod)->uses()) {
+    for (auto *use : ig.lookup(key.first)->uses()) {
       Operation *instOp = use->getInstance().getOperation();
-      auto inst = dyn_cast<InstanceOp>(instOp);
-      if (!inst) {
-        if (reportedInsts.insert(instOp).second) {
-          instOp->emitError("can only handle InstanceOp");
-          result = failure();
-        }
-        continue;
+      if (!isa<InstanceOp>(instOp) && reportedInsts.insert(instOp).second) {
+        instOp->emitError("gated clock conversion: can only handle "
+                          "InstanceOp, but ")
+            << instOp->getName() << " instantiates module '"
+            << key.first.getModuleName()
+            << "', which needs a port pair for port '"
+            << key.first.getPortName(key.second) << "'";
+        result = failure();
       }
-      if (portPair.dir != Direction::In ||
-          gated.contains(clockDriver(inst.getResult(portIdx))))
-        continue;
-      inst.emitError("gated clock conversion: clock port ")
-          << mod.getPortNameAttr(portIdx)
-          << " of this instance is driven by a clock loop, and is not "
-             "reachable from any base clock";
-      result = failure();
     }
   }
   return result;
@@ -450,7 +469,7 @@ void GatedClockConversion::insertPorts() {
   for (auto &[mod, modPairs] : perModule) {
     // One call per module, so each instance is re-created once.
     llvm::sort(modPairs, llvm::less_first());
-    const unsigned origNumPorts = mod.getNumPorts();
+    unsigned origNumPorts = mod.getNumPorts();
     Namespace portNames;
     for (auto name : mod.getPortNames())
       portNames.add(cast<StringAttr>(name).getValue());
@@ -477,7 +496,7 @@ void GatedClockConversion::insertPorts() {
       auto cloneIface = oldInst.cloneWithInsertedPortsAndReplaceUses(newPorts);
       auto newInst = cast<InstanceOp>(cloneIface.getOperation());
       ig.replaceInstance(oldInst, newInst);
-      assert(!instClones.count(oldInst) && "instance re-created twice");
+      assert(!instClones.contains(oldInst) && "instance re-created twice");
       instClones[oldInst] = newInst;
       deadInstances.push_back(oldInst);
     }
@@ -488,6 +507,7 @@ void GatedClockConversion::materialize(ArrayRef<Value> order) {
   for (Value baseClk : baseClks)
     pairs[baseClk] = {live(baseClk), Value()};
 
+  OpBuilder builder(context);
   for (Value src : order) {
     auto [baseClk, enable] = pairs.at(src);
     assert(!enable == !gated.lookup(src) && "a clock has an enable iff gated");
@@ -501,7 +521,8 @@ void GatedClockConversion::materialize(ArrayRef<Value> order) {
         [[maybe_unused]] bool inserted =
             pairs
                 .try_emplace(edge.dst, baseClk,
-                             andEnables(enable, gateEnableOf(gate), gate))
+                             andEnables(builder, enable,
+                                        gateEnableOf(builder, gate), gate))
                 .second;
         assert(inserted && "a gate is reached by a single edge");
         break;
@@ -517,7 +538,7 @@ void GatedClockConversion::materialize(ArrayRef<Value> order) {
         // Every caller drives the pair, so this is done on every edge.
         const PortPair &pp = portPair->second;
         auto *inst = liveInstance(edge.op);
-        drivePair(inst->getLoc(), inst->getResult(pp.baseIdx),
+        drivePair(builder, inst->getLoc(), inst->getResult(pp.baseIdx),
                   inst->getResult(pp.enIdx), baseClk, enable);
         Block *body = childMod.getBodyBlock();
         pairs.try_emplace(arg, body->getArgument(pp.baseIdx),
@@ -535,7 +556,7 @@ void GatedClockConversion::materialize(ArrayRef<Value> order) {
         if (!pp.driven) {
           pp.driven = true;
           Block *body = getParentModule(src).getBodyBlock();
-          drivePair(src.getLoc(), body->getArgument(pp.baseIdx),
+          drivePair(builder, src.getLoc(), body->getArgument(pp.baseIdx),
                     body->getArgument(pp.enIdx), baseClk, enable);
         }
         auto *inst = liveInstance(edge.op);
@@ -548,30 +569,33 @@ void GatedClockConversion::materialize(ArrayRef<Value> order) {
   }
 }
 
-void GatedClockConversion::rewriteRoot(const Root &root, Value baseClk,
-                                       Value enable) {
+void GatedClockConversion::rewriteRoot(OpBuilder &builder, const Root &root,
+                                       Value baseClk, Value enable) {
+  OpBuilder::InsertionGuard guard(builder);
   TypeSwitch<Operation *>(root.op)
       .Case<RefForceOp, RefReleaseOp>([&](auto op) {
-        op.getClockMutable().assign(bounceValue(op, baseClk));
-        ImplicitLocOpBuilder b(op.getLoc(), op);
-        op.getPredicateMutable().assign(b.createOrFold<AndPrimOp>(
-            op.getPredicate(), bounceValue(op, enable)));
+        op.getClockMutable().assign(bounceValue(builder, op, baseClk));
+        Value opEnable = bounceValue(builder, op, enable);
+        builder.setInsertionPoint(op);
+        op.getPredicateMutable().assign(builder.createOrFold<AndPrimOp>(
+            op.getLoc(), op.getPredicate(), opEnable));
       })
       .Case<ClockGateIntrinsicOp>([&](auto gate) {
-        gate.getInputMutable().assign(bounceValue(gate, baseClk));
+        gate.getInputMutable().assign(bounceValue(builder, gate, baseClk));
         gate.getEnableMutable().assign(
-            andEnables(enable, gate.getEnable(), gate));
+            andEnables(builder, enable, gate.getEnable(), gate));
         if (Value testEnable = gate.getTestEnable())
           gate.getTestEnableMutable().assign(
-              andEnables(enable, testEnable, gate));
+              andEnables(builder, enable, testEnable, gate));
       })
       .Case<RegOp, RegResetOp>([&](auto reg) {
         // Hold the register while the gate is closed.
-        reg.getClockValMutable().assign(bounceValue(reg, baseClk));
+        reg.getClockValMutable().assign(bounceValue(builder, reg, baseClk));
         FConnectLike write = root.dataWrite;
-        ImplicitLocOpBuilder b(write.getLoc(), write);
-        Value newRhs = b.createOrFold<MuxPrimOp>(bounceValue(write, enable),
-                                                 write.getSrc(), reg.getData());
+        Value writeEnable = bounceValue(builder, write, enable);
+        builder.setInsertionPoint(write);
+        Value newRhs = builder.createOrFold<MuxPrimOp>(
+            write.getLoc(), writeEnable, write.getSrc(), reg.getData());
         write->setOperand(1, newRhs);
 
         // A synchronous reset only takes effect on a gated clock edge, so it
@@ -583,9 +607,11 @@ void GatedClockConversion::rewriteRoot(const Root &root, Value baseClk,
           assert(!type_isa<ResetType>(resetSignal.getType()) &&
                  "uninferred reset");
           if (type_isa<UIntType>(resetSignal.getType())) {
-            ImplicitLocOpBuilder rb(regReset.getLoc(), regReset);
-            regReset.getResetSignalMutable().assign(rb.createOrFold<AndPrimOp>(
-                resetSignal, bounceValue(regReset, enable)));
+            Value resetEnable = bounceValue(builder, regReset, enable);
+            builder.setInsertionPoint(regReset);
+            regReset.getResetSignalMutable().assign(
+                builder.createOrFold<AndPrimOp>(regReset.getLoc(), resetSignal,
+                                                resetEnable));
           }
         }
       })
@@ -594,11 +620,12 @@ void GatedClockConversion::rewriteRoot(const Root &root, Value baseClk,
 }
 
 void GatedClockConversion::rewriteRoots() {
+  OpBuilder builder(context);
   for (const Root &root : roots) {
-    // `checkSelection()` ensured every root clock is reachable.
+    // There are no clock loops, so every root clock is reachable.
     auto [baseClk, enable] = pairs.at(root.key);
     if (enable)
-      rewriteRoot(root, baseClk, enable);
+      rewriteRoot(builder, root, baseClk, enable);
   }
 }
 
@@ -609,13 +636,22 @@ void GatedClockConversion::rewriteRoots() {
 using ClockAliasAnalysis = GatedClockConversion::ClockAliasAnalysis;
 
 unsigned ClockAliasAnalysis::find(unsigned node) const {
-  unsigned root = node;
-  while (nodes[root].parent != root)
-    root = nodes[root].parent;
+  while (nodes[node].parent != node)
+    node = nodes[node].parent;
+  return node;
+}
+
+unsigned ClockAliasAnalysis::findAndCompress(unsigned node) {
+  unsigned root = find(node);
   // Path compression.
   while (nodes[node].parent != root)
     node = std::exchange(nodes[node].parent, root);
   return root;
+}
+
+void ClockAliasAnalysis::compress() {
+  for (unsigned i = 0, e = nodes.size(); i != e; ++i)
+    findAndCompress(i);
 }
 
 unsigned ClockAliasAnalysis::track(Value v) {
@@ -628,8 +664,8 @@ unsigned ClockAliasAnalysis::track(Value v) {
 }
 
 bool ClockAliasAnalysis::unionNodes(unsigned a, unsigned b) {
-  a = find(a);
-  b = find(b);
+  a = findAndCompress(a);
+  b = findAndCompress(b);
   if (a == b)
     return false;
   // Union by size.
@@ -686,13 +722,15 @@ Value ClockAliasAnalysis::atInstance(Value v, InstanceOp inst) const {
 
 void ClockAliasAnalysis::setBaseClocks(ArrayRef<Value> baseClks) {
   for (Value base : baseClks)
-    classBaseClock.try_emplace(find(track(base)), base);
+    classBaseClock.try_emplace(findAndCompress(track(base)), base);
 }
 
 void ClockAliasAnalysis::build(InstanceGraph &ig,
                                ArrayRef<std::pair<Value, Value>> shadowPairs) {
   clear();
   SmallVector<Value> baseClks;
+  // Base clocks only of a class that has no other base clock.
+  SmallVector<Value> fallbackBaseClks;
   SmallVector<ClockInverterIntrinsicOp> inverters;
   // A clock aliases its driver, and a gate aliases its input.
   auto visit = [&](Value v) {
@@ -701,12 +739,23 @@ void ClockAliasAnalysis::build(InstanceGraph &ig,
     track(v);
     if (auto inv = v.getDefiningOp<ClockInverterIntrinsicOp>())
       inverters.push_back(inv);
-    if (auto gate = v.getDefiningOp<ClockGateIntrinsicOp>())
+    if (auto gate = v.getDefiningOp<ClockGateIntrinsicOp>()) {
       unionClocks(v, gate.getInput());
-    else if (Value driver = clockDriver(v); driver && driver != v)
+      return;
+    }
+    // An undriven clock has no driver to alias and no base clock.
+    Value driver = clockDriver(v);
+    if (!driver)
+      return;
+    if (driver != v) {
       unionClocks(v, driver);
-    else if (driver && isBaseClock(v, ig))
+      return;
+    }
+    // `v` is driver-normal, as `isBaseClock` requires.
+    if (isBaseClock(v, ig))
       baseClks.push_back(v);
+    else if (isPublicInstanceOutput(v, ig))
+      fallbackBaseClks.push_back(v);
   };
   for (auto *node : ig) {
     auto mod = dyn_cast_or_null<FModuleOp>(node->getModule().getOperation());
@@ -733,7 +782,12 @@ void ClockAliasAnalysis::build(InstanceGraph &ig,
   do
     closeOverInstances(ig);
   while (mergeInverters(inverters));
+  // An output of a public module's instance that passes an input through
+  // aliases its caller's clock, which is the more precise base clock.
   setBaseClocks(baseClks);
+  setBaseClocks(fallbackBaseClks);
+  // Queries are const and must not mutate, so flatten the classes once here.
+  compress();
 }
 
 bool ClockAliasAnalysis::mergeInverters(
@@ -743,7 +797,7 @@ bool ClockAliasAnalysis::mergeInverters(
   bool changed = false;
   DenseMap<unsigned, Value> inverterOfInput;
   for (auto inv : inverters) {
-    unsigned input = find(track(inv.getInput()));
+    unsigned input = findAndCompress(track(inv.getInput()));
     auto [it, inserted] = inverterOfInput.try_emplace(input, inv.getOutput());
     if (!inserted)
       changed |= unionClocks(it->second, inv.getOutput());
@@ -770,7 +824,7 @@ void ClockAliasAnalysis::closeOverInstances(InstanceGraph &ig) {
         track(v);
         enqueue(v);
       }
-    unsigned ra = find(lookup(a)), rb = find(lookup(b));
+    unsigned ra = findAndCompress(lookup(a)), rb = findAndCompress(lookup(b));
     if (ra == rb)
       return;
     auto &ma = members[ra], &mb = members[rb];
@@ -796,8 +850,8 @@ void ClockAliasAnalysis::closeOverInstances(InstanceGraph &ig) {
     return it->second;
   };
 
-  // An input port joins its callers' class only if all instances agree; an
-  // output port is related per instance.
+  // An input port of a private module joins its callers' class only if all
+  // instances agree; an output port is related per instance.
   auto crossBoundary = [&](Value v) {
     FModuleOp mod;
     unsigned idx = 0;
@@ -820,12 +874,17 @@ void ClockAliasAnalysis::closeOverInstances(InstanceGraph &ig) {
     BlockArgument arg = body->getArgument(idx);
     if (!isTracked(arg))
       return;
-    if (insts.size() == 1) {
+    // A public module may also be instantiated outside the circuit, so, as
+    // with several instances, its ports are only related per instance. Joining
+    // even an output port to its one caller would, through an input it aliases,
+    // join that input to the caller's class.
+    bool isPublic = mod.isPublic();
+    if (insts.size() == 1 && !isPublic) {
       merge(arg, insts[0].getResult(idx));
       return;
     }
     bool isInput = mod.getPortDirection(idx) == Direction::In;
-    if (isInput) {
+    if (isInput && !isPublic) {
       Value first = insts[0].getResult(idx);
       if (llvm::all_of(insts, [&](InstanceOp inst) {
             Value driver = inst.getResult(idx);
@@ -833,18 +892,20 @@ void ClockAliasAnalysis::closeOverInstances(InstanceGraph &ig) {
           }))
         merge(arg, first);
     }
-    // Output-to-input relations only read the child's classes.
+    // Ports that alias in the child alias at each of its instances, unless both
+    // are inputs: those may alias only through the shadow pairs, which already
+    // relate the instance results, or because all callers agree, in which case
+    // the results already alias. These relations only read the child's
+    // classes.
     if (!isArg)
       return;
     for (BlockArgument other : body->getArguments()) {
       unsigned otherIdx = other.getArgNumber();
       bool otherIsInput = mod.getPortDirection(otherIdx) == Direction::In;
-      if (otherIsInput == isInput || !alias(arg, other))
+      if (otherIdx == idx || (isInput && otherIsInput) || !alias(arg, other))
         continue;
-      unsigned outIdx = isInput ? otherIdx : idx;
-      unsigned inIdx = isInput ? idx : otherIdx;
       for (auto inst : insts)
-        merge(inst.getResult(outIdx), inst.getResult(inIdx));
+        merge(inst.getResult(idx), inst.getResult(otherIdx));
     }
   };
 
@@ -860,6 +921,8 @@ void ClockAliasAnalysis::closeOverInstances(InstanceGraph &ig) {
                           << members.size() << " classes\n");
 }
 
+/// `v` as `Module.name`, for `print()`. A value with no name is named after
+/// its op and result number, e.g. `<firrtl.int.clock_gate#0>`.
 static std::string getClockName(Value v) {
   auto [name, rootKnown] = getFieldName(getFieldRefFromValue(v));
   if (!rootKnown) {
@@ -929,12 +992,13 @@ void GatedClockConversion::clear() {
 LogicalResult GatedClockConversion::run() {
   // Every exit, including a failed analysis, leaves no state behind.
   llvm::scope_exit clearOnExit([&] { clear(); });
+  // Invalidate the results of any previous run, even if this one is empty.
+  aliasesBuilt = false;
   if (roots.empty())
     return success();
   context = roots[0].op->getContext();
   clockType = ClockType::get(context);
   u1Type = UIntType::get(context, 1);
-  aliasesBuilt = false;
 
   if (failed(analyze()))
     return failure();
