@@ -137,7 +137,7 @@ void circt::populateArcStateAllocationPipeline(
     allocStateOpts.insertTraceTaps = options.insertTraceTaps;
     pm.nest<arc::ModelOp>().addPass(arc::createAllocateState(allocStateOpts));
   }
-  pm.addPass(arc::createExtractInitialAndFinalFunctions());
+  pm.addPass(arc::createExtractModelFunctions());
   if (options.splitFuncsThreshold.getNumOccurrences()) {
     pm.addPass(arc::createSplitFuncs({options.splitFuncsThreshold}));
   }
