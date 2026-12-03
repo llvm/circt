@@ -38,3 +38,24 @@ firrtl.circuit "ExtractClockGatesInstanceChoice" attributes {annotations = [{cla
     firrtl.instance_choice dut @A alternatives @Platform {@FPGA -> @B} ()
   }
 }
+
+// -----
+
+// Reject a non-local extraction annotation whose path starts above the parent
+// of the instance. Moving the instance would extract it from every instance of
+// the parent, not only from the one on the path.
+firrtl.circuit "ExtractBlackBoxesNonLocalAbove" {
+  hw.hierpath private @nla [@DUT::@p1, @P::@sym, @BB]
+  firrtl.extmodule private @BB() attributes {annotations = [{circt.nonlocal = @nla, class = "sifive.enterprise.firrtl.ExtractBlackBoxAnnotation", filename = "BlackBoxes.txt", prefix = "bb"}], defname = "BB"}
+  firrtl.module private @P() {
+    // expected-error @below {{cannot extract instance `a`: its extraction annotation only applies along the non-local path @nla, which starts above module `P`}}
+    firrtl.instance a sym @sym @BB()
+  }
+  firrtl.module private @DUT() attributes {annotations = [{class = "sifive.enterprise.firrtl.MarkDUTAnnotation"}]} {
+    firrtl.instance p1 sym @p1 @P()
+    firrtl.instance p2 @P()
+  }
+  firrtl.module @ExtractBlackBoxesNonLocalAbove() {
+    firrtl.instance dut @DUT()
+  }
+}

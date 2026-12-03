@@ -924,3 +924,44 @@ firrtl.circuit "ExtractSeqMemsWrapperInstanceName" attributes {
     firrtl.instance dut @DUTModule()
   }
 }
+
+//===----------------------------------------------------------------------===//
+// ExtractBlackBoxes non-local module annotation
+//===----------------------------------------------------------------------===//
+
+// Dedup makes a module annotation non-local when only some of the merged
+// modules carried it. Only the instance at the end of the path is extracted.
+// See https://github.com/llvm/circt/issues/11567.
+
+firrtl.circuit "ExtractBlackBoxesNonLocal" {
+  hw.hierpath private @nla [@DUT::@sym, @BB]
+  firrtl.extmodule private @BB(in in: !firrtl.uint<1>) attributes {
+    annotations = [
+      {
+        circt.nonlocal = @nla,
+        class = "sifive.enterprise.firrtl.ExtractBlackBoxAnnotation",
+        filename = "BlackBoxes.txt",
+        prefix = "bb"
+      }
+    ],
+    defname = "BB"
+  }
+  firrtl.module private @DUT(in %in: !firrtl.uint<1>) attributes {annotations = [{class = "sifive.enterprise.firrtl.MarkDUTAnnotation"}]} {
+    %a_in = firrtl.instance a sym @sym @BB(in in: !firrtl.uint<1>)
+    %b_in = firrtl.instance b @BB(in in: !firrtl.uint<1>)
+    firrtl.matchingconnect %a_in, %in : !firrtl.uint<1>
+    firrtl.matchingconnect %b_in, %in : !firrtl.uint<1>
+  }
+  firrtl.module @ExtractBlackBoxesNonLocal(in %in: !firrtl.uint<1>) {
+    %dut_in = firrtl.instance dut @DUT(in in: !firrtl.uint<1>)
+    firrtl.matchingconnect %dut_in, %in : !firrtl.uint<1>
+  }
+}
+
+// CHECK-LABEL: firrtl.circuit "ExtractBlackBoxesNonLocal"
+// CHECK:       firrtl.module private @DUT(in %in: !firrtl.uint<1>, out %bb_0_in: !firrtl.uint<1>)
+// CHECK-NOT:     firrtl.instance a
+// CHECK:         firrtl.instance b @BB
+// CHECK-NOT:     firrtl.instance a
+// CHECK:       firrtl.module @ExtractBlackBoxesNonLocal
+// CHECK:         firrtl.instance a {{.*}}@BB
