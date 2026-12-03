@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- **Faster generated accessors for byte-aligned array elements.** The
+  `BitAccess.h` `*Dyn` helpers now copy whole bytes, not single bits, at
+  byte-aligned offsets: reading a 64-byte element drops from ~180 ns to
+  ~30 ns. Existing generated headers benefit without regeneration.
+
 ### Fixed
 
 - **Cosim no longer drops bits of host-to-device messages under Questa.**
