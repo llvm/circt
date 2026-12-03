@@ -207,7 +207,8 @@ LogicalResult ModuleLowering::run() {
   auto modelOp = ModelOp::create(
       builder, moduleOp.getLoc(), moduleOp.getModuleNameAttr(),
       /*sym_visibility=*/{}, TypeAttr::get(moduleOp.getModuleType()),
-      IntegerAttr{}, FlatSymbolRefAttr{}, FlatSymbolRefAttr{}, ArrayAttr{});
+      IntegerAttr{}, FlatSymbolRefAttr{}, FlatSymbolRefAttr{},
+      FlatSymbolRefAttr{}, ArrayAttr{});
   auto &modelBlock = modelOp.getBody().emplaceBlock();
   storageArg = modelBlock.addArgument(StorageType::get(builder.getContext()),
                                       modelOp.getLoc());

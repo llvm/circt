@@ -450,6 +450,13 @@ arc.model @Foo io !hw.modty<> storageBytes 42 finalizer @Bar {
 
 // -----
 
+// expected-error @below {{eval function 'Bar' does not reference a valid function}}
+arc.model @Foo io !hw.modty<> storageBytes 42 eval @Bar {
+^bb0(%arg0: !arc.storage):
+}
+
+// -----
+
 // expected-error @below {{initializer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 initializer @Bar {
 ^bb0(%arg0: !arc.storage):

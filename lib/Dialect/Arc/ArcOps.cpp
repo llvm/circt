@@ -324,8 +324,9 @@ LogicalResult ModelOp::verify() {
 }
 
 LogicalResult ModelOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
-  auto fnAttrs = std::array{getInitialFnAttr(), getFinalFnAttr()};
-  auto nouns = std::array{"initializer", "finalizer"};
+  auto fnAttrs =
+      std::array{getInitialFnAttr(), getEvalFnAttr(), getFinalFnAttr()};
+  auto nouns = std::array{"initializer", "eval function", "finalizer"};
   for (auto [fnAttr, noun] : llvm::zip(fnAttrs, nouns)) {
     if (!fnAttr)
       continue;
