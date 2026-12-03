@@ -2316,8 +2316,11 @@ private:
     /// extensions from it, and don't impose a sign on it.
     EB_RHS_UnsignedWithSelfDeterminedWidth = 0x4,
 
-    /// This flag indicates that the result should be wrapped in a $signed(x)
-    /// expression to force the result to signed.
+    /// This flag indicates that the emitted result must be treated as signed
+    /// (returning `IsSigned`). When the surrounding context does not already
+    /// require an unsigned result (which wraps the expression in `$unsigned`),
+    /// the result is wrapped in `$signed(...)` to prevent context-propagating
+    /// unsigned operators from reinterpreting it as unsigned.
     EB_ForceResultSigned = 0x8,
   };
 
@@ -2599,7 +2602,7 @@ SubExprInfo ExprEmitter::emitBinary(Operation *op, VerilogPrecedence prec,
   // wrap this expression in `$unsigned(...)`, which itself creates a
   // self-determined context. Omit the inner `$signed(...)` wrapper in that
   // case to avoid redundant nested `$unsigned($signed(...))` casts that
-  // trigger lint errors (e.g. SIGN_CAST_CONTEXT).
+  // trigger lint errors.
   bool wrapResultInSigned = (emitBinaryFlags & EB_ForceResultSigned) &&
                             signPreference != RequireUnsigned;
   if (wrapResultInSigned)

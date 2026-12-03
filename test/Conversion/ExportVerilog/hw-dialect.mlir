@@ -993,8 +993,8 @@ hw.module @SignedshiftResultSign(in %a: i18, out b: i18) {
   %3 = comb.xor %2, %c2856_i18 : i18
   hw.output %3 : i18
 }
-// CHECK-LABEL: module SignedShiftRightPrecendence
-hw.module @SignedShiftRightPrecendence(in %p: i1, in %x: i45, out o: i45) {
+// CHECK-LABEL: module SignedShiftRightPrecedence
+hw.module @SignedShiftRightPrecedence(in %p: i1, in %x: i45, out o: i45) {
   // CHECK: assign o = $unsigned($signed(x) >>> (p ? 45'h5 : 45'h8))
   %c5_i45 = hw.constant 5 : i45
   %c8_i45 = hw.constant 8 : i45
@@ -1582,10 +1582,10 @@ hw.module @PortWithSVAttributesAndZeroWidth(
   hw.output %a : i1
 }
 
-// Verify that comb.shrs / comb.divs / comb.mods do not emit a redundant outer
-// $signed(...) inside self-determined $unsigned(...) (avoiding
-// SIGN_CAST_CONTEXT), while preserving $signed(...) barriers in non-unsigned
-// contexts and propagating LHS signedness across shift operators (SV 11.8.1).
+// Verify that comb.shrs does not emit a redundant outer $signed(...) inside
+// self-determined $unsigned(...), while preserving $signed(...) barriers in
+// non-unsigned contexts and propagating LHS signedness across shift operators
+// (SV 11.8.1).
 // CHECK-LABEL: module ShrSSignednessPropagation(
 // CHECK-NOT:   $unsigned($signed($signed(
 // CHECK:       assign out_shrs = $unsigned($signed(a) >>> b);
