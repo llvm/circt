@@ -1318,8 +1318,11 @@ LogicalResult OpLowering::lower(sim::ClockedTerminateOp op) {
   if (phase != Phase::New)
     return success();
 
-  if (initial)
+  if (initial) {
+    lowerValue(op.getClock(), Phase::New);
+    lowerValue(op.getCondition(), phase);
     return success();
+  }
 
   auto ifClockOp = createIfClockOp(op.getClock());
   if (!ifClockOp)

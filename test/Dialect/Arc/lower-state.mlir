@@ -818,6 +818,20 @@ hw.module @TestSimToArcTerminateFailure(in %clock: !seq.clock, in %cond: i1) {
   sim.clocked_terminate %clock, %cond, failure, verbose
 }
 
+// Clocks and conditions that are not module inputs are lowered on demand.
+// CHECK-LABEL: arc.model @TestSimToArcTerminateDerivedClock
+hw.module @TestSimToArcTerminateDerivedClock(in %a: i1, in %b: i1, in %c: i1) {
+  // CHECK: comb.and
+  // CHECK: [[COND:%.+]] = comb.xor
+  // CHECK: scf.if
+  // CHECK:   scf.if [[COND]] {
+  // CHECK:     arc.terminate {{%.+}}, true
+  %0 = comb.and %a, %b : i1
+  %clock = seq.to_clock %0
+  %cond = comb.xor %a, %c : i1
+  sim.clocked_terminate %clock, %cond, success, quiet
+}
+
 // CHECK-LABEL: arc.model @CoroutineSensitiveInstance
 hw.module @CoroutineSensitiveInstance(in %in: i42, out o: i42) {
   // CHECK: [[CTX:%.+]] = arc.as_context %arg0 : !arc.storage
