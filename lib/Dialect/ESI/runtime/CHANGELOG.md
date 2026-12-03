@@ -14,6 +14,10 @@
 - **Fewer context switches on polled reads.** `PollingBuffer` fulfils a
   waiting reader's promise after releasing its lock, so the woken reader's
   next `readAsync()` doesn't block on it.
+- **Generated whole-array accessors copy bytes where the layout allows.**
+  Byte-aligned arrays of 8-bit integers, of whole-byte structs and unions,
+  and (on little-endian hosts) of 16-, 32- and 64-bit integers are one byte
+  copy: ~1 ns for 64 bytes, down from ~30 ns. Regenerate headers to benefit.
 
 ### Fixed
 
