@@ -108,8 +108,11 @@ struct OpLowering {
   LogicalResult lower(llhd::CurrentTimeOp op);
   LogicalResult lower(llhd::SignalOp op);
   LogicalResult lower(llhd::AssignOp op);
+  LogicalResult lower(llhd::DriveOp op);
+  LogicalResult lower(FixedPointOp op);
   LogicalResult lower(sim::ClockedTerminateOp op);
 
+  LogicalResult lowerImmediateDrive(llhd::DriveLikeOp op);
   scf::IfOp createIfClockOp(Value clock);
 
   // Value Lowering. These functions are called from the `lower()` functions
@@ -123,12 +126,14 @@ struct OpLowering {
   Value lowerValue(sim::DPICallOp op, OpResult result, Phase phase);
   Value lowerValue(MemoryReadPortOp op, OpResult result, Phase phase);
   Value lowerValue(seq::InitialOp op, OpResult result, Phase phase);
+  Value lowerValue(FixedPointOp op, OpResult result, Phase phase);
   Value lowerValue(seq::FromImmutableOp op, OpResult result, Phase phase);
   Value lowerValue(llhd::SignalOp op, OpResult result, Phase phase);
   Value lowerValue(llhd::ProbeOp op, OpResult result, Phase phase);
 
   void addPending(Value value, Phase phase);
   void addPending(Operation *op, Phase phase);
+  SmallVector<Value> collectLoweredValues(ValueRange values, Phase valuePhase);
 };
 
 /// All state associated with lowering a single module.
@@ -152,10 +157,6 @@ struct ModuleLowering {
   /// coroutine callees without walking the entire IR.
   SymbolTable &symbolTable;
 
-  /// A worklist of pending op lowerings.
-  SmallVector<OpLowering> opsWorklist;
-  /// The set of ops currently in the worklist. Used to detect cycles.
-  SmallDenseSet<std::pair<Operation *, Phase>> opsSeen;
   /// The ops that have already been lowered.
   DenseSet<std::pair<Operation *, Phase>> loweredOps;
   /// The values that have already been lowered.
@@ -193,6 +194,26 @@ struct ModuleLowering {
   Value detectPosedge(Value clock);
   OpBuilder &getBuilder(Phase phase);
   Value requireLoweredValue(Value value, Phase phase, Location useLoc);
+};
+
+/// Generate the runtime loop for a fixed-point operation.
+class FixedPointLowering {
+public:
+  explicit FixedPointLowering(FixedPointOp op) : op(op) {}
+  FailureOr<scf::WhileOp> run(ModuleLowering &module,
+                              ValueRange loweredInitials,
+                              ValueRange loweredInputs);
+
+private:
+  Block *createBeforeBlock(ModuleLowering &module, ValueRange loweredInitials,
+                           ValueRange loweredInputs);
+  void createAfterBlock(ModuleLowering &module);
+  FailureOr<SmallVector<Value>> lowerBody(ModuleLowering &module);
+  Value createFeedbackChanged(OpBuilder &builder, ValueRange previousFeedback,
+                              ValueRange nextFeedback);
+
+  FixedPointOp op;
+  scf::WhileOp whileOp;
 };
 } // namespace
 
@@ -279,9 +300,11 @@ LogicalResult ModuleLowering::lowerOp(Operation *op) {
   if (isa<StateOp>(op))
     phases = {Phase::Initial, Phase::New};
 
+  SmallVector<OpLowering> opsWorklist;
+  SmallDenseSet<std::pair<const Operation *, Phase>> opsSeen;
   for (auto phase : phases) {
     if (loweredOps.contains({op, phase}))
-      return success();
+      continue;
     opsWorklist.push_back(OpLowering(op, phase, *this));
     opsSeen.insert({op, phase});
   }
@@ -458,7 +481,11 @@ LogicalResult OpLowering::lower() {
       .Case<StateOp, sim::DPICallOp, MemoryOp, TapOp, InstanceOp,
             CoroutineInstanceOp, hw::TriggeredOp, hw::OutputOp, seq::InitialOp,
             llhd::FinalOp, llhd::CurrentTimeOp, llhd::SignalOp, llhd::AssignOp,
-            sim::ClockedTerminateOp>([&](auto op) { return lower(op); })
+            llhd::DriveOp, FixedPointOp, sim::ClockedTerminateOp>(
+          [&](auto op) { return lower(op); })
+
+      // Keep rejecting net assignments through the local-signal check.
+      .Case<llhd::AssignNetOp>([&](auto op) { return lowerImmediateDrive(op); })
 
       // Operations that should be skipped entirely and never land on the
       // worklist to be lowered.
@@ -549,6 +576,198 @@ LogicalResult OpLowering::lower(StateOp op) {
                                                inputs)
                              .getResults();
                        });
+}
+
+/// Lower one iteration at the current insertion point and collect its outputs.
+/// The body's block arguments must already have lowered-value mappings.
+// Lowering the body's operations intentionally re-enters ModuleLowering.
+// NOLINTBEGIN(misc-no-recursion)
+FailureOr<SmallVector<Value>>
+FixedPointLowering::lowerBody(ModuleLowering &module) {
+  auto &body = op.getBody().front();
+  // Preserve effectful operations even when their results are unused. Pure
+  // dependencies are lowered on demand by these operations or the outputs.
+  for (auto &bodyOp : body.without_terminator()) {
+    if (mlir::isMemoryEffectFree(&bodyOp))
+      continue;
+    if (failed(module.lowerOp(&bodyOp)))
+      return failure();
+  }
+
+  // Ensure every yielded value is available, including results of pure
+  // operations not needed by the effectful operations above.
+  auto output = cast<arc::OutputOp>(body.getTerminator());
+  SmallVector<Value> yieldedValues;
+  for (auto value : output.getOutputs()) {
+    if (auto result = dyn_cast<OpResult>(value))
+      if (!module.loweredValues.contains({value, Phase::New}) &&
+          failed(module.lowerOp(result.getOwner())))
+        return failure();
+    auto lowered =
+        module.requireLoweredValue(value, Phase::New, output.getLoc());
+    if (!lowered)
+      return failure();
+    yieldedValues.push_back(lowered);
+  }
+  return yieldedValues;
+}
+
+// NOLINTEND(misc-no-recursion)
+
+/// Generate a condition that is true if any feedback value changed.
+Value FixedPointLowering::createFeedbackChanged(OpBuilder &builder,
+                                                ValueRange previousFeedback,
+                                                ValueRange nextFeedback) {
+  auto loc = op.getLoc();
+  assert(previousFeedback.size() == nextFeedback.size());
+  Value changed = hw::ConstantOp::create(builder, loc, builder.getI1Type(), 0);
+  for (auto [previous, next] : llvm::zip(previousFeedback, nextFeedback)) {
+    auto valueChanged = comb::ICmpOp::create(
+        builder, loc, comb::ICmpPredicate::ne, previous, next);
+    changed = comb::OrOp::create(builder, loc, changed, valueChanged);
+  }
+  return changed;
+}
+
+/// Create the "before" block and connect the original body's arguments to
+/// feedback arguments or invariant inputs. Leave the insertion point in it.
+Block *FixedPointLowering::createBeforeBlock(ModuleLowering &module,
+                                             ValueRange loweredInitials,
+                                             ValueRange loweredInputs) {
+  auto *beforeBlock = module.builder.createBlock(&whileOp.getBefore());
+  for (auto [initial, loweredInitial] :
+       llvm::zip(op.getInitials(), loweredInitials))
+    beforeBlock->addArgument(loweredInitial.getType(), initial.getLoc());
+
+  // Either phase sees the same block-argument value in an iteration.
+  auto numFeedbacks = op.getInitials().size();
+  for (auto [index, argument] :
+       llvm::enumerate(op.getBody().front().getArguments())) {
+    Value lowered;
+    if (index < numFeedbacks)
+      lowered = beforeBlock->getArgument(index);
+    else
+      lowered = loweredInputs[index - numFeedbacks];
+    module.loweredValues[{argument, Phase::Old}] = lowered;
+    module.loweredValues[{argument, Phase::New}] = lowered;
+  }
+  return beforeBlock;
+}
+
+/// Create the "after" block to forward only feedback to the next iteration.
+/// Leave the insertion point at the end of the block.
+void FixedPointLowering::createAfterBlock(ModuleLowering &module) {
+  auto *afterBlock = module.builder.createBlock(&whileOp.getAfter());
+  for (auto result : op.getResults())
+    afterBlock->addArgument(result.getType(), result.getLoc());
+  scf::YieldOp::create(
+      module.builder, op.getLoc(),
+      afterBlock->getArguments().take_front(op.getInitials().size()));
+}
+
+/// Generate the complete runtime loop and restore the outer insertion point.
+// The loop body uses the same operation lowering as the enclosing module.
+// NOLINTNEXTLINE(misc-no-recursion)
+FailureOr<scf::WhileOp> FixedPointLowering::run(ModuleLowering &module,
+                                                ValueRange loweredInitials,
+                                                ValueRange loweredInputs) {
+  auto loc = op.getLoc();
+  auto &builder = module.builder;
+  auto numFeedbacks = op.getInitials().size();
+  // Only feedback values are loop-carried, but the loop also returns any extra
+  // outputs from the final iteration.
+  whileOp =
+      scf::WhileOp::create(builder, loc, op.getResultTypes(), loweredInitials);
+
+  {
+    OpBuilder::InsertionGuard guard(builder);
+    // Put the computation in the "before" region so it runs at least once,
+    // before testing whether the feedback has stabilized.
+    auto *beforeBlock =
+        createBeforeBlock(module, loweredInitials, loweredInputs);
+
+    // Do not reuse cached enable/reset lowerings across the loop boundary.
+    module.prevEnable = {};
+    module.prevReset = {};
+    auto yieldedValues = lowerBody(module);
+    if (failed(yieldedValues))
+      return failure();
+
+    // Continue if any feedback value changed.
+    auto changed = createFeedbackChanged(
+        builder, beforeBlock->getArguments(),
+        ArrayRef(*yieldedValues).take_front(numFeedbacks));
+    // Forward all outputs to "after" when continuing, or return them as the
+    // loop results when the feedback is stable.
+    scf::ConditionOp::create(builder, loc, changed, *yieldedValues);
+
+    createAfterBlock(module);
+  }
+
+  // Discard cached enable/reset values from inside the loop.
+  module.prevEnable = {};
+  module.prevReset = {};
+  return whileOp;
+}
+
+/// Collect lowered values after dependency discovery; callers check
+/// availability.
+SmallVector<Value> OpLowering::collectLoweredValues(ValueRange values,
+                                                    Phase valuePhase) {
+  SmallVector<Value> loweredValues;
+  loweredValues.reserve(values.size());
+  for (Value value : values) {
+    loweredValues.push_back(lowerValue(value, valuePhase));
+  }
+  return loweredValues;
+}
+
+/// Lower an explicit fixed-point region to a runtime loop. The body describes
+/// one acyclic iteration. Its leading outputs are fed back as the leading block
+/// arguments until none of them change.
+// Lowering the region body intentionally re-enters the operation dispatcher.
+// NOLINTNEXTLINE(misc-no-recursion)
+LogicalResult OpLowering::lower(FixedPointOp op) {
+  assert(phase == Phase::Old || phase == Phase::New);
+
+  if (initial) {
+    for (Value value : op.getInitials())
+      lowerValue(value, Phase::Old);
+    if (phase == Phase::New)
+      for (Value value : op.getInputs())
+        lowerValue(value, Phase::New);
+
+    return success();
+  }
+
+  // Seed feedback from old values. Invariant inputs use their new-phase values
+  // and remain outside the generated loop.
+  auto loweredInitials = collectLoweredValues(op.getInitials(), Phase::Old);
+  if (llvm::is_contained(loweredInitials, Value{}))
+    return failure();
+
+  // Preserve the pre-update feedback for register inputs, including reads
+  // requested after the new fixed-point result has been computed.
+  for (auto [result, value] : llvm::zip(
+           op.getResults().take_front(loweredInitials.size()), loweredInitials))
+    module.loweredValues.try_emplace({result, Phase::Old}, value);
+  if (phase == Phase::Old)
+    return success();
+
+  auto loweredInputs = collectLoweredValues(op.getInputs(), Phase::New);
+  if (llvm::is_contained(loweredInputs, Value{}))
+    return failure();
+
+  auto whileOp =
+      FixedPointLowering(op).run(module, loweredInitials, loweredInputs);
+  if (failed(whileOp))
+    return failure();
+
+  // Expose the final loop results to later consumers.
+  for (auto [result, lowered] :
+       llvm::zip(op.getResults(), whileOp->getResults()))
+    module.loweredValues[{result, Phase::New}] = lowered;
+  return success();
 }
 
 /// Lower a DPI call to a corresponding storage allocation and write of the
@@ -1115,23 +1334,59 @@ LogicalResult OpLowering::lower(llhd::SignalOp op) {
   return success();
 }
 
-/// Lower an assign to a (conditional) write to the signal's storage.
 LogicalResult OpLowering::lower(llhd::AssignOp op) {
-  Value state = lowerValue(op.getSignal(), Phase::New);
-  Value value = lowerValue(op.getValue(), Phase::New);
+  return lowerImmediateDrive(op);
+}
+
+LogicalResult OpLowering::lower(llhd::DriveOp op) {
+  if (!initial) {
+    auto delay = op.getTime().getDefiningOp<llhd::ConstantTimeOp>();
+    if (!delay || delay.getValue().getTime() != 0 ||
+        delay.getValue().getDelta() != 0)
+      return op.emitOpError("only zero-time, zero-delta drives are supported");
+  }
+  return lowerImmediateDrive(op);
+}
+
+/// Lower an immediate update to a (conditional) state write.
+LogicalResult OpLowering::lowerImmediateDrive(llhd::DriveLikeOp op) {
+  auto ref = op.getDriven();
+  if (!ref.getDefiningOp<llhd::SignalOp>()) {
+    if (!initial)
+      return op.emitOpError(
+          "only drives of locally defined signals are supported");
+    return success();
+  }
+
+  Value state = lowerValue(ref, phase);
+  Value value = lowerValue(op.getValue(), phase);
   Value enable;
   if (op.getEnable())
-    enable = lowerValue(op.getEnable(), Phase::New);
+    enable = lowerValue(op.getEnable(), phase);
   if (initial)
     return success();
   if (!state || !value || (op.getEnable() && !enable))
     return failure();
-  OpBuilder::InsertionGuard guard(module.builder);
-  if (enable) {
-    auto ifOp = createOrReuseIf(module.builder, enable, false);
-    module.builder.setInsertionPoint(ifOp.thenYield());
+
+  OpBuilder &builder = module.getBuilder(phase);
+  // Preserve the value before the first write for later old-phase requests.
+  for (auto *user : ref.getUsers()) {
+    auto probe = dyn_cast<llhd::ProbeOp>(user);
+    if (!probe)
+      continue;
+    auto loweredValueKey = std::pair{probe.getResult(), Phase::Old};
+    if (module.loweredValues.contains(loweredValueKey))
+      continue;
+    auto oldValue = StateReadOp::create(builder, probe.getLoc(), state);
+    module.loweredValues[loweredValueKey] = oldValue;
   }
-  StateWriteOp::create(module.builder, op.getLoc(), state, value);
+
+  OpBuilder::InsertionGuard guard(builder);
+  if (enable) {
+    auto ifOp = createOrReuseIf(builder, enable, false);
+    builder.setInsertionPoint(ifOp.thenYield());
+  }
+  StateWriteOp::create(builder, op.getLoc(), state, value);
   return success();
 }
 
@@ -1404,6 +1659,8 @@ Value OpLowering::lowerValue(Value value, Phase phase) {
     return lowerValue(dpiOp, result, phase);
   if (auto readOp = dyn_cast<MemoryReadPortOp>(op))
     return lowerValue(readOp, result, phase);
+  if (auto fixedPointOp = dyn_cast<FixedPointOp>(op))
+    return lowerValue(fixedPointOp, result, phase);
   if (auto initialOp = dyn_cast<seq::InitialOp>(op))
     return lowerValue(initialOp, result, phase);
   if (auto castOp = dyn_cast<seq::FromImmutableOp>(op))
@@ -1535,6 +1792,25 @@ Value OpLowering::lowerValue(MemoryReadPortOp op, OpResult result,
                               address);
 }
 
+/// Old-phase reads of feedback results use the corresponding initial values,
+/// without depending on the new computation or its invariant inputs. New-phase
+/// reads require the stabilized loop results.
+Value OpLowering::lowerValue(FixedPointOp op, OpResult result, Phase phase) {
+  if (phase == Phase::Old &&
+      result.getResultNumber() >= op.getInitials().size()) {
+    if (!initial)
+      op.emitOpError(
+          "old-phase reads of non-feedback results are not supported");
+    return {};
+  }
+  auto valuePhase = phase == Phase::Old ? Phase::Old : Phase::New;
+  if (initial) {
+    addPending(op, valuePhase);
+    return {};
+  }
+  return module.requireLoweredValue(result, valuePhase, result.getLoc());
+}
+
 /// Handle uses of `seq.initial` values computed during the initial phase. This
 /// ensures that the interesting value is stored into storage during the initial
 /// phase, and then reads it back using an `arc.state_read` op.
@@ -1582,18 +1858,28 @@ Value OpLowering::lowerValue(seq::FromImmutableOp op, OpResult result,
 /// to from all phases.
 Value OpLowering::lowerValue(llhd::SignalOp op, OpResult result, Phase phase) {
   if (initial) {
-    addPending(op.getOperation(), Phase::Initial);
+    addPending(op.getResult(), Phase::Initial);
     return {};
   }
   return module.loweredValues.lookup({result, Phase::Initial});
 }
 
-/// Handle probes of a signal as reads of its storage. All non-probe users of
-/// the signal are marked as to be lowered first.
+/// Handle probes of a signal as reads of its storage. Schedule non-probe
+/// users before new-phase reads only. Old-phase reads must see the value
+/// before any writes, either directly or through a snapshot made by a writer.
 Value OpLowering::lowerValue(llhd::ProbeOp op, OpResult result, Phase phase) {
   auto ref = op.getSignal();
+  if (!ref.getDefiningOp<llhd::SignalOp>()) {
+    if (!initial)
+      op.emitOpError("only probes of locally defined signals are supported");
+    return {};
+  }
+
   auto state = lowerValue(ref, phase);
   if (initial) {
+    if (phase != Phase::New)
+      return {};
+
     // Mark the ops containing non-probe users of the signal as pending.
     auto *block = ref.getParentBlock();
     for (auto *user : ref.getUsers()) {
@@ -1606,6 +1892,17 @@ Value OpLowering::lowerValue(llhd::ProbeOp op, OpResult result, Phase phase) {
   }
   if (!state)
     return {};
+
+  // An old-phase snapshot, if present, was returned by the generic lookup.
+  if (phase == Phase::Old) {
+    for (auto *user : ref.getUsers()) {
+      auto drive = dyn_cast<llhd::DriveLikeOp>(user);
+      if (!drive || drive.getDriven() != ref)
+        continue;
+      assert(!module.loweredOps.contains({drive, Phase::New}) &&
+             "need old signal value but new value already written");
+    }
+  }
   return StateReadOp::create(module.getBuilder(phase), result.getLoc(), state);
 }
 

@@ -11,6 +11,10 @@ arc.define @Not(%arg0: !seq.clock) -> !seq.clock {
   arc.output %0 : !seq.clock
 }
 
+arc.define @IdI8(%arg: i8) -> i8 {
+  arc.output %arg : i8
+}
+
 arc.define @IdI42Arc(%arg0: i42) -> i42 {
   arc.output %arg0 : i42
 }
@@ -1030,4 +1034,163 @@ hw.module @SignalComputedInit(out o : i8) {
   // CHECK-NEXT: }
   // CHECK:      [[X:%.+]] = arc.state_read [[S]]
   // CHECK-NEXT: arc.state_write %out_o = [[X]]
+}
+
+// A fixed-point body is lowered once into the condition of an scf.while. Its
+// yielded feedback values are compared against the current iteration arguments
+// and passed through the loop until both are stable.
+// CHECK-LABEL: arc.model @FixedPoint
+// CHECK: %[[INPUT:.+]] = arc.state_read %in_input : <i8>
+// CHECK: %[[LOOP:.+]]:3 = scf.while (%[[ARG0:.+]] = %{{.+}}, %[[ARG1:.+]] = %{{.+}}) : (i8, i8) -> (i8, i8, i8) {
+// CHECK:   %[[NEXT0:.+]] = comb.add %[[ARG1]], %[[INPUT]] : i8
+// CHECK:   %[[NEXT1:.+]] = comb.xor %[[ARG0]], %[[INPUT]] : i8
+// CHECK:   %[[CHANGED0:.+]] = comb.icmp ne %[[ARG0]], %[[NEXT0]] : i8
+// CHECK:   %[[CHANGED1:.+]] = comb.icmp ne %[[ARG1]], %[[NEXT1]] : i8
+// CHECK:   scf.condition(%{{.+}}) %[[NEXT0]], %[[NEXT1]], %[[INPUT]] : i8, i8, i8
+// CHECK: } do {
+// CHECK: ^bb0(%[[AFTER0:.+]]: i8, %[[AFTER1:.+]]: i8, %{{.+}}: i8):
+// CHECK:   scf.yield %[[AFTER0]], %[[AFTER1]] : i8, i8
+// CHECK: }
+// CHECK: arc.state_write %out_first = %[[LOOP]]#0 : <i8>
+// CHECK: arc.state_write %out_second = %[[LOOP]]#1 : <i8>
+// CHECK: arc.state_write %out_captured = %[[LOOP]]#2 : <i8>
+hw.module @FixedPoint(in %input: i8, out first: i8, out second: i8, out captured: i8) {
+  %zero = hw.constant 0 : i8
+  %first, %second, %captured = arc.fixed_point iter_args(%zero, %zero) inputs(%input) : (i8, i8, i8) -> (i8, i8, i8) {
+  ^bb0(%previous_first: i8, %previous_second: i8, %captured_input: i8):
+    %next_first = comb.add %previous_second, %captured_input : i8
+    %next_second = comb.xor %previous_first, %captured_input : i8
+    arc.output %next_first, %next_second, %captured_input : i8, i8, i8
+  }
+  hw.output %first, %second, %captured : i8, i8, i8
+}
+
+// A register samples the signal's old value, even when the fixed-point region
+// captures another register's new value. Read the feedback before evaluating
+// the region, and use that snapshot as the destination register's input.
+// CHECK-LABEL: arc.model @RegisterToFixedPointToRegister
+// CHECK: %[[SIGNAL:.+]] = arc.alloc_state %arg0 {name = "signal"}
+// CHECK: %[[A:.+]] = arc.alloc_state %arg0 {name = "a"}
+// CHECK: %[[B:.+]] = arc.alloc_state %arg0 {name = "b"}
+// CHECK: %[[OLD:.+]] = arc.state_read %[[SIGNAL]] : <i8>
+// CHECK-NOT: scf.while
+// CHECK: %[[SAMPLED:.+]] = arc.call @IdI8(%[[OLD]]) : (i8) -> i8
+// CHECK-NEXT: arc.state_write %[[B]] = %[[SAMPLED]] : <i8>
+// CHECK: %[[NEW_A:.+]] = arc.state_read %[[A]] : <i8>
+// CHECK: %[[LOOP:.+]] = scf.while
+// CHECK: scf.condition(%{{.+}}) %[[NEW_A]] : i8
+// CHECK: arc.state_write %[[SIGNAL]] = %[[LOOP]] : <i8>
+hw.module @RegisterToFixedPointToRegister(in %clock: !seq.clock, in %input: i8, out a: i8, out b: i8, out settled: i8) {
+  %zero = hw.constant 0 : i8
+  %delay = llhd.constant_time <0ns, 0d>
+  %signal = llhd.sig %zero : <i8>
+  %a = arc.state @IdI8(%input) clock %clock latency 1 {names = ["a"]} : (i8) -> i8
+  %old = llhd.prb %signal : i8
+  %settled = arc.fixed_point iter_args(%old) inputs(%a) : (i8, i8) -> i8 {
+  ^bb0(%previous: i8, %new_a: i8):
+    arc.output %new_a : i8
+  }
+  %b = arc.state @IdI8(%settled) clock %clock latency 1 {names = ["b"]} : (i8) -> i8
+  llhd.drv %signal, %settled after %delay : i8
+  hw.output %a, %b, %settled : i8, i8, i8
+}
+
+// Old-phase reads must also work after the new result has been computed and
+// committed to signal storage.
+// CHECK-LABEL: arc.model @FixedPointBeforeRegister
+// CHECK: %[[SIGNAL:.+]] = arc.alloc_state %arg0 {name = "signal"}
+// CHECK: %[[OLD:.+]] = arc.state_read %[[SIGNAL]] : <i8>
+// CHECK: %[[LOOP:.+]] = scf.while
+// CHECK: arc.state_write %[[SIGNAL]] = %[[LOOP]] : <i8>
+// CHECK: arc.call @IdI8(%[[OLD]]) : (i8) -> i8
+hw.module @FixedPointBeforeRegister(in %clock: !seq.clock, in %input: i8, out b: i8) {
+  %zero = hw.constant 0 : i8
+  %delay = llhd.constant_time <0ns, 0d>
+  %signal = llhd.sig %zero : <i8>
+  %old = llhd.prb %signal : i8
+  %settled = arc.fixed_point iter_args(%old) inputs(%input) : (i8, i8) -> i8 {
+  ^bb0(%previous: i8, %input_arg: i8):
+    arc.output %input_arg : i8
+  }
+  llhd.drv %signal, %settled after %delay : i8
+  %b = arc.state @IdI8(%settled) clock %clock latency 1 {names = ["b"]} : (i8) -> i8
+  hw.output %b : i8
+}
+
+// The register breaks the dependency between the old feedback value and the
+// region's new capture. This is a sequential loop, not a combinational loop.
+// CHECK-LABEL: arc.model @RegisterFixedPointSelfFeedback
+// CHECK: %[[SIGNAL:.+]] = arc.alloc_state %arg0 {name = "signal"}
+// CHECK: %[[A:.+]] = arc.alloc_state %arg0 {name = "a"}
+// CHECK: %[[OLD:.+]] = arc.state_read %[[SIGNAL]] : <i8>
+// CHECK-NOT: scf.while
+// CHECK: %[[SAMPLED:.+]] = arc.call @IdI8(%[[OLD]]) : (i8) -> i8
+// CHECK-NEXT: arc.state_write %[[A]] = %[[SAMPLED]] : <i8>
+// CHECK: %[[NEW_A:.+]] = arc.state_read %[[A]] : <i8>
+// CHECK: scf.while
+// CHECK: comb.add %[[NEW_A]], %{{.+}} : i8
+hw.module @RegisterFixedPointSelfFeedback(in %clock: !seq.clock, out a: i8, out settled: i8) {
+  %zero = hw.constant 0 : i8
+  %delay = llhd.constant_time <0ns, 0d>
+  %signal = llhd.sig %zero : <i8>
+  %old = llhd.prb %signal : i8
+  %settled = arc.fixed_point iter_args(%old) inputs(%a) : (i8, i8) -> i8 {
+  ^bb0(%previous: i8, %new_a: i8):
+    %one = hw.constant 1 : i8
+    %next = comb.add %new_a, %one : i8
+    arc.output %next : i8
+  }
+  llhd.drv %signal, %settled after %delay : i8
+  %a = arc.state @IdI8(%settled) clock %clock latency 1 {names = ["a"]} : (i8) -> i8
+  hw.output %a, %settled : i8, i8
+}
+
+// An old-only use must neither evaluate the body nor request its new captures.
+// Sample the second feedback result to check that initials are matched by index.
+// CHECK-LABEL: arc.model @FixedPointOldOnly
+// CHECK-NOT: scf.while
+// CHECK: %[[SEVEN:.+]] = hw.constant 7 : i8
+// CHECK-NOT: scf.while
+// CHECK: arc.call @IdI8(%[[SEVEN]]) : (i8) -> i8
+// CHECK-NOT: scf.while
+hw.module @FixedPointOldOnly(in %clock: !seq.clock, out q: i8) {
+  %two = hw.constant 2 : i8
+  %seven = hw.constant 7 : i8
+  %first, %second = arc.fixed_point iter_args(%two, %seven) inputs(%q) : (i8, i8, i8) -> (i8, i8) {
+  ^bb0(%previous_first: i8, %previous_second: i8, %new_q: i8):
+    arc.output %previous_second, %previous_first : i8, i8
+  }
+  %q = arc.state @IdI8(%second) clock %clock latency 1 : (i8) -> i8
+  hw.output %q : i8
+}
+
+// CHECK-LABEL: arc.model @LLHDSignalEnabledDrive
+// CHECK: %[[SIGNAL:.*]] = arc.alloc_state %arg0{{.*}} : (!arc.storage) -> !arc.state<i1>
+// CHECK: %[[ENABLE:.*]] = arc.state_read %in_en : <i1>
+// CHECK: scf.if %[[ENABLE]] {
+// CHECK:   arc.state_write %[[SIGNAL]] = %{{.*}} : <i1>
+// CHECK: }
+hw.module @LLHDSignalEnabledDrive(in %en: i1) {
+  %false = hw.constant false
+  %true = hw.constant true
+  %zero = llhd.constant_time <0fs, 0d>
+  %signal = llhd.sig %false : <i1>
+  llhd.drv %signal, %true after %zero if %en : i1
+}
+
+// CHECK-LABEL: arc.model @LLHDSignalProbeOldValue
+// CHECK: %[[SIGNAL:.*]] = arc.alloc_state %arg0{{.*}} : (!arc.storage) -> !arc.state<i42>
+// CHECK: %[[Q:.*]] = arc.alloc_state %arg0 {name = "q"} : (!arc.storage) -> !arc.state<i42>
+// CHECK: %[[OLD:.*]] = arc.state_read %[[SIGNAL]] : <i42>
+// CHECK-NEXT: arc.state_write %[[SIGNAL]] = %{{.*}} : <i42>
+// CHECK: scf.if {{.*}} {
+// CHECK:   %{{.*}} = arc.call @IdI42Arc(%[[OLD]]) : (i42) -> i42
+// CHECK:   arc.state_write %[[Q]] = %{{.*}} : <i42>
+hw.module @LLHDSignalProbeOldValue(in %clock: !seq.clock) {
+  %old = hw.constant 0 : i42
+  %new = hw.constant 42 : i42
+  %signal = llhd.sig %old : <i42>
+  llhd.assign %signal, %new : i42
+  %probe = llhd.prb %signal : i42
+  %q = arc.state @IdI42Arc(%probe) clock %clock latency 1 {names = ["q"]} : (i42) -> i42
 }
