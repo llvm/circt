@@ -265,6 +265,13 @@ public:
   /// Get mutable reference to gate at index.
   LogicNetworkGate &getGate(uint32_t index) { return gates[index]; }
 
+  /// Get the fanout count of the node at the given index.
+  uint32_t getFanout(uint32_t index) const {
+    assert(index < fanouts.size() &&
+           "Index out of bounds in LogicNetwork::getFanout");
+    return fanouts[index];
+  }
+
   /// Get the total number of nodes in the network.
   size_t size() const { return gates.size(); }
 
@@ -297,6 +304,9 @@ private:
 
   /// Vector of all gates in the network.
   llvm::SmallVector<LogicNetworkGate> gates;
+
+  /// Fanout count for each node in the network (kept in sync with `gates`).
+  llvm::SmallVector<uint32_t> fanouts = {0, 0};
 };
 
 /// Result of matching a cut against a pattern.
