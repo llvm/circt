@@ -494,6 +494,16 @@ func.func @Bar(!arc.state<i1>) {
 
 // -----
 
+// expected-error @below {{initializer 'Bar' must return nothing}}
+arc.model @Foo io !hw.modty<> storageBytes 42 initializer @Bar {
+^bb0(%arg0: !arc.storage):
+}
+
+// expected-note @below {{initializer declared here:}}
+func.func private @Bar(!arc.storage) -> i32
+
+// -----
+
 hw.module @InvalidInitType(in %clock: !seq.clock, in %input: i7) {
   %cst = hw.constant 0 : i8
   // expected-error @below {{failed to verify that types of initial arguments match result types}}
