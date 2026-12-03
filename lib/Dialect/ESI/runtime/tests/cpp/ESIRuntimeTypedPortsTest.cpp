@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <thread>
 #include <vector>
 
 using namespace esi;
@@ -1681,6 +1682,34 @@ TEST(TypedPortsTest, SerialListDeserializerAnyMessageSplit) {
     EXPECT_EQ(serialListValues(*lists[0]), first) << "chunk " << chunk;
     EXPECT_EQ(serialListValues(*lists[1]), second) << "chunk " << chunk;
   }
+}
+
+// A reader thread and a producer thread race on a PollingBuffer: values
+// must reach the reader in order whether its readAsync() comes before the
+// value (a waiting promise, fulfilled outside the lock) or after it (a
+// buffered value).
+TEST(TypedPortsTest, PollingBufferConcurrentProducerKeepsOrder) {
+  constexpr int kValues = 20000;
+  detail::PollingBuffer<int> buffer(/*maxQueued=*/0);
+  std::thread producer([&] {
+    for (int i = 0; i < kValues; ++i) {
+      int v = i;
+      EXPECT_TRUE(buffer.enqueue(v));
+      if (i % 64 == 0)
+        std::this_thread::yield();
+    }
+  });
+  // Issue reads in batches so some wait on promises and some find buffered
+  // values.
+  int next = 0;
+  while (next < kValues) {
+    std::vector<std::future<int>> batch;
+    for (int j = 0; j < 16 && next + j < kValues; ++j)
+      batch.push_back(buffer.readAsync());
+    for (std::future<int> &f : batch)
+      EXPECT_EQ(f.get(), next++);
+  }
+  producer.join();
 }
 
 } // namespace
