@@ -332,6 +332,22 @@ hw.module @TimeOpsPassthrough(in %a : i64, out t : i64) {
   hw.output %3 : i64
 }
 
+// Context producing ops are not outlined into arcs.
+// CHECK-LABEL: arc.define @ContextStaysInModule_arc
+//  CHECK-NEXT:   comb.add
+//  CHECK-NEXT:   arc.output
+// CHECK-LABEL: hw.module @ContextStaysInModule
+//  CHECK-NEXT:   [[CTX:%.+]] = arc.inferred_context
+//  CHECK-NEXT:   [[TIME:%.+]] = arc.current_time [[CTX]]
+//  CHECK-NEXT:   [[RES:%.+]] = arc.call @ContextStaysInModule_arc([[TIME]])
+//  CHECK-NEXT:   hw.output [[RES]]
+hw.module @ContextStaysInModule(out t : i64) {
+  %0 = arc.inferred_context
+  %1 = arc.current_time %0
+  %2 = comb.add %1, %1 : i64
+  hw.output %2 : i64
+}
+
 // comb.and uses a non-pure operation coming from llhd.prb
 // CHECK-LABEL: arc.define @ProbeIsNonPure_arc
 //   CHECK:   comb.and
