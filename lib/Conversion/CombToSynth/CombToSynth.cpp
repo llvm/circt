@@ -605,13 +605,22 @@ struct CombLowerVariadicOp : OpConversionPattern<OpTy> {
 enum AdderArchitecture { RippleCarry, Sklanskey, KoggeStone, BrentKung };
 AdderArchitecture determineAdderArch(Operation *op, int64_t width) {
   auto strAttr = op->getAttrOfType<StringAttr>("synth.test.arch");
-  if (strAttr) {
-    return llvm::StringSwitch<AdderArchitecture>(strAttr.getValue())
-        .Case("SKLANSKEY", Sklanskey)
-        .Case("KOGGE-STONE", KoggeStone)
-        .Case("BRENT-KUNG", BrentKung)
-        .Case("RIPPLE-CARRY", RippleCarry);
+  if (!strAttr) {
+    if (auto modOp = op->getParentOfType<ModuleOp>())
+      strAttr = modOp->getAttrOfType<StringAttr>("synth.test.arch");
   }
+  if (strAttr) {
+    if (std::optional<AdderArchitecture> arch =
+            llvm::StringSwitch<std::optional<AdderArchitecture>>(
+                strAttr.getValue())
+                .Case("SKLANSKEY", Sklanskey)
+                .Case("KOGGE-STONE", KoggeStone)
+                .Case("BRENT-KUNG", BrentKung)
+                .Case("RIPPLE-CARRY", RippleCarry)
+                .Default(std::nullopt))
+      return *arch;
+  }
+
   // Determine using width as a heuristic.
   // TODO: Perform a more thorough analysis to motivate the choices or
   // implement an adder synthesis algorithm to construct an optimal adder

@@ -2,6 +2,7 @@
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.add},cse))" | FileCheck %s --check-prefix=ALLOW_ADD
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.icmp}))" | FileCheck %s --check-prefix=ALLOW_ICMP
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.add,comb.mul,comb.sub max-emulation-unknown-bits=7},cse))" | FileCheck %s --check-prefix=ALLOW_ARITH
+// RUN: circt-opt %s --pass-pipeline="builtin.module(builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux},cse)))" | FileCheck %s --check-prefix=MODULE_ARCH
 
 // CHECK-LABEL: @parity
 hw.module @parity(in %arg0: i4, out out: i1) {
@@ -740,4 +741,37 @@ hw.module @divmods_dynamic(in %lhs: i4, in %rhs: i4, out out_div: i4, out out_mo
   %div = comb.divs %lhs, %rhs : i4
   %mod = comb.mods %lhs, %rhs : i4
   hw.output %div, %mod : i4, i4
+}
+
+// By default, an 8-bit adder lowers to a Sklansky prefix tree (2-input XORs),
+// whereas synth.test.arch = "RIPPLE-CARRY" on the enclosing module lowers it to
+// a 3-input XOR + majority chain.
+// MODULE_ARCH-LABEL: @add_8_module_arch
+// MODULE_ARCH: comb.xor bin %{{.+}}, %{{.+}} : i1
+// MODULE_ARCH: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// MODULE_ARCH-LABEL: @add_8_op_overrides_module_arch
+// MODULE_ARCH-NOT: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// MODULE_ARCH: hw.output
+module attributes {synth.test.arch = "RIPPLE-CARRY"} {
+  hw.module @add_8_module_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+    %0 = comb.add %lhs, %rhs : i8
+    hw.output %0 : i8
+  }
+
+  hw.module @add_8_op_overrides_module_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+    %0 = comb.add %lhs, %rhs {synth.test.arch = "SKLANSKEY"} : i8
+    hw.output %0 : i8
+  }
+}
+
+// An unrecognized synth.test.arch attribute falls back to the default width
+// heuristic (Sklansky for 8-bit) instead of crashing.
+// MODULE_ARCH-LABEL: @add_8_invalid_module_arch
+// MODULE_ARCH-NOT: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// MODULE_ARCH: hw.output
+module attributes {synth.test.arch = "UNKNOWN"} {
+  hw.module @add_8_invalid_module_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+    %0 = comb.add %lhs, %rhs : i8
+    hw.output %0 : i8
+  }
 }
