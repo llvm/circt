@@ -11,6 +11,9 @@
 - **Faster serial list decoding.** `SerialListTypeDeserializer` copies whole
   frames straight from each message and grows its frame vector
   geometrically, roughly halving the cost per frame.
+- **Fewer context switches on polled reads.** `PollingBuffer` fulfils a
+  waiting reader's promise after releasing its lock, so the woken reader's
+  next `readAsync()` doesn't block on it.
 
 ### Fixed
 
