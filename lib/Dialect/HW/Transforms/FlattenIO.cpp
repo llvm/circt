@@ -46,12 +46,30 @@ static llvm::SmallVector<Type> getInnerTypes(hw::StructType t) {
 
 namespace {
 
-/// Flatten the given value ranges into a single vector of values.
-static SmallVector<Value> flattenValues(ArrayRef<ValueRange> values) {
-  SmallVector<Value> result;
-  for (const auto &vals : values)
-    llvm::append_range(result, vals);
-  return result;
+/// Flatten `op`'s operands by a single struct level. If the conversion
+/// framework already expanded an operand in this iteration (e.g. a converted
+/// block argument, including a 1-field nested struct whose canonical type now
+/// differs from the original operand's), do not explode its inner struct fields
+/// a second time.
+static SmallVector<Value>
+flattenOperandsOneLevel(Operation *op, ArrayRef<ValueRange> adaptedOperands,
+                        ConversionPatternRewriter &rewriter) {
+  SmallVector<Value> convOperands;
+  for (auto [oldOperand, vals] :
+       llvm::zip(op->getOperands(), adaptedOperands)) {
+    if (vals.size() == 1 && hw::getCanonicalType(vals[0].getType()) ==
+                                hw::getCanonicalType(oldOperand.getType())) {
+      Value operand = vals[0];
+      if (auto structType = getStructType(operand.getType())) {
+        auto explodedStruct = hw::StructExplodeOp::create(
+            rewriter, op->getLoc(), getInnerTypes(structType), operand);
+        llvm::append_range(convOperands, explodedStruct.getResults());
+        continue;
+      }
+    }
+    llvm::append_range(convOperands, vals);
+  }
+  return convOperands;
 }
 
 // Replaces an output op with a new output with flattened (exploded) structs.
@@ -86,19 +104,8 @@ struct OutputOpConversion : public OpConversionPattern<hw::OutputOp> {
   LogicalResult
   matchAndRewrite(hw::OutputOp op, OneToNOpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    llvm::SmallVector<Value> convOperands;
-
-    // Flatten the operands.
-    for (auto operand : flattenValues(adaptor.getOperands())) {
-      if (auto structType = getStructType(operand.getType())) {
-        auto explodedStruct = hw::StructExplodeOp::create(
-            rewriter, op.getLoc(), getInnerTypes(structType), operand);
-        llvm::copy(explodedStruct.getResults(),
-                   std::back_inserter(convOperands));
-      } else {
-        convOperands.push_back(operand);
-      }
-    }
+    SmallVector<Value> convOperands =
+        flattenOperandsOneLevel(op, adaptor.getOperands(), rewriter);
 
     // And replace.
     opVisited->insert(op->getParentOp());
@@ -125,18 +132,8 @@ struct InstanceOpConversion : public OpConversionPattern<hw::InstanceOp> {
       return success();
 
     auto loc = op.getLoc();
-    // Flatten the operands.
-    llvm::SmallVector<Value> convOperands;
-    for (auto operand : flattenValues(adaptor.getOperands())) {
-      if (auto structType = getStructType(operand.getType())) {
-        auto explodedStruct = hw::StructExplodeOp::create(
-            rewriter, loc, getInnerTypes(structType), operand);
-        llvm::copy(explodedStruct.getResults(),
-                   std::back_inserter(convOperands));
-      } else {
-        convOperands.push_back(operand);
-      }
-    }
+    SmallVector<Value> convOperands =
+        flattenOperandsOneLevel(op, adaptor.getOperands(), rewriter);
 
     // Get the new module return type.
     llvm::SmallVector<Type> newResultTypes;
@@ -448,6 +445,8 @@ static LogicalResult flattenOpsOfType(ModuleOp module, bool recursive,
     target.addDynamicallyLegalOp<hw::OutputOp>(
         [&](auto op) { return opVisited.contains(op->getParentOp()); });
     target.addDynamicallyLegalOp<hw::InstanceOp>([&](hw::InstanceOp op) {
+      if (convertedInstances.contains(op))
+        return true;
       auto refName = op.getReferencedModuleName();
       return externModules.contains(refName) ||
              (llvm::none_of(op->getOperands(),
