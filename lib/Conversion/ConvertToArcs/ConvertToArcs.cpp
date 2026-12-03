@@ -32,6 +32,7 @@ static bool isArcBreakingOp(Operation *op) {
   if (isa<TapOp>(op))
     return false;
   return op->hasTrait<OpTrait::ConstantLike>() ||
+         llvm::any_of(op->getResultTypes(), llvm::IsaPred<ContextType>) ||
          isa<hw::InstanceOp, seq::CompRegOp, MemoryOp, MemoryReadPortOp,
              ClockedOpInterface, seq::InitialOp, seq::ClockGateOp,
              sim::DPICallOp, llhd::ProbeOp>(op) ||
