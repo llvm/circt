@@ -1122,3 +1122,85 @@ firrtl.circuit "ForceReleaseInvertedClock" {
     // CHECK: firrtl.int.clock_inv %clock
   }
 }
+
+// -----
+// TEST 28: A forced node keeps its defining expression; every read of the node
+// observes the override.
+
+// CHECK-LABEL: firrtl.module @ForceNode
+firrtl.circuit "ForceNode" {
+  firrtl.module @ForceNode(in %clock: !firrtl.clock, in %en: !firrtl.uint<1>, in %a: !firrtl.uint<8>, in %b: !firrtl.uint<8>, in %v: !firrtl.uint<8>, out %o1: !firrtl.uint<8>, out %o2: !firrtl.uint<8>) {
+    // CHECK: %[[AND:.+]] = firrtl.and %a, %b
+    // CHECK-NEXT: %n = firrtl.node %[[AND]] : !firrtl.uint<8>
+    // CHECK-NEXT: %n_forced = firrtl.wire : !firrtl.uint<8>
+    // CHECK-NEXT: %[[NOT:.+]] = firrtl.not %n_forced
+    // CHECK-NEXT: firrtl.matchingconnect %o1, %[[NOT]]
+    // CHECK-NEXT: firrtl.matchingconnect %o2, %n_forced
+    %and = firrtl.and %a, %b : (!firrtl.uint<8>, !firrtl.uint<8>) -> !firrtl.uint<8>
+    %n, %n_ref = firrtl.node %and forceable : !firrtl.uint<8>
+    %not = firrtl.not %n : (!firrtl.uint<8>) -> !firrtl.uint<8>
+    firrtl.matchingconnect %o1, %not : !firrtl.uint<8>
+    firrtl.matchingconnect %o2, %n : !firrtl.uint<8>
+    firrtl.ref.force %clock, %en, %n_ref, %v : !firrtl.clock, !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
+    // CHECK: %forced = firrtl.reg %clock
+    // CHECK: %[[OVR:.+]] = firrtl.mux(%forced, %v, %n)
+    // CHECK-NEXT: firrtl.matchingconnect %n_forced, %[[OVR]]
+  }
+}
+
+// -----
+// TEST 29: A parent forces a child's input port through an exported RWProbe.
+// The port is never driven; reads in the child observe the override.
+
+// CHECK-LABEL: firrtl.module private @InputChild
+// CHECK-SAME: in %i: !firrtl.uint<8> sym @isym
+firrtl.circuit "ForceInputPort" {
+  firrtl.module private @InputChild(in %i: !firrtl.uint<8> sym @isym, out %o: !firrtl.uint<8>, out %p: !firrtl.rwprobe<uint<8>>) {
+    // CHECK-NEXT: %i_forced = firrtl.wire : !firrtl.uint<8>
+    // CHECK-NEXT: firrtl.matchingconnect %o, %i_forced
+    // CHECK-NEXT: firrtl.matchingconnect %p, %i_forced
+    // CHECK-NOT: firrtl.matchingconnect %i,
+    %r = firrtl.ref.rwprobe <@InputChild::@isym> : !firrtl.rwprobe<uint<8>>
+    firrtl.ref.define %p, %r : !firrtl.rwprobe<uint<8>>
+    firrtl.matchingconnect %o, %i : !firrtl.uint<8>
+    // CHECK: %[[FV:.+]] = firrtl.subfield %p_force_ctrl[forcedValue]
+    // CHECK: %[[CLK:.+]] = firrtl.subfield %p_force_ctrl[clk]
+    // CHECK: %forced = firrtl.reg %[[CLK]]
+    // CHECK: %[[OVR:.+]] = firrtl.mux(%forced, %[[FV]], %i)
+    // CHECK-NEXT: firrtl.matchingconnect %i_forced, %[[OVR]]
+  }
+  // CHECK-LABEL: firrtl.module @ForceInputPort
+  firrtl.module @ForceInputPort(in %clock: !firrtl.clock, in %en: !firrtl.uint<1>, in %a: !firrtl.uint<8>, in %v: !firrtl.uint<8>, out %o: !firrtl.uint<8>) {
+    %c_i, %c_o, %c_p = firrtl.instance c @InputChild(in i: !firrtl.uint<8>, out o: !firrtl.uint<8>, out p: !firrtl.rwprobe<uint<8>>)
+    firrtl.matchingconnect %c_i, %a : !firrtl.uint<8>
+    firrtl.matchingconnect %o, %c_o : !firrtl.uint<8>
+    firrtl.ref.force %clock, %en, %c_p, %v : !firrtl.clock, !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
+    // CHECK: firrtl.matchingconnect %c_i, %a
+    // CHECK: %[[FA:.+]] = firrtl.subfield %c_p_force_ctrl[forceActive]
+    // CHECK: firrtl.matchingconnect %[[FA]], %en
+  }
+}
+
+// -----
+// TEST 30: A node read by its own force predicate and RHS. The predicate is
+// sampled into `forced`, so it may read the override; the RHS feeds the mux
+// combinationally, so it keeps the raw node to avoid a cycle.
+
+// CHECK-LABEL: firrtl.module @ForceNodeSelfRef
+firrtl.circuit "ForceNodeSelfRef" {
+  firrtl.module @ForceNodeSelfRef(in %clock: !firrtl.clock, in %a: !firrtl.uint<8>, out %o: !firrtl.uint<8>) {
+    // CHECK: %n = firrtl.node %a
+    // CHECK-NEXT: %n_forced = firrtl.wire
+    // CHECK-NEXT: %[[EN:.+]] = firrtl.bits %n_forced 0 to 0
+    // CHECK-NEXT: %[[RHS:.+]] = firrtl.not %n :
+    // CHECK-NEXT: firrtl.matchingconnect %o, %n_forced
+    %n, %n_ref = firrtl.node %a forceable : !firrtl.uint<8>
+    %en = firrtl.bits %n 0 to 0 : (!firrtl.uint<8>) -> !firrtl.uint<1>
+    %v = firrtl.not %n : (!firrtl.uint<8>) -> !firrtl.uint<8>
+    firrtl.matchingconnect %o, %n : !firrtl.uint<8>
+    firrtl.ref.force %clock, %en, %n_ref, %v : !firrtl.clock, !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
+    // CHECK: firrtl.mux(%[[EN]],
+    // CHECK: %[[OVR:.+]] = firrtl.mux(%forced, %[[RHS]], %n)
+    // CHECK-NEXT: firrtl.matchingconnect %n_forced, %[[OVR]]
+  }
+}

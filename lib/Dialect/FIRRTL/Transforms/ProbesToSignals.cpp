@@ -43,6 +43,10 @@
 // force/release are visible immediately to later statements in the same always
 // block, so such reads can differ.
 //
+// Because the target is never driven, source-flow targets (nodes, input ports)
+// are forceable. Output ports are rejected: the instantiating module also reads
+// them, and the override cannot reach those reads.
+//
 // Forcing a clock is rejected, as is a public forceable probe port of a clock.
 //
 // Gated clocks are converted first so synthesized state uses a free-running
@@ -814,17 +818,16 @@ LogicalResult ProbeVisitor::buildStateMachineRegisters(Value data,
   auto fModule = getParentModule(data);
   assert(fModule && "Expected to find parent FModuleOp");
 
+  // The override never drives the target; it redirects the target's reads in
+  // this module. That is a complete force only if every reader is local. This
+  // holds for declarations, including source-flow nodes, and for input ports,
+  // which the instantiating module cannot read. Output ports are also read by
+  // the instantiating module, which the override cannot reach.
   if (auto port = dyn_cast<BlockArgument>(data))
     if (fModule.getPortDirection(port.getArgNumber()) == Direction::Out)
       return mlir::emitError(
           loc, "cannot synthesize force/release: target is a module output "
                "port");
-
-  // A source-flow value cannot be driven by the synthesized state.
-  if (foldFlow(data) == Flow::Source)
-    return mlir::emitError(
-        loc, "cannot synthesize force/release: target is read-only "
-             "(source flow) and cannot be driven");
 
   // Nothing observes the target, so there is nothing to override; do not emit
   // dead state or control logic. This check must precede all synthesized ops.
