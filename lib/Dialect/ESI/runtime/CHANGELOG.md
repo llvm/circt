@@ -8,6 +8,9 @@
   `BitAccess.h` `*Dyn` helpers now copy whole bytes, not single bits, at
   byte-aligned offsets: reading a 64-byte element drops from ~180 ns to
   ~30 ns. Existing generated headers benefit without regeneration.
+- **Faster serial list decoding.** `SerialListTypeDeserializer` copies whole
+  frames straight from each message and grows its frame vector
+  geometrically, roughly halving the cost per frame.
 
 ### Fixed
 
