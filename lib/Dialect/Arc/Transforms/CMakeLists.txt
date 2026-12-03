@@ -14,6 +14,7 @@ add_circt_dialect_library(CIRCTArcTransforms
   LowerArcsToFuncs.cpp
   LowerArrays.cpp
   ExtractInitialAndFinalFunctions.cpp
+  LowerContextOps.cpp
   LowerCoroutines.cpp
   LowerLUT.cpp
   LowerProcesses.cpp
