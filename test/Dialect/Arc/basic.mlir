@@ -472,3 +472,16 @@ func.func @StorageAsContext(%storage: !arc.storage) -> (!arc.context) {
   %ctxt  = arc.as_context %storage : !arc.storage
   return %ctxt : !arc.context
 }
+
+// Models accept any function-like op as their initializer and finalizer.
+// CHECK-LABEL: arc.model @ModelWithArcFuncs
+// CHECK-SAME: initializer @ArcInitial finalizer @ArcFinal
+arc.model @ModelWithArcFuncs io !hw.modty<> initializer @ArcInitial finalizer @ArcFinal {
+^bb0(%arg0: !arc.storage):
+}
+arc.define @ArcInitial(%arg0: !arc.storage) {
+  arc.output
+}
+arc.define @ArcFinal(%arg0: !arc.storage) {
+  arc.output
+}
