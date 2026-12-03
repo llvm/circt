@@ -96,3 +96,93 @@ hw.module @shared_reg_test(in %clk: i1, in %addr: i2, in %data: i8, in %we: i1, 
   // Register used elsewhere - should prevent transformation
   hw.output %mem, %read : !hw.array<4xi8>, i8
 }
+
+// Active-low write enable where canonicalizer folded `mux(~web, write, mem)`
+// into `mux(web, mem, write)`.
+// CHECK-LABEL: hw.module @active_low_we_mem
+hw.module @active_low_we_mem(in %clk : i1, in %addr : i2, in %data : i8, in %web : i1, out out : i8) {
+  %clock = seq.to_clock %clk
+  %read = hw.array_get %mem[%addr] : !hw.array<4xi8>, i2
+  %write = hw.array_inject %mem[%addr], %data : !hw.array<4xi8>, i2
+  %next = comb.mux %web, %mem, %write : !hw.array<4xi8>
+  %mem = seq.firreg %next clock %clock : !hw.array<4xi8>
+  hw.output %read : i8
+}
+
+// CHECK: %[[CLOCK:.+]] = seq.to_clock %clk
+// CHECK: %mem = seq.firmem 0, 1, undefined, undefined : <4 x 8, mask 1>
+// CHECK: %[[TRUE:.+]] = hw.constant true
+// CHECK: %[[READ:.+]] = seq.firmem.read_port %mem[%addr], clock %[[CLOCK]] enable %[[TRUE]]
+// CHECK: %[[WE:.+]] = comb.xor %web, %[[TRUE]] : i1
+// CHECK: seq.firmem.write_port %mem[%addr] = %data, clock %[[CLOCK]] enable %[[WE]]
+// CHECK: hw.output %[[READ]] : i8
+// CHECK-NOT: seq.firreg
+// CHECK-NOT: hw.array_get
+// CHECK-NOT: hw.array_inject
+
+// Active-low write enable combined with a registered read output.
+// CHECK-LABEL: hw.module @active_low_we_reg_read_mem
+hw.module @active_low_we_reg_read_mem(in %clk : i1, in %addr : i2, in %data : i8, in %web : i1, out out : i8) {
+  %clock = seq.to_clock %clk
+  %read = hw.array_get %mem[%addr] : !hw.array<4xi8>, i2
+  %read_reg = seq.firreg %read clock %clock : i8
+  %write = hw.array_inject %mem[%addr], %data : !hw.array<4xi8>, i2
+  %next = comb.mux %web, %mem, %write : !hw.array<4xi8>
+  %mem = seq.firreg %next clock %clock : !hw.array<4xi8>
+  hw.output %read_reg : i8
+}
+
+// CHECK: %[[CLOCK:.+]] = seq.to_clock %clk
+// CHECK: %[[READ_REG:.+]] = seq.firreg %[[READ:.+]] clock %[[CLOCK]] : i8
+// CHECK: %mem = seq.firmem 0, 1, undefined, undefined : <4 x 8, mask 1>
+// CHECK: %[[TRUE:.+]] = hw.constant true
+// CHECK: %[[READ]] = seq.firmem.read_port %mem[%addr], clock %[[CLOCK]] enable %[[TRUE]]
+// CHECK: %[[WE:.+]] = comb.xor %web, %[[TRUE]] : i1
+// CHECK: seq.firmem.write_port %mem[%addr] = %data, clock %[[CLOCK]] enable %[[WE]]
+// CHECK: hw.output %[[READ_REG]] : i8
+// CHECK-NOT: hw.array_get
+// CHECK-NOT: hw.array_inject
+
+// Soundness guard: skip transformation when array_inject has multiple uses.
+// CHECK-LABEL: hw.module @shared_array_inject_test
+hw.module @shared_array_inject_test(in %clk : i1, in %addr : i2, in %data : i8, in %we : i1, out out_arr : !hw.array<4xi8>, out out_read : i8) {
+  %clock = seq.to_clock %clk
+  %read = hw.array_get %mem[%addr] : !hw.array<4xi8>, i2
+  %write = hw.array_inject %mem[%addr], %data : !hw.array<4xi8>, i2
+  %next = comb.mux %we, %write, %mem : !hw.array<4xi8>
+  // CHECK: %mem = seq.firreg
+  // CHECK-NOT: seq.firmem
+  %mem = seq.firreg %next clock %clock : !hw.array<4xi8>
+  hw.output %write, %read : !hw.array<4xi8>, i8
+}
+
+// Soundness guard: skip when reg.getNext() is driven by a different mux than
+// the mux reading %mem.
+// CHECK-LABEL: hw.module @mismatched_mux_test
+hw.module @mismatched_mux_test(in %clk : i1, in %addr : i2, in %data : i8, in %we : i1, in %other : !hw.array<4xi8>, out out_arr : !hw.array<4xi8>, out out_read : i8) {
+  %clock = seq.to_clock %clk
+  %read = hw.array_get %mem[%addr] : !hw.array<4xi8>, i2
+  %write = hw.array_inject %mem[%addr], %data : !hw.array<4xi8>, i2
+  %other_mux = comb.mux %we, %mem, %other : !hw.array<4xi8>
+  %next = comb.mux %we, %write, %other : !hw.array<4xi8>
+  // CHECK: %mem = seq.firreg
+  // CHECK-NOT: seq.firmem
+  %mem = seq.firreg %next clock %clock : !hw.array<4xi8>
+  hw.output %other_mux, %read : !hw.array<4xi8>, i8
+}
+
+// Soundness guard: a firreg that uses array_get as its reset value (not next)
+// must not have its next operand clobbered.
+// CHECK-LABEL: hw.module @output_reg_reset_from_read_test
+hw.module @output_reg_reset_from_read_test(in %clk : i1, in %rst : i1, in %addr : i2, in %data : i8, in %we : i1, in %d : i8, out out : i8) {
+  %clock = seq.to_clock %clk
+  %read = hw.array_get %mem[%addr] : !hw.array<4xi8>, i2
+  // CHECK: %[[OUT_REG:.+]] = seq.firreg %d clock %{{.+}} reset sync %rst, %[[READ:.+]] : i8
+  // CHECK: %mem = seq.firmem
+  // CHECK: %[[READ]] = seq.firmem.read_port %mem[%addr]
+  %out_reg = seq.firreg %d clock %clock reset sync %rst, %read : i8
+  %write = hw.array_inject %mem[%addr], %data : !hw.array<4xi8>, i2
+  %next = comb.mux %we, %write, %mem : !hw.array<4xi8>
+  %mem = seq.firreg %next clock %clock : !hw.array<4xi8>
+  hw.output %out_reg : i8
+}
