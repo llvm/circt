@@ -26,13 +26,15 @@ using namespace ImportVerilog;
 
 static constexpr StringLiteral dpiExportAttrName = "circt.dpi.export";
 
-/// Return true if a `(* blackbox ... *)` attribute is enabled.
+/// Return whether a `(* blackbox ... *)` attribute is enabled.
 static bool
 isBlackboxAttributeEnabled(const slang::ast::AttributeSymbol &attr) {
-  if (const auto *syntax = attr.getSyntax()) {
+  if (const slang::syntax::SyntaxNode *syntax = attr.getSyntax()) {
     const auto &spec = syntax->as<slang::syntax::AttributeSpecSyntax>();
     if (!spec.value)
       return true;
+    // Check raw syntax for string literals because Slang evaluates them as
+    // packed bit-vectors rather than `ConstantValue::isString()`.
     if (spec.value->expr->kind ==
         slang::syntax::SyntaxKind::StringLiteralExpression) {
       std::string_view raw =
@@ -87,14 +89,14 @@ convertParameterValue(MLIRContext *ctx,
   return {};
 }
 
-/// Populate the value-less parameter declarations for `moore.module.extern`
-/// and the corresponding concrete parameter bindings for `moore.instance`.
-static void
+/// Collect the concrete elaborated parameter bindings for
+/// `moore.module.extern`.
+static ArrayAttr
 collectExternalModuleParameters(MLIRContext *ctx,
-                                const slang::ast::InstanceBodySymbol &module,
-                                SmallVectorImpl<Attribute> &declParams,
-                                SmallVectorImpl<Attribute> &instParams) {
-  for (const auto *paramBase : module.getParameters()) {
+                                const slang::ast::InstanceBodySymbol &module) {
+  SmallVector<Attribute> params;
+  for (const slang::ast::ParameterSymbolBase *paramBase :
+       module.getParameters()) {
     if (paramBase->isLocalParam())
       continue;
     TypedAttr valAttr;
@@ -103,7 +105,7 @@ collectExternalModuleParameters(MLIRContext *ctx,
       valAttr = convertParameterValue(ctx, *param);
     } else if (const auto *typeParam =
                    paramBase->symbol.as_if<slang::ast::TypeParameterSymbol>()) {
-      const auto &targetType = typeParam->targetType.getType();
+      const slang::ast::Type &targetType = typeParam->targetType.getType();
       if (!targetType.isError())
         valAttr = hw::ParamVerbatimAttr::get(
             StringAttr::get(ctx, targetType.toString()));
@@ -111,11 +113,9 @@ collectExternalModuleParameters(MLIRContext *ctx,
     if (!valAttr)
       continue;
     auto nameAttr = StringAttr::get(ctx, paramBase->symbol.name);
-    // Keep external module parameter declarations value-less so ExportVerilog
-    // always emits explicit `#(.PARAM(VAL))` instance overrides.
-    declParams.push_back(hw::ParamDeclAttr::get(nameAttr, valAttr.getType()));
-    instParams.push_back(hw::ParamDeclAttr::get(nameAttr, valAttr));
+    params.push_back(hw::ParamDeclAttr::get(nameAttr, valAttr));
   }
+  return ArrayAttr::get(ctx, params);
 }
 
 //===----------------------------------------------------------------------===//
@@ -860,7 +860,7 @@ struct ModuleVisitor : public BaseVisitor {
         builder, loc, moduleType.getOutputTypes(),
         builder.getStringAttr(instName),
         FlatSymbolRefAttr::get(SymbolTable::getSymbolName(module)), inputValues,
-        inputNames, outputNames, moduleLowering->instanceParams);
+        inputNames, outputNames);
     context.convertAttributes(instNode, inst);
 
     // An alias belongs to this instance if the body containing its symbol is
@@ -1735,15 +1735,9 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
 
   lowering.moduleType = moduleType;
   if (shouldImportAsExtern(*module)) {
-    SmallVector<Attribute> declParams;
-    SmallVector<Attribute> instParams;
-    collectExternalModuleParameters(getContext(), *module, declParams,
-                                    instParams);
-    lowering.instanceParams = builder.getArrayAttr(instParams);
-
-    auto externOp =
-        moore::SVModuleExternOp::create(builder, loc, module->name, moduleType,
-                                        builder.getArrayAttr(declParams));
+    auto externOp = moore::SVModuleExternOp::create(
+        builder, loc, module->name, moduleType,
+        collectExternalModuleParameters(getContext(), *module));
     convertAttributes(module->getDefinition(), externOp);
     orderedRootOps.insert(it, {key, externOp});
     lowering.op = externOp;
@@ -1763,7 +1757,6 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
     if (externOp.getSymName() != origName)
       externOp.setVerilogNameAttr(builder.getStringAttr(origName));
   } else {
-    lowering.instanceParams = builder.getArrayAttr({});
     // Create an empty module that corresponds to this module.
     auto moduleOp =
         moore::SVModuleOp::create(builder, loc, module->name, moduleType);

@@ -103,13 +103,15 @@ def SVModuleExternOp : MooreOp<"module.extern", [
   let description = [{
     The `moore.module.extern` operation represents an external reference to a
     SystemVerilog module (for example, a `(* blackbox *)` module), including its
-    name, optional parameter declarations, and port list, without a body region.
+    name, optional concrete parameter bindings, and port list, without a body
+    region.
 
     The optional `verilogName` attribute specifies the original module name in
     SystemVerilog when the MLIR symbol name has been uniquified (for example,
     when a parameterized external module is instantiated with multiple parameter
-    sets). Value-less `parameters` entries require `moore.instance` ops to
-    supply explicit parameter bindings.
+    sets). Each entry in `parameters` must have a concrete value representing
+    the elaborated binding for this specialization (mirroring
+    `firrtl.extmodule`), rather than a Verilog default value.
 
     See IEEE 1800-2017 § 3.3 "Modules" and § 23.2 "Module definitions".
   }];
@@ -129,16 +131,6 @@ def SVModuleExternOp : MooreOp<"module.extern", [
     (ins "StringRef":$name, "hw::ModuleType":$type,
          CArg<"ArrayAttr", "{}">:$parameters,
          CArg<"StringRef", "StringRef()">:$verilogName)>];
-
-  let extraClassDeclaration = [{
-    /// Return the name to use for the Verilog module referenced by this
-    /// declaration. This is typically the symbol name, but can be overridden
-    /// with the `verilogName` attribute.
-    StringAttr getVerilogModuleNameAttr();
-    StringRef getVerilogModuleName() {
-      return getVerilogModuleNameAttr().getValue();
-    }
-  }];
 }
 
 def OutputOp : MooreOp<"output", [
@@ -167,8 +159,7 @@ def InstanceOp : MooreOp<"instance", [
   let summary = "Create an instance of a module";
   let description = [{
     The `moore.instance` operation instantiates a `moore.module` or
-    `moore.module.extern` operation. Non-empty `parameters` are only permitted
-    when instantiating a `moore.module.extern` operation.
+    `moore.module.extern` operation.
 
     See IEEE 1800-2017 § 23.3 "Module instances".
   }];
@@ -178,8 +169,7 @@ def InstanceOp : MooreOp<"instance", [
     FlatSymbolRefAttr:$moduleName,
     Variadic<AnyType>:$inputs,
     StrArrayAttr:$inputNames,
-    StrArrayAttr:$outputNames,
-    DefaultValuedAttr<ParamDeclArrayAttr, "{}">:$parameters
+    StrArrayAttr:$outputNames
   );
   let results = (outs Variadic<AnyType>:$outputs);
   let hasCustomAssemblyFormat = 1;

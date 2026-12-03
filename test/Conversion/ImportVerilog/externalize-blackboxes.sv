@@ -129,10 +129,10 @@ module Top(
   // DEFAULT: moore.module private @param_sram
   // DEFAULT: moore.module private @param_sram_0
   //
-  // MOORE-DAG: moore.module.extern private @param_sram<ADDR_W: si32, DATA_W: si32, MASK: ui8, MODE: none, T: none>(in %addr : !moore.l4, in %wdata : !moore.l8, out rdata : !moore.l8) attributes {sv.attributes = [#sv.attribute<"blackbox">]}
-  // MOORE-DAG: moore.module.extern private @param_sram_0<ADDR_W: si32, DATA_W: si32, MASK: ui8, MODE: none, T: none>(in %addr : !moore.l6, in %wdata : !moore.l16, out rdata : !moore.l16) attributes {sv.attributes = [#sv.attribute<"blackbox">], verilogName = "param_sram"}
-  // MOORE-DAG: moore.module.extern private @body_param_bb<SCALE: si32>(in %a : !moore.l1, out y : !moore.l1) attributes {sv.attributes = [#sv.attribute<"blackbox">]}
-  // MOORE-DAG: moore.module.extern private @rich_params<NEG: si32, WIDE: ui64, RVAL: f64, SRVAL: f32, FOUR_STATE: none, ARR: none>(in %a : !moore.l1, out y : !moore.l1) attributes {sv.attributes = [#sv.attribute<"blackbox" = "1">]}
+  // MOORE-DAG: moore.module.extern private @param_sram<ADDR_W: si32 = 4, DATA_W: si32 = 8, MASK: ui8 = 170, MODE: none = "fast", T: none = #hw.param.verbatim<"logic[7:0]">>(in %addr : !moore.l4, in %wdata : !moore.l8, out rdata : !moore.l8) attributes {sv.attributes = [#sv.attribute<"blackbox">]}
+  // MOORE-DAG: moore.module.extern private @param_sram_0<ADDR_W: si32 = 6, DATA_W: si32 = 16, MASK: ui8 = 255, MODE: none = "slow", T: none = #hw.param.verbatim<"logic[15:0]">>(in %addr : !moore.l6, in %wdata : !moore.l16, out rdata : !moore.l16) attributes {sv.attributes = [#sv.attribute<"blackbox">], verilogName = "param_sram"}
+  // MOORE-DAG: moore.module.extern private @body_param_bb<SCALE: si32 = 7>(in %a : !moore.l1, out y : !moore.l1) attributes {sv.attributes = [#sv.attribute<"blackbox">]}
+  // MOORE-DAG: moore.module.extern private @rich_params<NEG: si32 = -4, WIDE: ui64 = 9223372036854775809, RVAL: f64 = 1.500000e+00, SRVAL: f32 = 2.500000e+00, FOUR_STATE: none = #hw.param.verbatim<"4'b10xz">, ARR: none = #hw.param.verbatim<"'{10,20}">>(in %a : !moore.l1, out y : !moore.l1) attributes {sv.attributes = [#sv.attribute<"blackbox" = "1">]}
   // MOORE-DAG: moore.module.extern private @str_bb(in %a : !moore.l1, out y : !moore.l1) attributes {sv.attributes = [#sv.attribute<"blackbox" = "\221\22">]}
   // MOORE-DAG: moore.module.extern private @enabled_last_wins(in %a : !moore.l1, out y : !moore.l1)
   // MOORE-DAG: moore.module private @disabled_zero
@@ -155,11 +155,11 @@ module Top(
   // HW-DAG: hw.module private @plain_sub
   //
   // MOORE-LABEL: moore.module @Top
-  // MOORE: moore.instance "u0" @param_sram<ADDR_W: si32 = 4, DATA_W: si32 = 8, MASK: ui8 = 170, MODE: none = "fast", T: none = #hw.param.verbatim<"logic[7:0]">>({{.*}}) {sv.attributes = [#sv.attribute<"keep_hierarchy">]}
-  // MOORE: moore.instance "u1" @param_sram_0<ADDR_W: si32 = 6, DATA_W: si32 = 16, MASK: ui8 = 255, MODE: none = "slow", T: none = #hw.param.verbatim<"logic[15:0]">>(
-  // MOORE: moore.instance "u_rich" @rich_params<NEG: si32 = -4, WIDE: ui64 = 9223372036854775809, RVAL: f64 = 1.500000e+00, SRVAL: f32 = 2.500000e+00, FOUR_STATE: none = #hw.param.verbatim<"4'b10xz">, ARR: none = #hw.param.verbatim<"'{10,20}">>(
+  // MOORE: moore.instance "u0" @param_sram({{.*}}) {sv.attributes = [#sv.attribute<"keep_hierarchy">]}
+  // MOORE: moore.instance "u1" @param_sram_0(
+  // MOORE: moore.instance "u_rich" @rich_params(
   // MOORE: moore.instance "u_str" @str_bb(
-  // MOORE: moore.instance "u_body_param" @body_param_bb<SCALE: si32 = 7>(
+  // MOORE: moore.instance "u_body_param" @body_param_bb(
   //
   // HW-LABEL: hw.module @Top
   // HW: hw.instance "u0" @param_sram<ADDR_W: si32 = 4, DATA_W: si32 = 8, MASK: ui8 = 170, MODE: none = "fast", T: none = #hw.param.verbatim<"logic[7:0]">>({{.*}}) {sv.attributes = [#sv.attribute<"keep_hierarchy">]}

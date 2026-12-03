@@ -12,7 +12,6 @@
 
 #include "circt/Dialect/Moore/MooreOps.h"
 #include "circt/Dialect/HW/CustomDirectiveImpl.h"
-#include "circt/Dialect/HW/HWInstanceImplementation.h"
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/ModuleImplementation.h"
 #include "circt/Dialect/Moore/MooreAttributes.h"
@@ -130,12 +129,6 @@ void SVModuleExternOp::build(mlir::OpBuilder &builder,
                        builder.getStringAttr(verilogName));
 }
 
-StringAttr SVModuleExternOp::getVerilogModuleNameAttr() {
-  if (auto name = getVerilogNameAttr())
-    return name;
-  return getSymNameAttr();
-}
-
 void SVModuleExternOp::print(OpAsmPrinter &p) {
   p << " ";
 
@@ -182,29 +175,20 @@ ParseResult SVModuleExternOp::parse(OpAsmParser &parser,
   result.addAttribute(getModuleTypeAttrName(result.name), modType);
 
   // Parse the optional attributes.
-  if (failed(parser.parseOptionalAttrDictWithKeyword(result.attributes)))
-    return failure();
-
-  return success();
+  return parser.parseOptionalAttrDictWithKeyword(result.attributes);
 }
 
 LogicalResult SVModuleExternOp::verify() {
   SmallPtrSet<Attribute, 4> paramNames;
-  hw::instance_like_impl::EmitErrorFn emitError =
-      [&](const std::function<bool(InFlightDiagnostic &)> &fn) {
-        InFlightDiagnostic diag = emitOpError();
-        fn(diag);
-      };
-
-  for (auto param : getParameters()) {
-    auto paramAttr = cast<hw::ParamDeclAttr>(param);
+  for (hw::ParamDeclAttr paramAttr :
+       getParameters().getAsRange<hw::ParamDeclAttr>()) {
     if (!paramNames.insert(paramAttr.getName()).second)
       return emitOpError("parameter ")
              << paramAttr << " has the same name as a previous parameter";
 
     Attribute value = paramAttr.getValue();
     if (!value)
-      continue;
+      return emitOpError("parameter ") << paramAttr << " must have a value";
 
     auto typedValue = dyn_cast<TypedAttr>(value);
     if (!typedValue)
@@ -216,7 +200,7 @@ LogicalResult SVModuleExternOp::verify() {
              << paramAttr << " should have type " << paramAttr.getType()
              << "; has type " << typedValue.getType();
 
-    if (failed(hw::checkParameterInContext(value, getParameters(), emitError,
+    if (failed(hw::checkParameterInContext(value, *this, *this,
                                            /*disallowParamRefs=*/true)))
       return failure();
   }
@@ -262,14 +246,12 @@ LogicalResult InstanceOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
   // Check that the symbol is a SVModuleOp or SVModuleExternOp.
   hw::ModuleType moduleType;
   StringRef symName;
-  ArrayAttr modParameters;
   if (auto module = dyn_cast<SVModuleOp>(symbol)) {
     moduleType = module.getModuleType();
     symName = module.getSymName();
   } else if (auto externMod = dyn_cast<SVModuleExternOp>(symbol)) {
     moduleType = externMod.getModuleType();
     symName = externMod.getSymName();
-    modParameters = externMod.getParameters();
   } else {
     return emitOpError("must reference a 'moore.module' or "
                        "'moore.module.extern', but @")
@@ -304,38 +286,7 @@ LogicalResult InstanceOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
                            << ") does not match output type (" << outputTypes[i]
                            << ") of module @" << symName;
 
-  // Check that parameters match the target module.
-  ArrayAttr instParameters = getParameters();
-  if (!modParameters) {
-    if (!instParameters.empty())
-      return emitOpError("cannot pass parameters to non-extern module @")
-             << symName;
-    return success();
-  }
-
-  hw::instance_like_impl::EmitErrorFn emitError =
-      [&](const std::function<bool(InFlightDiagnostic &)> &fn) {
-        InFlightDiagnostic diag = emitOpError();
-        if (fn(diag))
-          diag.attachNote(symbol->getLoc()) << "module declared here";
-      };
-
-  SmallVector<Type> modParamTypes;
-  modParamTypes.reserve(modParameters.size());
-  for (auto paramDecl : modParameters.getAsRange<hw::ParamDeclAttr>())
-    modParamTypes.push_back(paramDecl.getType());
-
-  if (failed(hw::instance_like_impl::verifyParameters(
-          instParameters, modParameters, modParamTypes, emitError)))
-    return failure();
-
-  hw::instance_like_impl::EmitErrorFn emitStructError =
-      [&](const std::function<bool(InFlightDiagnostic &)> &fn) {
-        InFlightDiagnostic diag = emitOpError();
-        fn(diag);
-      };
-  return hw::instance_like_impl::verifyParameterStructure(
-      instParameters, ArrayAttr::get(getContext(), {}), emitStructError);
+  return success();
 }
 
 void InstanceOp::print(OpAsmPrinter &p) {
@@ -343,7 +294,6 @@ void InstanceOp::print(OpAsmPrinter &p) {
   p.printAttributeWithoutType(getInstanceNameAttr());
   p << " ";
   p.printAttributeWithoutType(getModuleNameAttr());
-  printOptionalParameterList(p, getOperation(), getParameters());
   printInputPortList(p, getOperation(), getInputs(), getInputs().getTypes(),
                      getInputNames());
   p << " -> ";
@@ -362,12 +312,6 @@ ParseResult InstanceOp::parse(OpAsmParser &parser, OperationState &result) {
   FlatSymbolRefAttr moduleName;
   if (parser.parseAttribute(moduleName, "moduleName", result.attributes))
     return failure();
-
-  // Parse optional parameters.
-  ArrayAttr parameters;
-  if (parseOptionalParameterList(parser, parameters))
-    return failure();
-  result.addAttribute("parameters", parameters);
 
   // Parse the input port list.
   auto loc = parser.getCurrentLocation();

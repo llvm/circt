@@ -439,11 +439,24 @@ struct SVModuleExternOpConversion
     if (failed(portInfo))
       return failure();
 
+    // Drop parameter values on `hw.module.extern` so there are no default
+    // values that would cause `ExportVerilog` to elide explicit
+    // `#(.PARAM(VAL))` bindings on `hw.instance` (matching `FIRRTLToHW`).
+    ArrayAttr params = op.getParameters();
+    if (!params.empty()) {
+      SmallVector<Attribute> declParams;
+      declParams.reserve(params.size());
+      for (hw::ParamDeclAttr param : params.getAsRange<hw::ParamDeclAttr>())
+        declParams.push_back(
+            hw::ParamDeclAttr::get(param.getName(), param.getType()));
+      params = rewriter.getArrayAttr(declParams);
+    }
+
     StringRef verilogName = op.getVerilogName().value_or(StringRef());
-    auto hwExternOp = hw::HWModuleExternOp::create(
-        rewriter, op.getLoc(), op.getSymNameAttr(), *portInfo, verilogName,
-        op.getParameters());
-    if (auto svAttrs = sv::getSVAttributes(op))
+    auto hwExternOp =
+        hw::HWModuleExternOp::create(rewriter, op.getLoc(), op.getSymNameAttr(),
+                                     *portInfo, verilogName, params);
+    if (ArrayAttr svAttrs = sv::getSVAttributes(op))
       sv::setSVAttributes(hwExternOp, svAttrs);
     SymbolTable::setSymbolVisibility(hwExternOp,
                                      SymbolTable::getSymbolVisibility(op));
@@ -465,7 +478,10 @@ struct OutputOpConversion : public OpConversionPattern<OutputOp> {
 };
 
 struct InstanceOpConversion : public OpConversionPattern<InstanceOp> {
-  using OpConversionPattern::OpConversionPattern;
+  InstanceOpConversion(TypeConverter &typeConverter, MLIRContext *context,
+                       const DenseMap<StringAttr, ArrayAttr> &externParams)
+      : OpConversionPattern(typeConverter, context),
+        externParams(externParams) {}
 
   LogicalResult
   matchAndRewrite(InstanceOp op, OpAdaptor adaptor,
@@ -473,12 +489,16 @@ struct InstanceOpConversion : public OpConversionPattern<InstanceOp> {
     auto instName = op.getInstanceNameAttr();
     auto moduleName = op.getModuleNameAttr();
 
+    ArrayAttr parameters = externParams.lookup(moduleName.getAttr());
+    if (!parameters)
+      parameters = rewriter.getArrayAttr({});
+
     // Create the new hw instanceOp to replace the original one.
     rewriter.setInsertionPoint(op);
     auto instOp = hw::InstanceOp::create(
         rewriter, op.getLoc(), op.getResultTypes(), instName, moduleName,
         op.getInputs(), op.getInputNamesAttr(), op.getOutputNamesAttr(),
-        /*parameters=*/op.getParameters(), /*inner_sym=*/nullptr,
+        /*parameters=*/parameters, /*inner_sym=*/nullptr,
         /*doNotPrint=*/nullptr);
     if (ArrayAttr svAttrs = sv::getSVAttributes(op))
       sv::setSVAttributes(instOp, svAttrs);
@@ -488,6 +508,9 @@ struct InstanceOpConversion : public OpConversionPattern<InstanceOp> {
     rewriter.eraseOp(op);
     return success();
   }
+
+private:
+  const DenseMap<StringAttr, ArrayAttr> &externParams;
 };
 
 /// Position the rewriter right after the point where `value` becomes available.
@@ -4213,10 +4236,14 @@ static void populateTypeConversion(TypeConverter &typeConverter) {
       });
 }
 
-static void populateOpConversion(ConversionPatternSet &patterns,
-                                 TypeConverter &typeConverter,
-                                 ClassTypeCache &classCache,
-                                 FunctionCache &funcCache) {
+static void
+populateOpConversion(ConversionPatternSet &patterns,
+                     TypeConverter &typeConverter, ClassTypeCache &classCache,
+                     FunctionCache &funcCache,
+                     const DenseMap<StringAttr, ArrayAttr> &externParams) {
+
+  patterns.add<InstanceOpConversion>(typeConverter, patterns.getContext(),
+                                     externParams);
 
   patterns.add<ClassDeclOpConversion>(typeConverter, patterns.getContext(),
                                       classCache);
@@ -4369,7 +4396,6 @@ static void populateOpConversion(ConversionPatternSet &patterns,
     // Patterns of structural operations.
     SVModuleOpConversion,
     SVModuleExternOpConversion,
-    InstanceOpConversion,
     ProcedureOpConversion,
     CoroutineOpConversion,
     CallCoroutineOpConversion,
@@ -4528,8 +4554,17 @@ void MooreToCorePass::runOnOperation() {
   ConversionTarget target(context);
   populateLegality(target, typeConverter);
 
+  // Snapshot concrete parameter bindings from `moore.module.extern` before
+  // `applyFullConversion` erases them so `InstanceOpConversion` can copy them
+  // onto the lowered `hw.instance` ops regardless of conversion order.
+  DenseMap<StringAttr, ArrayAttr> externParams;
+  for (auto externOp : module.getOps<SVModuleExternOp>())
+    if (ArrayAttr params = externOp.getParameters(); !params.empty())
+      externParams.try_emplace(externOp.getSymNameAttr(), params);
+
   ConversionPatternSet patterns(&context, typeConverter);
-  populateOpConversion(patterns, typeConverter, classCache, funcCache);
+  populateOpConversion(patterns, typeConverter, classCache, funcCache,
+                       externParams);
   mlir::cf::populateCFStructuralTypeConversionsAndLegality(typeConverter,
                                                            patterns, target);
 
