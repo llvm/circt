@@ -64,6 +64,7 @@ void circt::populateArcConversionPipeline(OpPassManager &pm,
     opts.convertToHW = true;
     pm.addNestedPass<hw::HWModuleOp>(sim::createSquashSimTriggered(opts));
   }
+  pm.nestAny().addPass(arc::createLowerContextOpsPass());
   pm.addPass(arc::createLowerProcessesPass());
   {
     ConvertToArcsPassOptions opts;
