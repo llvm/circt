@@ -71,3 +71,8 @@ func.func @varPackedStruct(%arg0: !sv.var<!hw.struct<a: i1, b: !hw.array<4xi2>>>
   return
 }
 
+// CHECK-LABEL: func @stringType(%arg0: !sv.string)
+func.func @stringType(%arg0: !sv.string) {
+  return
+}
+
