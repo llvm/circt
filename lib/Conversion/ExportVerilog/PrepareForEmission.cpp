@@ -1150,11 +1150,13 @@ static LogicalResult legalizeHWModule(Block &block,
             IndexedPartSelectInOutOp, IndexedPartSelectOp>(&op)) {
 
       // Check if the index expression is already a wire.
+      // Only nets are reused: the `keep` below must not land on a variable.
+      // Variables include registers, and `keep` on those blocks optimization.
       Value wireOp;
       Value readOp;
       if (auto maybeReadOp =
               op.getOperand(1).getDefiningOp<sv::ReadInOutOp>()) {
-        if (isa_and_nonnull<sv::WireOp, LogicOp, sv::VarOp>(
+        if (isa_and_nonnull<sv::WireOp>(
                 maybeReadOp.getInput().getDefiningOp())) {
           wireOp = maybeReadOp.getInput();
           readOp = maybeReadOp;
