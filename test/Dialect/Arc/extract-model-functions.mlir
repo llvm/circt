@@ -20,9 +20,9 @@
 
 // CHECK-LABEL: arc.model @Trivial
 // CHECK-SAME:    io !hw.modty<>
-// CHECK-SAME:    initializer @Trivial_initial
+// CHECK-SAME:    initial @Trivial_initial
 // CHECK-SAME:    eval @Trivial_eval
-// CHECK-SAME:    finalizer @Trivial_final
+// CHECK-SAME:    final @Trivial_final
 // CHECK-SAME:  {
 // CHECK-NEXT:  ^bb0(%arg0: !arc.storage):
 // CHECK-NEXT:  }

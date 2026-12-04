@@ -19,7 +19,7 @@ func.func private @Victim(!arc.storage)
 // expected-warning @below {{Existing model initializer 'Victim' will be overridden.}}
 // expected-warning @below {{Existing model finalizer 'Victim' will be overridden.}}
 // expected-warning @below {{Existing model eval function 'Victim' will be overridden.}}
-arc.model @ExistingFunctions io !hw.modty<> initializer @Victim eval @Victim finalizer @Victim {
+arc.model @ExistingFunctions io !hw.modty<> initial @Victim eval @Victim final @Victim {
 ^bb0(%arg0: !arc.storage):
   arc.initial {}
   arc.final {}
