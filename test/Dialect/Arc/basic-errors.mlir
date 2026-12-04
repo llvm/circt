@@ -450,6 +450,13 @@ arc.model @Foo io !hw.modty<> storageBytes 42 finalizer @Bar {
 
 // -----
 
+// expected-error @below {{eval function 'Bar' does not reference a valid function}}
+arc.model @Foo io !hw.modty<> storageBytes 42 eval @Bar {
+^bb0(%arg0: !arc.storage):
+}
+
+// -----
+
 // expected-error @below {{initializer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 initializer @Bar {
 ^bb0(%arg0: !arc.storage):
@@ -461,6 +468,15 @@ hw.module @Bar() {
 
 // expected-error @below {{finalizer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 finalizer @Bar {
+^bb0(%arg0: !arc.storage):
+}
+hw.module @Bar() {
+}
+
+// -----
+
+// expected-error @below {{eval function 'Bar' does not reference a valid function}}
+arc.model @Foo io !hw.modty<> storageBytes 42 eval @Bar {
 ^bb0(%arg0: !arc.storage):
 }
 hw.module @Bar() {
@@ -494,12 +510,45 @@ func.func @Bar(!arc.state<i1>) {
 
 // -----
 
+// expected-error @below {{eval function 'Bar' arguments must match arguments of model}}
+arc.model @Foo io !hw.modty<> storageBytes 42 eval @Bar {
+^bb0(%arg0: !arc.storage):
+}
+
+// expected-note @below {{eval function declared here:}}
+func.func @Bar(!arc.state<i1>) {
+^bb0(%arg0: !arc.state<i1>):
+  return
+}
+
+// -----
+
 // expected-error @below {{initializer 'Bar' must return nothing}}
 arc.model @Foo io !hw.modty<> storageBytes 42 initializer @Bar {
 ^bb0(%arg0: !arc.storage):
 }
 
 // expected-note @below {{initializer declared here:}}
+func.func private @Bar(!arc.storage) -> i32
+
+// -----
+
+// expected-error @below {{finalizer 'Bar' must return nothing}}
+arc.model @Foo io !hw.modty<> storageBytes 42 finalizer @Bar {
+^bb0(%arg0: !arc.storage):
+}
+
+// expected-note @below {{finalizer declared here:}}
+func.func private @Bar(!arc.storage) -> i32
+
+// -----
+
+// expected-error @below {{eval function 'Bar' must return nothing}}
+arc.model @Foo io !hw.modty<> storageBytes 42 eval @Bar {
+^bb0(%arg0: !arc.storage):
+}
+
+// expected-note @below {{eval function declared here:}}
 func.func private @Bar(!arc.storage) -> i32
 
 // -----

@@ -324,8 +324,9 @@ LogicalResult ModelOp::verify() {
 }
 
 LogicalResult ModelOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
-  auto fnAttrs = std::array{getInitialFnAttr(), getFinalFnAttr()};
-  auto nouns = std::array{"initializer", "finalizer"};
+  auto fnAttrs =
+      std::array{getInitialFnAttr(), getEvalFnAttr(), getFinalFnAttr()};
+  auto nouns = std::array{"initializer", "eval function", "finalizer"};
   for (auto [fnAttr, noun] : llvm::zip(fnAttrs, nouns)) {
     if (!fnAttr)
       continue;
@@ -335,14 +336,14 @@ LogicalResult ModelOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
       return emitOpError() << noun << " '" << fnAttr.getValue()
                            << "' does not reference a valid function";
     if (!llvm::equal(fn.getArgumentTypes(), getBody().getArgumentTypes())) {
-      auto diag = emitError() << noun << " '" << fnAttr.getValue()
-                              << "' arguments must match arguments of model";
+      auto diag = emitOpError() << noun << " '" << fnAttr.getValue()
+                                << "' arguments must match arguments of model";
       diag.attachNote(fn.getLoc()) << noun << " declared here:";
       return diag;
     }
     if (fn.getNumResults() != 0) {
-      auto diag = emitError() << noun << " '" << fnAttr.getValue()
-                              << "' must return nothing";
+      auto diag = emitOpError() << noun << " '" << fnAttr.getValue()
+                                << "' must return nothing";
       diag.attachNote(fn.getLoc()) << noun << " declared here:";
       return diag;
     }

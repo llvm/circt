@@ -1173,6 +1173,13 @@ def ModelOp : ArcOp<"model", [
   let description = [{
     A model with stratified clocks. The `io` optional attribute
     specifies the I/O of the module associated to this model.
+
+    Initially, the body contains the model's entire behavior. State allocation
+    assigns storage offsets to the state and memory allocations in the body.
+    Afterwards, the initial, eval, and final behavior of the model can be
+    extracted into separate functions, which are then referenced through the
+    `initializer`, `eval`, and `finalizer` attributes. Once extracted, the body
+    only describes the model's storage layout.
   }];
   let arguments = (ins
     SymbolNameAttr:$sym_name,
@@ -1180,6 +1187,7 @@ def ModelOp : ArcOp<"model", [
     TypeAttrOf<ModuleType>:$io,
     OptionalAttr<UI32Attr>:$storageBytes,
     OptionalAttr<FlatSymbolRefAttr>:$initialFn,
+    OptionalAttr<FlatSymbolRefAttr>:$evalFn,
     OptionalAttr<FlatSymbolRefAttr>:$finalFn,
     OptionalAttr<TraceTapArrayAttr>:$traceTaps);
   let regions = (region SizedRegion<1>:$body);
@@ -1188,6 +1196,7 @@ def ModelOp : ArcOp<"model", [
     $sym_name `io` $io
     (`storageBytes` $storageBytes^)?
     (`initializer` $initialFn^)?
+    (`eval` $evalFn^)?
     (`finalizer` $finalFn^)?
     (`traceTaps` $traceTaps^)?
     attr-dict-with-keyword $body

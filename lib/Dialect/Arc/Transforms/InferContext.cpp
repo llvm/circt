@@ -77,7 +77,7 @@ private:
   /// Walk the region and wire-in the inferred context.
   void updateRegion(Region *region, SymbolTableCollection &symbolTable);
 
-  /// Initial and final functions of models, which provide context
+  /// Initial, eval, and final functions of models, which provide context
   /// derived from their storage argument.
   llvm::SmallDenseSet<FunctionOpInterface> modelFunctionSet;
   /// Functions providing context.
@@ -115,7 +115,7 @@ void InferContextPass::updateRegion(Region *region,
         AsContextOp::create(rewriter, instantiateOp->getLoc(), instanceArg);
     LLVM_DEBUG(llvm::dbgs() << "Updating body of instance\n";);
   } else if (containingFn && modelFunctionSet.contains(containingFn)) {
-    // Model initial or final function: Context derived from the storage
+    // Model initial, eval, or final function: Context derived from the storage
     // argument.
     inferredContextVal = AsContextOp::create(rewriter, containingFn->getLoc(),
                                              region->getArgument(0));
@@ -277,9 +277,10 @@ void InferContextPass::runOnOperation() {
   needsContextSet.clear();
   callerGraph.clear();
 
-  // The initial and final functions of models provide a context.
+  // The initial, eval, and final functions of models provide a context.
   for (auto modelOp : moduleOp.getOps<ModelOp>())
-    for (auto fnSym : {modelOp.getInitialFnAttr(), modelOp.getFinalFnAttr()})
+    for (auto fnSym : {modelOp.getInitialFnAttr(), modelOp.getEvalFnAttr(),
+                       modelOp.getFinalFnAttr()})
       if (fnSym)
         if (auto fnOp =
                 symbolTable.lookupNearestSymbolFrom<FunctionOpInterface>(

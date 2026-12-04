@@ -181,15 +181,23 @@ def LowerArcsToFuncs : Pass<"arc-lower-arcs-to-funcs", "mlir::ModuleOp"> {
   let dependentDialects = ["mlir::func::FuncDialect", "mlir::LLVM::LLVMDialect"];
 }
 
-def ExtractInitialAndFinalFunctions
-    : Pass<"arc-extract-initial-and-final-functions", "mlir::ModuleOp"> {
-  let summary = "Extract the initial and final regions of models into functions";
+def ExtractModelFunctions
+    : Pass<"arc-extract-model-functions", "mlir::ModuleOp"> {
+  let summary = "Extract the initial, eval, and final functions of models";
   let description = [{
     Move the bodies of the `arc.initial` and `arc.final` ops of each model into
     separate functions and register them as the model's initializer and
-    finalizer. The functions take the same arguments as the model. Pure
-    operations outside of the regions are cloned into the functions; all other
-    values used by the regions must be arguments of the model.
+    finalizer. Pure operations outside of the regions are cloned into the
+    functions; all other values used by the regions must be arguments of the
+    model.
+
+    Afterwards, move all remaining operations of the model body into a separate
+    function and register it as the model's eval function. Only the operations
+    describing the model's storage layout, such as `arc.alloc_state` and
+    `arc.root_input`, remain in the model. These must not have any uses, which
+    is the case after state allocation.
+
+    All functions take the same arguments as the model.
   }];
   let dependentDialects = ["mlir::func::FuncDialect", "mlir::scf::SCFDialect"];
 }
