@@ -148,10 +148,10 @@ class SVHandleElementConstraint<string value, string handleElement>
                   handleElement, value, "sv::getHandleElementType($_self)">;
 
 //===----------------------------------------------------------------------===//
-// String type and related helpers.
+// String type
 //===----------------------------------------------------------------------===//
 
-def SVStringTypeImpl : SVType<"String"> {
+def SVStringType : SVType<"String"> {
   let summary = "SystemVerilog string data type";
   let description = [{
     The string data type is an ordered collection of characters. Variables of
@@ -160,15 +160,7 @@ def SVStringTypeImpl : SVType<"String"> {
     See SystemVerilog Spec 6.16.
   }];
   let mnemonic = "string";
-  let assemblyFormat = "";
 }
-
-// A handle to refer to circt::sv::StringType in ODS.
-def SVStringType :
-    DialectType<SVDialect,
-      CPred<"isa<circt::sv::StringType>($_self)">,
-      "a SV string", "::circt::sv::StringType">,
-    BuildableType<"::circt::sv::StringType::get($_builder.getContext())">;
 
 //===----------------------------------------------------------------------===//
 // UnpackedOpenArrayType type 
