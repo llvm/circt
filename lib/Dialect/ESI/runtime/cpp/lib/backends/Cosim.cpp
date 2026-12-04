@@ -648,25 +648,22 @@ private:
 
 // Store `n` bytes at `dst` the way a DMA write lands in a real host's memory:
 // a host reader polling the region sees each naturally aligned 64-bit word
-// change all at once, never a mix of old and new bytes. So every aligned
-// 8-byte word the write covers in full is stored with one atomic 64-bit store;
-// bytes of a word it covers only partly are stored individually.
+// change all at once, never a mix of old and new bytes. So a write to an
+// 8-byte aligned address is stored a 64-bit word at a time, each word with one
+// atomic store, and any short tail byte by byte. A write to an unaligned
+// address is stored byte by byte.
 static void storeToHostMem(uint8_t *dst, const uint8_t *src, size_t n) {
-  while (n > 0) {
-    if (reinterpret_cast<uintptr_t>(dst) % sizeof(uint64_t) == 0 &&
-        n >= sizeof(uint64_t)) {
+  size_t i = 0;
+  if (reinterpret_cast<uintptr_t>(dst) % sizeof(uint64_t) == 0) {
+    for (; i + sizeof(uint64_t) <= n; i += sizeof(uint64_t)) {
       uint64_t word;
-      std::memcpy(&word, src, sizeof(word));
-      std::atomic_ref<uint64_t>(*reinterpret_cast<uint64_t *>(dst))
+      std::memcpy(&word, src + i, sizeof(word));
+      std::atomic_ref<uint64_t>(*reinterpret_cast<uint64_t *>(dst + i))
           .store(word, std::memory_order_release);
-      dst += sizeof(uint64_t);
-      src += sizeof(uint64_t);
-      n -= sizeof(uint64_t);
-    } else {
-      *dst++ = *src++;
-      --n;
     }
   }
+  for (; i < n; ++i)
+    dst[i] = src[i];
 }
 
 // PCIe caps a single memory read request at the Max_Read_Request_Size, whose
