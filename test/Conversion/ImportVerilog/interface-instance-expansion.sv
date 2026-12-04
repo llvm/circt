@@ -38,9 +38,9 @@ module InterfaceProceduralAssign(input logic clk, output logic y);
 
   // CHECK: %[[INNER_CLK:.+]] = moore.net wire : <l1>
   // CHECK: %[[SAMPLED:.+]] = moore.variable : <l1>
-  // CHECK: moore.assign %[[INNER_CLK]], %[[CLK]] : ref<l1>
+  // CHECK: moore.assign %[[INNER_CLK]], %[[CLK]] : net<l1>
   // CHECK: moore.procedure always_comb {
-  // CHECK:   %[[CLK_READ:.+]] = moore.read %[[INNER_CLK]] : ref<l1>
+  // CHECK:   %[[CLK_READ:.+]] = moore.read %[[INNER_CLK]] : net<l1>
   // CHECK:   moore.blocking_assign %[[SAMPLED]], %[[CLK_READ]] : l1
   // CHECK:   moore.return
   // CHECK: }
