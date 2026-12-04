@@ -2873,6 +2873,67 @@ firrtl.module @SingleConnectInWhen(in %p1: !firrtl.uint<8>, in %p2: !firrtl.uint
   firrtl.matchingconnect %out, %w : !firrtl.uint<8>
 }
 
+// A wire which only drives an output port is replaced with the port.
+// CHECK-LABEL: firrtl.module @WireDrivingOutputPort
+firrtl.module @WireDrivingOutputPort(in %a: !firrtl.uint<1>, out %out: !firrtl.uint<1>, out %out2: !firrtl.uint<1>) {
+  // CHECK-NEXT: %[[NOT_A:.+]] = firrtl.not %a
+  // CHECK-NEXT: firrtl.matchingconnect %out, %[[NOT_A]]
+  // CHECK-NEXT: %[[NOT_OUT:.+]] = firrtl.not %out
+  // CHECK-NEXT: firrtl.matchingconnect %out2, %[[NOT_OUT]]
+  %w = firrtl.wire : !firrtl.uint<1>
+  firrtl.matchingconnect %out, %w : !firrtl.uint<1>
+  %0 = firrtl.not %a : (!firrtl.uint<1>) -> !firrtl.uint<1>
+  firrtl.matchingconnect %w, %0 : !firrtl.uint<1>
+  %1 = firrtl.not %w : (!firrtl.uint<1>) -> !firrtl.uint<1>
+  firrtl.matchingconnect %out2, %1 : !firrtl.uint<1>
+}
+
+firrtl.extmodule @WireDrivingInstancePortExt(in a: !firrtl.uint<1>)
+
+// A wire is not replaced with a port when the port has a symbol, when the port
+// is an instance input, or when the port has another driver.
+// CHECK-LABEL: firrtl.module @WireDrivingPortNegative
+firrtl.module @WireDrivingPortNegative(in %a: !firrtl.uint<1>, in %c: !firrtl.uint<1>, out %out: !firrtl.uint<1> sym @out, out %out2: !firrtl.uint<1>) {
+  %0 = firrtl.not %a : (!firrtl.uint<1>) -> !firrtl.uint<1>
+  // CHECK: %w = firrtl.wire
+  %w = firrtl.wire : !firrtl.uint<1>
+  firrtl.matchingconnect %out, %w : !firrtl.uint<1>
+  firrtl.matchingconnect %w, %0 : !firrtl.uint<1>
+  // CHECK: %w2 = firrtl.wire
+  %ext_a = firrtl.instance ext @WireDrivingInstancePortExt(in a: !firrtl.uint<1>)
+  %w2 = firrtl.wire : !firrtl.uint<1>
+  firrtl.matchingconnect %ext_a, %w2 : !firrtl.uint<1>
+  firrtl.matchingconnect %w2, %0 : !firrtl.uint<1>
+  // CHECK: %w3 = firrtl.wire
+  %w3 = firrtl.wire : !firrtl.uint<1>
+  firrtl.matchingconnect %out2, %w3 : !firrtl.uint<1>
+  firrtl.when %c : !firrtl.uint<1> {
+    firrtl.matchingconnect %out2, %a : !firrtl.uint<1>
+  }
+  firrtl.matchingconnect %w3, %0 : !firrtl.uint<1>
+}
+
+// Constants and ports are forwarded through output ports to their readers.
+// CHECK-LABEL: firrtl.module @ForwardThroughOutputPort
+firrtl.module @ForwardThroughOutputPort(in %a: !firrtl.uint<1>, out %out: !firrtl.uint<1>, out %out2: !firrtl.uint<1>, out %out3: !firrtl.uint<1>, out %out4: !firrtl.uint<1>) {
+  // CHECK: firrtl.matchingconnect %out2, %c1_ui1
+  // CHECK: firrtl.matchingconnect %out4, %a
+  %c1_ui1 = firrtl.constant 1 : !firrtl.uint<1>
+  firrtl.matchingconnect %out, %c1_ui1 : !firrtl.uint<1>
+  firrtl.matchingconnect %out2, %out : !firrtl.uint<1>
+  firrtl.matchingconnect %out3, %a : !firrtl.uint<1>
+  firrtl.matchingconnect %out4, %out3 : !firrtl.uint<1>
+}
+
+// Readers of an output port with a symbol are not forwarded.
+// CHECK-LABEL: firrtl.module @ForwardThroughOutputPortNegative
+firrtl.module @ForwardThroughOutputPortNegative(out %out: !firrtl.uint<1> sym @out, out %out2: !firrtl.uint<1>) {
+  // CHECK: firrtl.matchingconnect %out2, %out
+  %c1_ui1 = firrtl.constant 1 : !firrtl.uint<1>
+  firrtl.matchingconnect %out, %c1_ui1 : !firrtl.uint<1>
+  firrtl.matchingconnect %out2, %out : !firrtl.uint<1>
+}
+
 // CHECK-LABEL: firrtl.module @constReg
 firrtl.module @constReg2(in %clock: !firrtl.clock,
               in %en: !firrtl.uint<1>, out %out: !firrtl.uint<1>) {
@@ -2996,7 +3057,7 @@ firrtl.module @MergeBundle(out %o:!firrtl.bundle<valid: uint<1>, ready: uint<1>>
   firrtl.matchingconnect %a1, %i : !firrtl.uint<1>
   firrtl.matchingconnect %o, %a : !firrtl.bundle<valid: uint<1>, ready: uint<1>>
   // CHECK: %0 = firrtl.bundlecreate %i, %i
-  // CHECK-NEXT: firrtl.matchingconnect %a, %0
+  // CHECK-NEXT: firrtl.matchingconnect %o, %0
 }
 
 // Check that we can create vectors directly
@@ -3011,7 +3072,7 @@ firrtl.module @MergeVector(out %o:!firrtl.vector<uint<1>, 3>, in %i:!firrtl.uint
   firrtl.matchingconnect %a2, %i : !firrtl.uint<1>
   firrtl.matchingconnect %o, %a : !firrtl.vector<uint<1>, 3>
   // CHECK: %0 = firrtl.vectorcreate %i, %i, %i
-  // CHECK-NEXT: firrtl.matchingconnect %a, %0
+  // CHECK-NEXT: firrtl.matchingconnect %o, %0
 }
 
 // Check that we can create vectors directly
@@ -3036,9 +3097,7 @@ firrtl.module @MergeAgg(out %o: !firrtl.vector<bundle<valid: uint<1>, ready: uin
   firrtl.matchingconnect %a21, %c : !firrtl.uint<1>
   firrtl.matchingconnect %o, %a :  !firrtl.vector<bundle<valid: uint<1>, ready: uint<1>>, 3>
 // CHECK: [0 : ui1, 0 : ui1], [0 : ui1, 0 : ui1], [0 : ui1, 0 : ui1]] : !firrtl.vector<bundle<valid: uint<1>, ready: uint<1>>, 3>
-// CHECK-NEXT: %a = firrtl.wire   : !firrtl.vector<bundle<valid: uint<1>, ready: uint<1>>, 3>
-// CHECK-NEXT: firrtl.matchingconnect %o, %a : !firrtl.vector<bundle<valid: uint<1>, ready: uint<1>>, 3>
-// CHECK-NEXT: firrtl.matchingconnect %a, %0 : !firrtl.vector<bundle<valid: uint<1>, ready: uint<1>>, 3>
+// CHECK-NEXT: firrtl.matchingconnect %o, %0 : !firrtl.vector<bundle<valid: uint<1>, ready: uint<1>>, 3>
 }
 
 // Don't collect connections in a when block.

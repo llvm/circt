@@ -2334,62 +2334,78 @@ MatchingConnectOp firrtl::getSingleConnectUserOf(Value value) {
   return connect;
 }
 
-// Forward simple values through wire's and reg's.
+// Return true if a wire or reg can be removed by forwarding through it.
+static bool isRemovableDecl(Operation *decl) {
+  return !hasDontTouch(decl) && AnnotationSet(decl).empty() &&
+         hasDroppableName(decl) && !cast<Forceable>(decl).isForceable();
+}
+
+// If a wire, reg, or output port is driven by a single connect from a constant
+// or a module port, make its readers read that value directly.  Wires and regs
+// are then removed.  Output ports are kept, since they are part of the
+// module's interface.
 static LogicalResult canonicalizeSingleSetConnect(MatchingConnectOp op,
                                                   PatternRewriter &rewriter) {
-  // While we can do this for nearly all wires, we currently limit it to simple
-  // things.
-  Operation *connectedDecl = op.getDest().getDefiningOp();
-  if (!connectedDecl)
-    return failure();
+  auto dest = op.getDest();
+  auto replacement = op.getSrc();
+  auto cnst = replacement.getDefiningOp<ConstantOp>();
 
-  // Only support wire and reg for now.
-  if (!isa<WireOp>(connectedDecl) && !isa<RegOp>(connectedDecl))
+  // Bail out if:
+  //   - The destination is not a wire, reg, or module output port.  This could
+  //     be done for nearly all declarations, but is limited to simple ones.
+  //   - The wire or reg cannot be removed.  Its name, annotations, or ability
+  //     to be forced must be kept.
+  //   - A reg is not driven by a constant.  Readers of a reg see the value from
+  //     the previous cycle, so reading the source directly would drop that
+  //     delay.  A constant is the same every cycle.
+  //   - A reg is driven by a constant that differs from its `initial` value.
+  //     The reg holds `initial` until the first clock edge, so readers would
+  //     see a different value at time zero.
+  //   - The output port has a symbol or is marked dont-touch.  Its value may be
+  //     observed or changed from outside the module, so its readers must keep
+  //     reading it.
+  Operation *connectedDecl = dest.getDefiningOp();
+  if (connectedDecl) {
+    if (!isa<WireOp, RegOp>(connectedDecl) || !isRemovableDecl(connectedDecl))
+      return failure();
+    if (auto reg = dyn_cast<RegOp>(connectedDecl))
+      if (!cnst || !preservesInitial(reg.getInitialAttr(), cnst.getValue()))
+        return failure();
+  } else if (!isa<FModuleOp>(dest.getParentBlock()->getParentOp()) ||
+             hasDontTouch(dest)) {
     return failure();
-  if (hasDontTouch(connectedDecl) || !AnnotationSet(connectedDecl).empty() ||
-      !hasDroppableName(connectedDecl) ||
-      cast<Forceable>(connectedDecl).isForceable())
-    return failure();
+  }
 
   // Only forward if the types exactly match and there is one connect.
-  if (getSingleConnectUserOf(op.getDest()) != op)
+  if (getSingleConnectUserOf(dest) != op)
     return failure();
 
   // Only forward if there is more than one use
-  if (connectedDecl->hasOneUse())
+  if (dest.hasOneUse())
     return failure();
 
-  // Only do this if the connectee and the declaration are in the same block.
-  auto *declBlock = connectedDecl->getBlock();
-  auto *srcValueOp = op.getSrc().getDefiningOp();
-  if (!srcValueOp) {
-    // Ports are ok for wires but not registers.
-    if (!isa<WireOp>(connectedDecl))
-      return failure();
-
-  } else {
-    // Constants/invalids in the same block are ok to forward, even through
-    // reg's since the clocking doesn't matter for constants.
-    auto cnst = dyn_cast<ConstantOp>(srcValueOp);
-    if (!cnst)
-      return failure();
-    if (srcValueOp->getBlock() != declBlock)
-      return failure();
-    // A register with a time-zero `initial` value only reaches the constant on
-    // the first edge; until then it holds `initial`.  Forwarding the constant
-    // would change its value at time zero, so bail unless the two agree.
-    if (auto reg = dyn_cast<RegOp>(connectedDecl))
-      if (!preservesInitial(reg.getInitialAttr(), cnst.getValue()))
-        return failure();
-  }
+  // The source must be a module port (other than the destination itself) or a
+  // constant in the same block as the destination.
+  auto *declBlock = dest.getParentBlock();
+  if (cnst ? cnst->getBlock() != declBlock
+           : !isa<BlockArgument>(replacement) || replacement == dest)
+    return failure();
 
   // Ok, we know we are doing the transformation.
 
-  auto replacement = op.getSrc();
   // This will be replaced with the constant source.  First, make sure the
   // constant dominates all users.
-  if (srcValueOp && srcValueOp != &declBlock->front())
-    srcValueOp->moveBefore(&declBlock->front());
+  if (cnst && cnst != &declBlock->front())
+    rewriter.moveOpBefore(cnst, &declBlock->front());
+
+  // An output port cannot be removed.  Replace its readers, but keep the
+  // connect that drives it.
+  if (!connectedDecl) {
+    rewriter.replaceUsesWithIf(dest, replacement, [&](OpOperand &use) {
+      return use.getOwner() != op;
+    });
+    return success();
+  }
 
   // Replace all things *using* the decl with the constant/port, and
   // remove the declaration.
@@ -2397,6 +2413,33 @@ static LogicalResult canonicalizeSingleSetConnect(MatchingConnectOp op,
 
   // Remove the connect
   rewriter.eraseOp(op);
+  return success();
+}
+
+// Replace a wire with the output port that it drives:
+//   port <= w; w <= x; use(w)  ->  port <= x; use(port)
+// The port must not be dont-touch, since readers move to the port.
+static LogicalResult canonicalizeWireDrivingPort(MatchingConnectOp op,
+                                                 PatternRewriter &rewriter) {
+  auto port = dyn_cast<BlockArgument>(op.getDest());
+  if (!port || !isa<FModuleOp>(port.getOwner()->getParentOp()) ||
+      hasDontTouch(port) || getSingleConnectUserOf(port) != op)
+    return failure();
+
+  // The source must be a wire that can be removed.
+  auto wire = op.getSrc().getDefiningOp<WireOp>();
+  if (!wire || !isRemovableDecl(wire))
+    return failure();
+
+  // The wire must have one driver.
+  auto writer = getSingleConnectUserOf(wire.getResult());
+  if (!writer)
+    return failure();
+
+  rewriter.eraseOp(op);
+  rewriter.modifyOpInPlace(writer,
+                           [&]() { writer.getDestMutable().assign(port); });
+  rewriter.replaceOp(wire, port);
   return success();
 }
 
@@ -2411,8 +2454,13 @@ LogicalResult MatchingConnectOp::canonicalize(MatchingConnectOp op,
   // TODO: Canonicalize towards explicit extensions and flips here.
 
   // If there is a simple value connected to a foldable decl like a wire or reg,
-  // see if we can eliminate the decl.
+  // see if we can eliminate the decl.  If it is connected to an output port,
+  // forward it to the port's readers.
   if (succeeded(canonicalizeSingleSetConnect(op, rewriter)))
+    return success();
+
+  // If a wire only drives an output port, replace the wire with the port.
+  if (succeeded(canonicalizeWireDrivingPort(op, rewriter)))
     return success();
   return failure();
 }
