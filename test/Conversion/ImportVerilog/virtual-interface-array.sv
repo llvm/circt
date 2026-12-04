@@ -19,10 +19,10 @@ endinterface
 // CHECK-SAME: data:
 // CHECK: [[OUT0_CLK:%.*]] = moore.net wire : <l1>
 // CHECK: [[CLK0_READ:%.*]] = moore.read %clk0 : ref<l1>
-// CHECK: moore.assign [[OUT0_CLK]], [[CLK0_READ]] : ref<l1>
+// CHECK: moore.assign [[OUT0_CLK]], [[CLK0_READ]] : net<l1>
 // CHECK: [[OUT1_CLK:%.*]] = moore.net wire : <l1>
 // CHECK: [[CLK1_READ:%.*]] = moore.read %clk1 : ref<l1>
-// CHECK: moore.assign [[OUT1_CLK]], [[CLK1_READ]] : ref<l1>
+// CHECK: moore.assign [[OUT1_CLK]], [[CLK1_READ]] : net<l1>
 module top;
   logic clk0, clk1;
   output_if out0(clk0);
