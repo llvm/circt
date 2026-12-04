@@ -657,7 +657,9 @@ public:
     return lhs->upperBound;
   }
 
-  void dumpConstraints(llvm::raw_ostream &os);
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+  LLVM_DUMP_METHOD void dumpConstraints(llvm::raw_ostream &os);
+#endif
   LogicalResult solve();
 
   using ContextInfo = DenseMap<Expr *, llvm::SmallSetVector<FieldRef, 1>>;
@@ -716,7 +718,8 @@ private:
 } // namespace
 
 /// Print all constraints in the solver to an output stream.
-void ConstraintSolver::dumpConstraints(llvm::raw_ostream &os) {
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+LLVM_DUMP_METHOD void ConstraintSolver::dumpConstraints(llvm::raw_ostream &os) {
   for (auto *v : varExprs) {
     if (v->constraint)
       os << "- " << *v << " >= " << *v->constraint << "\n";
@@ -724,6 +727,7 @@ void ConstraintSolver::dumpConstraints(llvm::raw_ostream &os) {
       os << "- " << *v << " unconstrained\n";
   }
 }
+#endif
 
 #ifndef NDEBUG
 inline llvm::raw_ostream &operator<<(llvm::raw_ostream &os, const LinIneq &l) {
