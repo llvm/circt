@@ -279,11 +279,6 @@ static llvm::cl::opt<bool> noGenerateDriver(
     llvm::cl::desc("Don't emit a simulation driver function for each model"),
     llvm::cl::init(false), llvm::cl::cat(mainCategory));
 
-static llvm::cl::opt<bool>
-    noRuntime("no-runtime",
-              llvm::cl::desc("Don't emit calls to the runtime library"),
-              llvm::cl::init(false), llvm::cl::cat(mainCategory));
-
 static llvm::cl::opt<bool> noJitRuntime(
     "no-jit-runtime",
     llvm::cl::desc("Don't bind the statically linked JIT Runtime Library"),
@@ -523,7 +518,6 @@ static LogicalResult processBuffer(
   if (!untilReached(UntilLLVMLowering)) {
     ArcToLLVMOptions opts;
     opts.noGenerateDriver = noGenerateDriver;
-    opts.noRuntime = noRuntime;
     std::string runtimeArgs;
     if (!jitVcdFile.empty()) {
       runtimeArgs += "vcd";
