@@ -430,37 +430,23 @@ struct ReplaceOpWithInputPattern : public OpConversionPattern<OpTy> {
 
 namespace {
 
-struct ModelInfoMap {
-  size_t numStateBytes;
-  llvm::DenseMap<StringRef, StateInfo> states;
-  mlir::FlatSymbolRefAttr initialFnSymbol;
-  mlir::FlatSymbolRefAttr evalFnSymbol;
-  mlir::FlatSymbolRefAttr finalFnSymbol;
-};
+/// The states of a model, by name.
+using ModelStates = llvm::DenseMap<StringRef, StateInfo>;
 
 template <typename OpTy>
 struct ModelAwarePattern : public OpConversionPattern<OpTy> {
   ModelAwarePattern(const TypeConverter &typeConverter, MLIRContext *context,
-                    llvm::DenseMap<StringRef, ModelInfoMap> &modelInfo)
+                    llvm::DenseMap<StringRef, ModelStates> &modelInfo)
       : OpConversionPattern<OpTy>(typeConverter, context),
         modelInfo(modelInfo) {}
 
 protected:
-  /// Returns the info for the model behind an instance, or null if there is
+  /// Returns the states of the model behind an instance, or null if there is
   /// none, for example because the instance refers to a non-Arc module.
-  const ModelInfoMap *lookupModel(Value instance) const {
+  const ModelStates *lookupModel(Value instance) const {
     auto it = modelInfo.find(
         cast<SimModelInstanceType>(instance.getType()).getModel().getValue());
     return it == modelInfo.end() ? nullptr : &it->second;
-  }
-
-  /// Call one of a model's initial, eval, or final functions on the given
-  /// instance. Does nothing if the function symbol is null.
-  static void createModelFnCall(OpBuilder &builder, Location loc,
-                                FlatSymbolRefAttr fnSymbol, Value instance) {
-    if (fnSymbol)
-      LLVM::CallOp::create(builder, loc, TypeRange{}, fnSymbol,
-                           ValueRange{instance});
   }
 
   Value createPtrToPortState(ConversionPatternRewriter &rewriter, Location loc,
@@ -471,11 +457,11 @@ protected:
                                LLVM::GEPArg(port.offset));
   }
 
-  llvm::DenseMap<StringRef, ModelInfoMap> &modelInfo;
+  llvm::DenseMap<StringRef, ModelStates> &modelInfo;
 };
 
-/// Lowers SimInstantiateOp to a malloc and memset call. This pattern will
-/// mutate the global module.
+/// Lowers `arc.sim.instantiate` to calls of the runtime library, which
+/// allocates the instance and runs it through its lifecycle.
 struct SimInstantiateOpLowering
     : public ModelAwarePattern<arc::SimInstantiateOp> {
   using ModelAwarePattern::ModelAwarePattern;
@@ -483,111 +469,63 @@ struct SimInstantiateOpLowering
   LogicalResult
   matchAndRewrite(arc::SimInstantiateOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    auto *model = lookupModel(op.getBody().getArgument(0));
-    if (!model)
+    if (!lookupModel(op.getBody().getArgument(0)))
       return rewriter.notifyMatchFailure(op, "model info not found");
-
-    bool useRuntime = op.getRuntimeModel().has_value();
-
-    ModuleOp moduleOp = op->getParentOfType<ModuleOp>();
-    if (!moduleOp)
-      return failure();
+    if (!op.getRuntimeModel())
+      return rewriter.notifyMatchFailure(op, "requires a runtime model");
 
     ConversionPatternRewriter::InsertionGuard guard(rewriter);
-
-    // FIXME: like the rest of MLIR, this assumes sizeof(intptr_t) ==
-    // sizeof(size_t) on the target architecture.
-    Type convertedIndex = typeConverter->convertType(rewriter.getIndexType());
     Location loc = op.getLoc();
-    Value allocated;
+    auto ptrTy = LLVM::LLVMPointerType::get(getContext());
 
-    if (useRuntime) {
-      // The instance is using the runtime library
-      auto ptrTy = LLVM::LLVMPointerType::get(getContext());
+    // If present, materialize the runtime argument string on the stack.
+    Value runtimeArgs;
+    if (op.getRuntimeArgs().has_value()) {
+      SmallVector<int8_t> argStringVec(op.getRuntimeArgsAttr().begin(),
+                                       op.getRuntimeArgsAttr().end());
+      argStringVec.push_back('\0');
+      auto strAttr = mlir::DenseElementsAttr::get(
+          mlir::RankedTensorType::get({(int64_t)argStringVec.size()},
+                                      rewriter.getI8Type()),
+          llvm::ArrayRef(argStringVec));
 
-      Value runtimeArgs;
-      // If present, materialize the runtime argument string on the stack
-      if (op.getRuntimeArgs().has_value()) {
-        SmallVector<int8_t> argStringVec(op.getRuntimeArgsAttr().begin(),
-                                         op.getRuntimeArgsAttr().end());
-        argStringVec.push_back('\0');
-        auto strAttr = mlir::DenseElementsAttr::get(
-            mlir::RankedTensorType::get({(int64_t)argStringVec.size()},
-                                        rewriter.getI8Type()),
-            llvm::ArrayRef(argStringVec));
-
-        auto arrayCst = LLVM::ConstantOp::create(
-            rewriter, loc,
-            LLVM::LLVMArrayType::get(rewriter.getI8Type(), argStringVec.size()),
-            strAttr);
-        auto cst1 = LLVM::ConstantOp::create(rewriter, loc,
-                                             rewriter.getI32IntegerAttr(1));
-        runtimeArgs = LLVM::AllocaOp::create(rewriter, loc, ptrTy,
-                                             arrayCst.getType(), cst1);
-        LLVM::LifetimeStartOp::create(rewriter, loc, runtimeArgs);
-        LLVM::StoreOp::create(rewriter, loc, arrayCst, runtimeArgs);
-      } else {
-        runtimeArgs = LLVM::ZeroOp::create(rewriter, loc, ptrTy).getResult();
-      }
-      // Call the state allocation function
-      auto rtModelPtr = LLVM::AddressOfOp::create(rewriter, loc, ptrTy,
-                                                  op.getRuntimeModelAttr())
-                            .getResult();
-      allocated =
-          LLVM::CallOp::create(rewriter, loc, {ptrTy},
-                               runtime::APICallbacks::symNameAllocInstance,
-                               {rtModelPtr, runtimeArgs})
-              .getResult();
-
-      if (op.getRuntimeArgs().has_value())
-        LLVM::LifetimeEndOp::create(rewriter, loc, runtimeArgs);
-
+      auto arrayCst = LLVM::ConstantOp::create(
+          rewriter, loc,
+          LLVM::LLVMArrayType::get(rewriter.getI8Type(), argStringVec.size()),
+          strAttr);
+      auto cst1 = LLVM::ConstantOp::create(rewriter, loc,
+                                           rewriter.getI32IntegerAttr(1));
+      runtimeArgs = LLVM::AllocaOp::create(rewriter, loc, ptrTy,
+                                           arrayCst.getType(), cst1);
+      LLVM::LifetimeStartOp::create(rewriter, loc, runtimeArgs);
+      LLVM::StoreOp::create(rewriter, loc, arrayCst, runtimeArgs);
     } else {
-      // The instance is not using the runtime library
-      FailureOr<LLVM::LLVMFuncOp> mallocFunc =
-          LLVM::lookupOrCreateMallocFn(rewriter, moduleOp, convertedIndex);
-      if (failed(mallocFunc))
-        return mallocFunc;
-
-      Value numStateBytes = LLVM::ConstantOp::create(
-          rewriter, loc, convertedIndex, model->numStateBytes);
-      allocated = LLVM::CallOp::create(rewriter, loc, mallocFunc.value(),
-                                       ValueRange{numStateBytes})
-                      .getResult();
-      Value zero =
-          LLVM::ConstantOp::create(rewriter, loc, rewriter.getI8Type(), 0);
-      LLVM::MemsetOp::create(rewriter, loc, allocated, zero, numStateBytes,
-                             false);
+      runtimeArgs = LLVM::ZeroOp::create(rewriter, loc, ptrTy).getResult();
     }
 
-    // Run the instance through its lifecycle. With the runtime library, the
-    // runtime calls the model's initial and final functions. Without it, we
-    // call the model functions directly.
-    if (useRuntime)
-      LLVM::CallOp::create(rewriter, loc, TypeRange{},
-                           runtime::APICallbacks::symNameInitialize,
-                           {allocated});
-    else
-      createModelFnCall(rewriter, loc, model->initialFnSymbol, allocated);
+    // Allocate the instance.
+    auto rtModelPtr = LLVM::AddressOfOp::create(rewriter, loc, ptrTy,
+                                                op.getRuntimeModelAttr())
+                          .getResult();
+    Value allocated =
+        LLVM::CallOp::create(rewriter, loc, {ptrTy},
+                             runtime::APICallbacks::symNameAllocInstance,
+                             {rtModelPtr, runtimeArgs})
+            .getResult();
+    if (op.getRuntimeArgs().has_value())
+      LLVM::LifetimeEndOp::create(rewriter, loc, runtimeArgs);
 
+    // Run the instance through its lifecycle. The runtime calls the model's
+    // initial and final functions.
+    LLVM::CallOp::create(rewriter, loc, TypeRange{},
+                         runtime::APICallbacks::symNameInitialize, {allocated});
     rewriter.inlineBlockBefore(&adaptor.getBody().getBlocks().front(), op,
                                {allocated});
-
-    if (useRuntime) {
-      LLVM::CallOp::create(rewriter, loc, TypeRange{},
-                           runtime::APICallbacks::symNameFinalize, {allocated});
-      LLVM::CallOp::create(rewriter, loc, TypeRange{},
-                           runtime::APICallbacks::symNameDeleteInstance,
-                           {allocated});
-    } else {
-      createModelFnCall(rewriter, loc, model->finalFnSymbol, allocated);
-      FailureOr<LLVM::LLVMFuncOp> freeFunc =
-          LLVM::lookupOrCreateFreeFn(rewriter, moduleOp);
-      if (failed(freeFunc))
-        return freeFunc;
-      LLVM::CallOp::create(rewriter, loc, freeFunc.value(),
-                           ValueRange{allocated});
-    }
+    LLVM::CallOp::create(rewriter, loc, TypeRange{},
+                         runtime::APICallbacks::symNameFinalize, {allocated});
+    LLVM::CallOp::create(rewriter, loc, TypeRange{},
+                         runtime::APICallbacks::symNameDeleteInstance,
+                         {allocated});
 
     rewriter.eraseOp(op);
     return success();
@@ -600,12 +538,12 @@ struct SimSetInputOpLowering : public ModelAwarePattern<arc::SimSetInputOp> {
   LogicalResult
   matchAndRewrite(arc::SimSetInputOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    auto *model = lookupModel(op.getInstance());
-    if (!model)
+    auto *states = lookupModel(op.getInstance());
+    if (!states)
       return rewriter.notifyMatchFailure(op, "model info not found");
 
-    auto portIt = model->states.find(op.getInput());
-    if (portIt == model->states.end()) {
+    auto portIt = states->find(op.getInput());
+    if (portIt == states->end()) {
       // If the port is not found in the state, it means the model does not
       // actually use it. Thus this operation is a no-op.
       rewriter.eraseOp(op);
@@ -628,15 +566,15 @@ struct SimGetPortOpLowering : public ModelAwarePattern<arc::SimGetPortOp> {
   LogicalResult
   matchAndRewrite(arc::SimGetPortOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    auto *model = lookupModel(op.getInstance());
-    if (!model)
+    auto *states = lookupModel(op.getInstance());
+    if (!states)
       return rewriter.notifyMatchFailure(op, "model info not found");
 
     auto type = typeConverter->convertType(op.getValue().getType());
     if (!type)
       return failure();
-    auto portIt = model->states.find(op.getPort());
-    if (portIt == model->states.end()) {
+    auto portIt = states->find(op.getPort());
+    if (portIt == states->end()) {
       // If the port is not found in the state, it means the model does not
       // actually set it. Thus this operation returns 0.
       rewriter.replaceOpWithNewOp<LLVM::ConstantOp>(op, type, 0);
@@ -652,35 +590,16 @@ struct SimGetPortOpLowering : public ModelAwarePattern<arc::SimGetPortOp> {
   }
 };
 
-/// Lowers `arc.sim.step` to a call of the runtime's eval function for
-/// instances driven by the runtime library. Otherwise lowers to a direct call
-/// of the model's eval function.
-struct SimStepOpLowering : public ModelAwarePattern<arc::SimStepOp> {
-  SimStepOpLowering(const TypeConverter &typeConverter, MLIRContext *context,
-                    llvm::DenseMap<StringRef, ModelInfoMap> &modelInfo,
-                    const DenseMap<Operation *, bool> &usesRuntime)
-      : ModelAwarePattern(typeConverter, context, modelInfo),
-        usesRuntime(usesRuntime) {}
+/// Lowers `arc.sim.step` to a call of the runtime's eval function.
+struct SimStepOpLowering : public OpConversionPattern<arc::SimStepOp> {
+  using OpConversionPattern::OpConversionPattern;
 
   LogicalResult
   matchAndRewrite(arc::SimStepOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    auto it = usesRuntime.find(op);
-    if (it == usesRuntime.end())
-      return rewriter.notifyMatchFailure(
-          op, "instance not defined by `arc.sim.instantiate`");
-
-    if (it->second) {
-      LLVM::CallOp::create(rewriter, op.getLoc(), TypeRange{},
-                           runtime::APICallbacks::symNameEval,
-                           {adaptor.getInstance()});
-    } else {
-      auto *model = lookupModel(op.getInstance());
-      if (!model || !model->evalFnSymbol)
-        return rewriter.notifyMatchFailure(op, "model has no eval function");
-      createModelFnCall(rewriter, op.getLoc(), model->evalFnSymbol,
-                        adaptor.getInstance());
-    }
+    LLVM::CallOp::create(rewriter, op.getLoc(), TypeRange{},
+                         runtime::APICallbacks::symNameEval,
+                         {adaptor.getInstance()});
 
     if (adaptor.getTimePostIncrement()) {
       // Increment time after step
@@ -697,9 +616,6 @@ struct SimStepOpLowering : public ModelAwarePattern<arc::SimStepOp> {
     rewriter.eraseOp(op);
     return success();
   }
-
-  /// Whether the runtime library drives the instance of each step.
-  const DenseMap<Operation *, bool> &usesRuntime;
 };
 
 // Stores the simulation time (i64 femtoseconds) to byte offset 0 in the
@@ -1968,32 +1884,17 @@ void LowerArcToLLVMPass::runOnOperation() {
       converter, &getContext(), runtime::APICallbacks::symNameGetStderrStream);
 
   auto &modelInfo = getAnalysis<ModelInfoAnalysis>();
-  llvm::DenseMap<StringRef, ModelInfoMap> modelMap(modelInfo.infoMap.size());
+  llvm::DenseMap<StringRef, ModelStates> modelMap(modelInfo.infoMap.size());
   for (auto &[_, modelInfo] : modelInfo.infoMap) {
-    llvm::DenseMap<StringRef, StateInfo> states(modelInfo.states.size());
+    ModelStates states(modelInfo.states.size());
     for (StateInfo &stateInfo : modelInfo.states)
       states.insert({stateInfo.name, stateInfo});
-    modelMap.insert({modelInfo.name,
-                     ModelInfoMap{modelInfo.numStateBytes, std::move(states),
-                                  modelInfo.initialFnSym, modelInfo.evalFnSym,
-                                  modelInfo.finalFnSym}});
+    modelMap.insert({modelInfo.name, std::move(states)});
   }
 
   patterns.add<SimInstantiateOpLowering, SimSetInputOpLowering,
                SimGetPortOpLowering>(converter, &getContext(), modelMap);
-
-  // Record for each step whether its instance is driven by the runtime
-  // library. This has to happen upfront, since the instance ops are lowered
-  // before the steps in their body.
-  DenseMap<Operation *, bool> usesRuntime;
-  getOperation().walk([&](SimInstantiateOp op) {
-    bool hasRuntime = op.getRuntimeModel().has_value();
-    for (auto *user : op.getBody().getArgument(0).getUsers())
-      if (isa<SimStepOp>(user))
-        usesRuntime[user] = hasRuntime;
-  });
-  patterns.add<SimStepOpLowering>(converter, &getContext(), modelMap,
-                                  usesRuntime);
+  patterns.add<SimStepOpLowering>(converter, &getContext());
 
   // Apply the conversion.
   ConversionConfig config;

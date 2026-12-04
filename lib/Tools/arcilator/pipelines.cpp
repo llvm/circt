@@ -154,12 +154,10 @@ void circt::populateArcToLLVMPipeline(OpPassManager &pm,
     options.allowPartialConversion = false;
     pm.addPass(hw::createHWConvertBitcasts(options));
   }
-  if (!options.noRuntime) {
-    InsertRuntimeOptions opts;
-    opts.extraArgs = options.extraRuntimeArgs;
-    opts.traceFileName = options.traceFileName;
-    pm.addPass(createInsertRuntime(opts));
-  }
+  InsertRuntimeOptions runtimeOpts;
+  runtimeOpts.extraArgs = options.extraRuntimeArgs;
+  runtimeOpts.traceFileName = options.traceFileName;
+  pm.addPass(createInsertRuntime(runtimeOpts));
   if (options.bufferizeArrays) {
     pm.addPass(createLowerArrays());
   }
