@@ -59,7 +59,7 @@ def NetType : SVType<"Net"> {
   let description = [{
     Represents a SystemVerilog net data object handle (e.g. a structural wire).
 
-    See SystemVerilog Spec 6.5, 6.6, and 6.7
+    See SystemVerilog Spec 6.5, 6.6, and 6.7.
 
   }];
   let mnemonic = "net";
@@ -100,7 +100,7 @@ def VarType : SVType<"Var"> {
   let description = [{
     Represents a SystemVerilog variable data object handle (e.g., an assignable storage location).
 
-    See SystemVerilog Spec 6.5 and 6.8
+    See SystemVerilog Spec 6.5 and 6.8.
   }];
   let mnemonic = "var";
   let parameters = (ins "::mlir::Type":$elementType);
