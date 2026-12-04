@@ -610,6 +610,7 @@ ParseResult SimInstantiateOp::parse(OpAsmParser &parser,
     return failure();
 
   result.addRegion(std::move(body));
+  result.addTypes(parser.getBuilder().getI64Type());
   return success();
 }
 

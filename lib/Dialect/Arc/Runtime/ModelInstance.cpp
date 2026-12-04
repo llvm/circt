@@ -12,6 +12,7 @@
 
 #include "circt/Dialect/Arc/Runtime/ModelInstance.h"
 
+#include "circt/Dialect/Arc/ArcConstants.h"
 #include "circt/Dialect/Arc/Runtime/Internal.h"
 #include "circt/Dialect/Arc/Runtime/TraceTaps.h"
 #include "circt/Dialect/Arc/Runtime/VCDTraceEncoder.h"
@@ -122,12 +123,22 @@ ModelInstance::getTraceFilePath(const std::string &suffix) {
   return workDir / std::filesystem::path(saneName);
 }
 
-void ModelInstance::initialize() {
-  if (phase != Phase::Allocated)
+// The model's `arc.terminate` ops set a termination flag in the model state.
+// Since the flag may be overwritten by later terminations, we pick it up after
+// every model function call to keep the status of the first termination.
+void ModelInstance::callModelFn(ArcModelFunction fn) {
+  if (!fn)
     return;
+  fn(state->modelState);
+  if (status == 0)
+    status = state->modelState[kTerminateFlagOffset];
+}
+
+uint64_t ModelInstance::initialize() {
+  if (phase != Phase::Allocated)
+    return status;
   phase = Phase::Initialized;
-  if (auto fn = modelInfo->initialFn)
-    fn(state->modelState);
+  callModelFn(modelInfo->initialFn);
   if (traceEncoder)
     traceEncoder->run(state);
 
@@ -136,6 +147,7 @@ void ModelInstance::initialize() {
               << "Instance with ID " << instanceID << " initialized"
               << std::endl;
   }
+  return status;
 }
 
 void ModelInstance::checkInitialized(const char *action) const {
@@ -147,30 +159,33 @@ void ModelInstance::checkInitialized(const char *action) const {
         (std::string("Instance ") + action + " after finalization").c_str());
 }
 
-void ModelInstance::eval() {
+uint64_t ModelInstance::eval() {
   checkInitialized("evaluated");
+  if (status != 0)
+    return status;
   ++stepCounter;
   if (traceEncoder)
     traceEncoder->step(state);
-  if (auto fn = modelInfo->evalFn)
-    fn(state->modelState);
+  callModelFn(modelInfo->evalFn);
+  return status;
 }
 
-void ModelInstance::finalize() {
+uint64_t ModelInstance::finalize() {
   if (phase == Phase::Allocated)
     impl::fatalError("Instance finalized before initialization");
   if (phase == Phase::Finalized)
-    return;
+    return status;
   phase = Phase::Finalized;
-  if (auto fn = modelInfo->finalFn)
-    fn(state->modelState);
+  callModelFn(modelInfo->finalFn);
   if (traceEncoder)
     traceEncoder->finish(state);
 
   if (verbose) {
     std::cout << "[ArcRuntime] "
-              << "Instance with ID " << instanceID << " finalized" << std::endl;
+              << "Instance with ID " << instanceID << " finalized with status "
+              << status << std::endl;
   }
+  return status;
 }
 
 uint64_t *ModelInstance::swapTraceBuffer() {

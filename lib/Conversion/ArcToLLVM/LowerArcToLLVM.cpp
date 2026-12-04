@@ -516,18 +516,21 @@ struct SimInstantiateOpLowering
       LLVM::LifetimeEndOp::create(rewriter, loc, runtimeArgs);
 
     // Run the instance through its lifecycle. The runtime calls the model's
-    // initial and final functions.
-    LLVM::CallOp::create(rewriter, loc, TypeRange{},
+    // initial and final functions and reports the termination status.
+    auto i64Ty = rewriter.getI64Type();
+    LLVM::CallOp::create(rewriter, loc, {i64Ty},
                          runtime::APICallbacks::symNameInitialize, {allocated});
     rewriter.inlineBlockBefore(&adaptor.getBody().getBlocks().front(), op,
                                {allocated});
-    LLVM::CallOp::create(rewriter, loc, TypeRange{},
-                         runtime::APICallbacks::symNameFinalize, {allocated});
+    auto status = LLVM::CallOp::create(rewriter, loc, {i64Ty},
+                                       runtime::APICallbacks::symNameFinalize,
+                                       {allocated})
+                      .getResult();
     LLVM::CallOp::create(rewriter, loc, TypeRange{},
                          runtime::APICallbacks::symNameDeleteInstance,
                          {allocated});
 
-    rewriter.eraseOp(op);
+    rewriter.replaceOp(op, status);
     return success();
   }
 };
@@ -597,9 +600,11 @@ struct SimStepOpLowering : public OpConversionPattern<arc::SimStepOp> {
   LogicalResult
   matchAndRewrite(arc::SimStepOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    LLVM::CallOp::create(rewriter, op.getLoc(), TypeRange{},
-                         runtime::APICallbacks::symNameEval,
-                         {adaptor.getInstance()});
+    auto status =
+        LLVM::CallOp::create(rewriter, op.getLoc(), {rewriter.getI64Type()},
+                             runtime::APICallbacks::symNameEval,
+                             {adaptor.getInstance()})
+            .getResult();
 
     if (adaptor.getTimePostIncrement()) {
       // Increment time after step
@@ -613,7 +618,7 @@ struct SimStepOpLowering : public OpConversionPattern<arc::SimStepOp> {
                                 newTime);
     }
 
-    rewriter.eraseOp(op);
+    rewriter.replaceOp(op, status);
     return success();
   }
 };

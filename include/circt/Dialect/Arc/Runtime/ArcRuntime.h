@@ -66,19 +66,21 @@ ARC_RUNTIME_EXPORT void arcRuntimeDeleteInstance(struct ArcState *instance);
 /// Run the model's initial procedures and start tracing.
 ///
 /// Must be called once before the first `arcRuntimeEval`. Further calls have
-/// no effect.
-ARC_RUNTIME_EXPORT void arcRuntimeInitialize(struct ArcState *instance);
+/// no effect. Returns the instance's termination status.
+ARC_RUNTIME_EXPORT uint64_t arcRuntimeInitialize(struct ArcState *instance);
 
 /// Evaluate one step of the model.
 ///
 /// Must be called after `arcRuntimeInitialize` and before
-/// `arcRuntimeFinalize`.
-ARC_RUNTIME_EXPORT void arcRuntimeEval(struct ArcState *instance);
+/// `arcRuntimeFinalize`. Does nothing if the simulation has already been
+/// terminated. Returns the instance's termination status.
+ARC_RUNTIME_EXPORT uint64_t arcRuntimeEval(struct ArcState *instance);
 
 /// Run the model's final procedures and finish tracing.
 ///
 /// Must be called after `arcRuntimeInitialize`. Further calls have no effect.
-ARC_RUNTIME_EXPORT void arcRuntimeFinalize(struct ArcState *instance);
+/// Returns the instance's termination status.
+ARC_RUNTIME_EXPORT uint64_t arcRuntimeFinalize(struct ArcState *instance);
 
 /// Return the API version of the runtime library.
 ARC_RUNTIME_EXPORT uint64_t arcRuntimeGetAPIVersion();

@@ -30,9 +30,9 @@ struct APICallbacks {
   uint8_t *(*fnAllocInstance)(const ArcRuntimeModelInfo *model,
                               const char *args);
   void (*fnDeleteInstance)(uint8_t *simState);
-  void (*fnInitialize)(uint8_t *simState);
-  void (*fnEval)(uint8_t *simState);
-  void (*fnFinalize)(uint8_t *simState);
+  uint64_t (*fnInitialize)(uint8_t *simState);
+  uint64_t (*fnEval)(uint8_t *simState);
+  uint64_t (*fnFinalize)(uint8_t *simState);
   void (*fnFormat)(const FmtDescriptor *fmt, ...);
   void (*fnFormatToStream)(uint8_t *stream, const FmtDescriptor *fmt, ...);
   uint8_t *(*fnGetStdoutStream)();

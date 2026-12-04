@@ -4,20 +4,20 @@ arc.model @Foo io !hw.modty<> storageBytes 16 {
 ^bb0(%arg0: !arc.storage):
 }
 
-func.func @InstantiateWithoutRuntime() {
+func.func @InstantiateWithoutRuntime() -> i64 {
   // expected-error @below {{failed to legalize operation 'arc.sim.instantiate'}}
-  arc.sim.instantiate @Foo as %model {
+  %0 = arc.sim.instantiate @Foo as %model {
   }
-  return
+  return %0 : i64
 }
 
 // -----
 
-func.func @InstantiateNonArcModel() {
+func.func @InstantiateNonArcModel() -> i64 {
   // expected-error @below {{failed to legalize operation 'arc.sim.instantiate'}}
-  arc.sim.instantiate @Foo as %model {
+  %0 = arc.sim.instantiate @Foo as %model {
   }
-  return
+  return %0 : i64
 }
 
 hw.module @Foo() {}
