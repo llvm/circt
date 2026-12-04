@@ -333,11 +333,71 @@ hw.module @Sampled(in %in: i1) {
 }
 
 // CHECK-LABEL: @Issue7563
-// CHECK-NEXT: %r = sv.var : !sv.var<i8>
-// CHECK-NEXT: sv.var_assign %r, %in : i8
 // CHECK-NEXT: hw.output
 hw.module @Issue7563(in %in: i8) {
   %r = sv.var : !sv.var<i8>
   sv.var_assign %r, %in : i8
   hw.output
+}
+
+// CHECK-LABEL: hw.module @DeadVar
+// CHECK-NEXT:    hw.output
+hw.module @DeadVar(in %in: i8) {
+  %unused = sv.var : !sv.var<i8>
+  %init = sv.var init %in : !sv.var<i8>
+  sv.initial {
+    %temp = sv.var : !sv.var<i8>
+  }
+  hw.output
+}
+
+// CHECK-LABEL: hw.module @LiveVar
+hw.module @LiveVar(in %clock: i1, in %in: i8, out out: i8) {
+  // CHECK-NEXT: %attr = sv.var {sv.attributes = [#sv.attribute<"keep">]}
+  // CHECK-NEXT: sv.var_assign %attr, %in
+  %attr = sv.var {sv.attributes = [#sv.attribute<"keep">]} : !sv.var<i8>
+  sv.var_assign %attr, %in : i8
+
+  // CHECK-NEXT: %sym = sv.var sym @sym
+  // CHECK-NEXT: sv.var_assign %sym, %in
+  %sym = sv.var sym @sym : !sv.var<i8>
+  sv.var_assign %sym, %in : i8
+
+  // CHECK-NEXT: %assignAttr = sv.var
+  // CHECK-NEXT: sv.var_assign %assignAttr, %in {sv.attributes = [#sv.attribute<"keep">]}
+  %assignAttr = sv.var : !sv.var<i8>
+  sv.var_assign %assignAttr, %in {sv.attributes = [#sv.attribute<"keep">]} : i8
+
+  // CHECK-NEXT: %read = sv.var
+  // CHECK-NEXT: sv.var_assign %read, %in
+  // CHECK-NEXT: [[READ:%.+]] = sv.read_inout %read
+  %read = sv.var : !sv.var<i8>
+  sv.var_assign %read, %in : i8
+  %0 = sv.read_inout %read : !sv.var<i8>
+
+  // CHECK-NEXT: %proc = sv.var
+  // CHECK-NEXT: sv.always posedge %clock {
+  // CHECK-NEXT:   sv.passign %proc, %in
+  // CHECK-NEXT: }
+  %proc = sv.var : !sv.var<i8>
+  sv.always posedge %clock {
+    sv.passign %proc, %in : !sv.var<i8>, i8
+  }
+
+  // CHECK-NEXT: %forced = sv.var
+  // CHECK-NEXT: sv.initial {
+  // CHECK-NEXT:   sv.force %forced, %in
+  // CHECK-NEXT: }
+  %forced = sv.var : !sv.var<i8>
+  sv.initial {
+    sv.force %forced, %in : !sv.var<i8>, i8
+  }
+
+  // CHECK-NEXT: %verbatim = sv.var
+  // CHECK-NEXT: sv.verbatim "{{[{][{]0[}][}]}}"(%verbatim)
+  %verbatim = sv.var : !sv.var<i8>
+  sv.verbatim "{{0}}" (%verbatim) : !sv.var<i8>
+
+  // CHECK-NEXT: hw.output [[READ]]
+  hw.output %0 : i8
 }
