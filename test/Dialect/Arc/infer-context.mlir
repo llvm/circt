@@ -248,6 +248,6 @@ func.func private @FnModelHelper() {
   return
 }
 
-arc.model @FnModel io !hw.modty<> finalizer @FnModel_final {
+arc.model @FnModel io !hw.modty<> final @FnModel_final {
 ^bb0(%arg0: !arc.storage):
 }

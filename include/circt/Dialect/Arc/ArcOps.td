@@ -1178,7 +1178,7 @@ def ModelOp : ArcOp<"model", [
     assigns storage offsets to the state and memory allocations in the body.
     Afterwards, the initial, eval, and final behavior of the model can be
     extracted into separate functions, which are then referenced through the
-    `initializer`, `eval`, and `finalizer` attributes. Once extracted, the body
+    `initial`, `eval`, and `final` attributes. Once extracted, the body
     only describes the model's storage layout.
   }];
   let arguments = (ins
@@ -1195,9 +1195,9 @@ def ModelOp : ArcOp<"model", [
   let assemblyFormat = [{
     $sym_name `io` $io
     (`storageBytes` $storageBytes^)?
-    (`initializer` $initialFn^)?
+    (`initial` $initialFn^)?
     (`eval` $evalFn^)?
-    (`finalizer` $finalFn^)?
+    (`final` $finalFn^)?
     (`traceTaps` $traceTaps^)?
     attr-dict-with-keyword $body
   }];
