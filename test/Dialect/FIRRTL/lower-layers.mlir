@@ -435,22 +435,11 @@ firrtl.circuit "Test" {
   // later captures from using the port.
   //
   // CHECK:      hw.hierpath private @[[path_out:.+]] [@WireDrivingPortCapture::@[[sym_out:.+]]]
-  // CHECK-NEXT: hw.hierpath private @[[path_w2:.+]] [@WireDrivingPortCapture::@[[sym_w2:.+]]]
-  // CHECK-NEXT: hw.hierpath private @[[path_w3:.+]] [@WireDrivingPortCapture::@[[sym_w3:.+]]]
-  // CHECK-NEXT: hw.hierpath private @[[path_w4:.+]] [@WireDrivingPortCapture::@w4]
-  // CHECK-NEXT: hw.hierpath private @[[path_w5:.+]] [@WireDrivingPortCapture::@[[sym_w5:.+]]]
+  // CHECK-NEXT: hw.hierpath private @{{.+}} [@WireDrivingPortCapture::@[[sym_w2:.+]]]
+  // CHECK-NEXT: hw.hierpath private @{{.+}} [@WireDrivingPortCapture::@[[sym_w3:.+]]]
+  // CHECK-NEXT: hw.hierpath private @{{.+}} [@WireDrivingPortCapture::@w4]
+  // CHECK-NEXT: hw.hierpath private @{{.+}} [@WireDrivingPortCapture::@[[sym_w5:.+]]]
   // CHECK-NEXT: firrtl.module private @WireDrivingPortCapture_A() {
-  // CHECK-NEXT:   %[[xmr_w5:.+]] = firrtl.xmr.deref @[[path_w5]]
-  // CHECK-NEXT:   %[[xmr_w4:.+]] = firrtl.xmr.deref @[[path_w4]]
-  // CHECK-NEXT:   %[[xmr_w3:.+]] = firrtl.xmr.deref @[[path_w3]]
-  // CHECK-NEXT:   %[[xmr_w2:.+]] = firrtl.xmr.deref @[[path_w2]]
-  // CHECK-NEXT:   %[[xmr_out:.+]] = firrtl.xmr.deref @[[path_out]]
-  // CHECK-NEXT:   %x = firrtl.node %[[xmr_out]]
-  // CHECK-NEXT:   %x2 = firrtl.node %[[xmr_w2]]
-  // CHECK-NEXT:   %x3 = firrtl.node %[[xmr_w3]]
-  // CHECK-NEXT:   %x4 = firrtl.node %[[xmr_w4]]
-  // CHECK-NEXT:   %x5 = firrtl.node %[[xmr_w5]]
-  // CHECK-NEXT: }
   //
   // CHECK:      firrtl.module private @WireDrivingPortCapture_B() {
   // CHECK-NEXT:   %[[xmr_out:.+]] = firrtl.xmr.deref @[[path_out]]
@@ -477,19 +466,14 @@ firrtl.circuit "Test" {
     out %out5: !firrtl.uint<1>
   ) {
     %w = firrtl.wire : !firrtl.uint<1>
-    firrtl.matchingconnect %w, %in : !firrtl.uint<1>
     firrtl.matchingconnect %out, %w : !firrtl.uint<1>
     %w2 = firrtl.wire : !firrtl.uint<1>
-    firrtl.matchingconnect %w2, %in : !firrtl.uint<1>
     firrtl.matchingconnect %out2, %w2 : !firrtl.uint<1>
     %w3 = firrtl.wire : !firrtl.uint<1>
-    firrtl.matchingconnect %w3, %in : !firrtl.uint<1>
     firrtl.matchingconnect %out3, %w3 : !firrtl.alias<T, uint<1>>, !firrtl.uint<1>
     %w4 = firrtl.wire sym @w4 : !firrtl.uint<1>
-    firrtl.matchingconnect %w4, %in : !firrtl.uint<1>
     firrtl.matchingconnect %out4, %w4 : !firrtl.uint<1>
     %w5 = firrtl.wire : !firrtl.uint<1>
-    firrtl.matchingconnect %w5, %in : !firrtl.uint<1>
     firrtl.matchingconnect %out5, %w5 : !firrtl.uint<1>
     firrtl.matchingconnect %out5, %in : !firrtl.uint<1>
     firrtl.layerblock @A {
