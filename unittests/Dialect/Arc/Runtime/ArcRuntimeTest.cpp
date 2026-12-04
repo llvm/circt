@@ -221,6 +221,7 @@ enum FakeModelByte : unsigned {
   kTerminateInInitial,
   kTerminateInEvalAt,
   kTerminateInFinal,
+  kLastEvalTime,
   kFakeModelStateBytes,
 };
 
@@ -243,6 +244,22 @@ static void fakeInitial(uint8_t *modelState) {
 static void fakeEval(uint8_t *modelState) {
   if (++modelState[kNumEval] == modelState[kTerminateInEvalAt])
     fakeTerminate(modelState, kEvalStatus);
+}
+
+/// Returns the 64-bit word at the given byte offset into the model state.
+static uint64_t &word(uint8_t *modelState, unsigned offset) {
+  return *reinterpret_cast<uint64_t *>(modelState + offset);
+}
+
+// Behaves like a model that schedules a wakeup 10 time units after each
+// evaluation, and goes quiescent after its fifth evaluation. Records the time
+// of the last evaluation.
+static void fakeTickingEval(uint8_t *modelState) {
+  uint64_t time = word(modelState, circt::arc::kTimeOffset);
+  modelState[kLastEvalTime] = time;
+  word(modelState, circt::arc::kNextWakeupOffset) =
+      modelState[kNumEval] < 4 ? time + 10 : UINT64_MAX;
+  fakeEval(modelState);
 }
 
 static void fakeFinal(uint8_t *modelState) {
@@ -339,6 +356,50 @@ TEST(ArcRuntimeTest, TerminateInEval) {
   arcRuntimeDeleteInstance(other);
 }
 
+// Run evaluates the model at each scheduled wakeup until it goes quiescent.
+TEST(ArcRuntimeTest, RunUntilQuiescent) {
+  auto model = getFakeModel();
+  model.evalFn = fakeTickingEval;
+  ArcState *state = arcRuntimeAllocateInstance(&model, nullptr);
+  uint8_t *s = state->modelState;
+  word(s, circt::arc::kNextWakeupOffset) = 5;
+
+  EXPECT_EQ(arcRuntimeInitialize(state), 0u);
+  EXPECT_EQ(arcRuntimeRun(state), 0u);
+  EXPECT_EQ(s[kNumEval], 5);
+  EXPECT_EQ(s[kLastEvalTime], 45);
+  EXPECT_EQ(word(s, circt::arc::kTimeOffset), 45u);
+
+  // A quiescent model is not evaluated again.
+  EXPECT_EQ(arcRuntimeRun(state), 0u);
+  EXPECT_EQ(s[kNumEval], 5);
+
+  EXPECT_EQ(arcRuntimeFinalize(state), 0u);
+  arcRuntimeDeleteInstance(state);
+}
+
+// A termination ends the run after the current evaluation.
+TEST(ArcRuntimeTest, TerminateInRun) {
+  auto model = getFakeModel();
+  model.evalFn = fakeTickingEval;
+  ArcState *state = arcRuntimeAllocateInstance(&model, nullptr);
+  uint8_t *s = state->modelState;
+  s[kTerminateInEvalAt] = 3;
+
+  EXPECT_EQ(arcRuntimeInitialize(state), 0u);
+  EXPECT_EQ(arcRuntimeRun(state), kEvalStatus);
+  EXPECT_EQ(s[kNumEval], 3);
+  EXPECT_EQ(s[kLastEvalTime], 20);
+
+  // A terminated instance no longer evaluates.
+  EXPECT_EQ(arcRuntimeRun(state), kEvalStatus);
+  EXPECT_EQ(arcRuntimeEval(state), kEvalStatus);
+  EXPECT_EQ(s[kNumEval], 3);
+
+  EXPECT_EQ(arcRuntimeFinalize(state), kEvalStatus);
+  arcRuntimeDeleteInstance(state);
+}
+
 TEST(ArcRuntimeTest, TerminateInInitial) {
   auto model = getFakeModel();
   ArcState *state = arcRuntimeAllocateInstance(&model, nullptr);
@@ -349,6 +410,7 @@ TEST(ArcRuntimeTest, TerminateInInitial) {
   EXPECT_EQ(arcRuntimeInitialize(state), kStatusA);
   EXPECT_EQ(s[kNumInitial], 1);
   EXPECT_EQ(arcRuntimeEval(state), kStatusA);
+  EXPECT_EQ(arcRuntimeRun(state), kStatusA);
   EXPECT_EQ(s[kNumEval], 0);
   EXPECT_EQ(arcRuntimeFinalize(state), kStatusA);
   EXPECT_EQ(s[kNumFinal], 1);
@@ -406,6 +468,23 @@ TEST(ArcRuntimeTest, TerminateInIRLifecycle) {
   api.fnDeleteInstance(s);
 }
 
+TEST(ArcRuntimeTest, TerminateInIRRun) {
+  auto &api = circt::arc::runtime::getArcRuntimeAPICallbacks();
+  auto model = getFakeModel();
+  model.evalFn = fakeTickingEval;
+  uint8_t *s = api.fnAllocInstance(&model, nullptr);
+  s[kTerminateInEvalAt] = 2;
+
+  EXPECT_EQ(api.fnInitialize(s), 0u);
+  EXPECT_EQ(api.fnRun(s), kEvalStatus);
+  EXPECT_EQ(api.fnRun(s), kEvalStatus);
+  EXPECT_EQ(api.fnFinalize(s), kEvalStatus);
+  EXPECT_EQ(s[kNumEval], 2);
+  EXPECT_EQ(s[kNumFinal], 1);
+
+  api.fnDeleteInstance(s);
+}
+
 // All model functions are optional.
 TEST(ArcRuntimeTest, NoModelFunctions) {
   auto model = getFakeModel();
@@ -415,6 +494,7 @@ TEST(ArcRuntimeTest, NoModelFunctions) {
   ArcState *state = arcRuntimeAllocateInstance(&model, nullptr);
   arcRuntimeInitialize(state);
   arcRuntimeEval(state);
+  arcRuntimeRun(state);
   arcRuntimeFinalize(state);
   arcRuntimeDeleteInstance(state);
 }
@@ -423,6 +503,7 @@ TEST(ArcRuntimeTest, DieOnEvalBeforeInitialize) {
   auto model = getFakeModel();
   ArcState *state = arcRuntimeAllocateInstance(&model, nullptr);
   EXPECT_DEATH(arcRuntimeEval(state), "");
+  EXPECT_DEATH(arcRuntimeRun(state), "");
   EXPECT_DEATH(arcRuntimeFinalize(state), "");
   arcRuntimeDeleteInstance(state);
 }
@@ -433,6 +514,7 @@ TEST(ArcRuntimeTest, DieOnEvalAfterFinalize) {
   arcRuntimeInitialize(state);
   arcRuntimeFinalize(state);
   EXPECT_DEATH(arcRuntimeEval(state), "");
+  EXPECT_DEATH(arcRuntimeRun(state), "");
   arcRuntimeDeleteInstance(state);
 }
 

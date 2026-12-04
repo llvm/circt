@@ -5,6 +5,7 @@
 // CHECK-DAG: llvm.func @arcRuntimeIR_deleteInstance(!llvm.ptr)
 // CHECK-DAG: llvm.func @arcRuntimeIR_initialize(!llvm.ptr {llvm.noalias, llvm.nocapture, llvm.nofree}) -> i64
 // CHECK-DAG: llvm.func @arcRuntimeIR_eval(!llvm.ptr {llvm.noalias, llvm.nocapture, llvm.nofree}) -> i64
+// CHECK-DAG: llvm.func @arcRuntimeIR_run(!llvm.ptr {llvm.noalias, llvm.nocapture, llvm.nofree}) -> i64
 // CHECK-DAG: llvm.func @arcRuntimeIR_finalize(!llvm.ptr {llvm.noalias, llvm.nocapture, llvm.nofree}) -> i64
 // CHECK-DAG: arc.runtime.model @arcRuntimeModel_counter "counter" numStateBytes 4 initial @counter_initial eval @counter_eval final @counter_final{{$}}
 

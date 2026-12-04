@@ -85,6 +85,9 @@ ARC_IR_EXPORT uint64_t arcRuntimeIR_initialize(uint8_t *modelState);
 /// Evaluate one step of the model. See `arcRuntimeEval`.
 ARC_IR_EXPORT uint64_t arcRuntimeIR_eval(uint8_t *modelState);
 
+/// Run the model until it terminates or goes quiescent. See `arcRuntimeRun`.
+ARC_IR_EXPORT uint64_t arcRuntimeIR_run(uint8_t *modelState);
+
 /// Run the model's final procedures. See `arcRuntimeFinalize`.
 ARC_IR_EXPORT uint64_t arcRuntimeIR_finalize(uint8_t *modelState);
 

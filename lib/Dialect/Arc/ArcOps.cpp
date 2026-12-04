@@ -726,6 +726,15 @@ LogicalResult SimStepOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
 }
 
 //===----------------------------------------------------------------------===//
+// SimRunOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult SimRunOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  auto modelName = getInstance().getType().getModel().getAttr();
+  return success(getSupportedModuleOp(symbolTable, getOperation(), modelName));
+}
+
+//===----------------------------------------------------------------------===//
 // SimSetTimeOp
 //===----------------------------------------------------------------------===//
 

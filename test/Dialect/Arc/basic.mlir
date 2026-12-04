@@ -297,6 +297,16 @@ func.func @with_attr() {
   return
 }
 
+// CHECK-LABEL: func.func @run
+func.func @run() -> i64 {
+  // CHECK: [[STATUS:%.+]] = arc.sim.instantiate @sim_test as [[INST:%.+]] {
+  // CHECK-NEXT: arc.sim.run [[INST]] : !arc.sim.instance<@sim_test>
+  %0 = arc.sim.instantiate @sim_test as %model {
+    %1 = arc.sim.run %model : !arc.sim.instance<@sim_test>
+  }
+  return %0 : i64
+}
+
 // CHECK-LABEL: arc.runtime.model @rtFooModel "FooModel" numStateBytes 123 eval @FooEval{{$}}
 arc.runtime.model @rtFooModel "FooModel" numStateBytes 123 eval @FooEval
 // CHECK-LABEL: arc.runtime.model @rtFooModel2 "FooModel" numStateBytes 123 initial @FooInitial eval @FooEval final @FooFinal{{$}}

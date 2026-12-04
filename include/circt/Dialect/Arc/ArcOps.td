@@ -1139,6 +1139,36 @@ def SimStepOp : ArcOp<"sim.step",
   ];
 }
 
+def SimRunOp : ArcOp<"sim.run", [
+  MemoryEffects<[MemRead, MemWrite]>,
+  DeclareOpInterfaceMethods<SymbolUserOpInterface>
+]> {
+  let summary = "Runs the simulation until it terminates or goes quiescent";
+  let description = [{
+    Repeatedly advances the instance's simulation time to the model's next
+    scheduled wakeup and evaluates one step of the simulation, until the
+    simulation is terminated or the model schedules no further wakeup.
+
+    The result is the instance's termination status after the run: zero if the
+    simulation went quiescent without terminating, and the non-zero status of
+    the termination otherwise. Does nothing if the simulation has already been
+    terminated.
+
+    Example:
+
+    ```mlir
+    arc.sim.instantiate @Foo as %instance {
+      %status = arc.sim.run %instance : !arc.sim.instance<@Foo>
+    }
+    ```
+  }];
+  let arguments = (ins SimModelInstance:$instance);
+  let results = (outs I64:$status);
+  let assemblyFormat = [{
+    $instance attr-dict `:` qualified(type($instance))
+  }];
+}
+
 def SimEmitValueOp : ArcOp<"sim.emit"> {
   let summary = "Sends a value to the simulation driver";
   let description = [{

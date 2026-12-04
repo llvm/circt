@@ -623,6 +623,20 @@ struct SimStepOpLowering : public OpConversionPattern<arc::SimStepOp> {
   }
 };
 
+/// Lowers `arc.sim.run` to a call of the runtime's run function.
+struct SimRunOpLowering : public OpConversionPattern<arc::SimRunOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(arc::SimRunOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const final {
+    rewriter.replaceOpWithNewOp<LLVM::CallOp>(
+        op, TypeRange{rewriter.getI64Type()}, runtime::APICallbacks::symNameRun,
+        ValueRange{adaptor.getInstance()});
+    return success();
+  }
+};
+
 // Stores the simulation time (i64 femtoseconds) to byte offset 0 in the
 // model instance's state storage.
 struct SimSetTimeOpLowering : public OpConversionPattern<arc::SimSetTimeOp> {
@@ -1899,7 +1913,7 @@ void LowerArcToLLVMPass::runOnOperation() {
 
   patterns.add<SimInstantiateOpLowering, SimSetInputOpLowering,
                SimGetPortOpLowering>(converter, &getContext(), modelMap);
-  patterns.add<SimStepOpLowering>(converter, &getContext());
+  patterns.add<SimStepOpLowering, SimRunOpLowering>(converter, &getContext());
 
   // Apply the conversion.
   ConversionConfig config;

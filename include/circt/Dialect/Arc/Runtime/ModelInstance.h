@@ -46,6 +46,9 @@ public:
   uint64_t initialize();
   /// Run the model's eval function. See `arcRuntimeEval`.
   uint64_t eval();
+  /// Run the model's eval function at each scheduled wakeup until the
+  /// simulation terminates or goes quiescent. See `arcRuntimeRun`.
+  uint64_t run();
   /// Run the model's final function. See `arcRuntimeFinalize`.
   uint64_t finalize();
   /// Hand the full trace buffer to the encoder and return an empty one.
@@ -60,6 +63,8 @@ private:
   /// Call one of the model's functions and record the termination it
   /// requested, if any.
   void callModelFn(ArcModelFunction fn);
+  /// Record a step in the trace and call the model's eval function.
+  void evalStep();
   /// Abort with an error mentioning `action` unless the instance has been
   /// initialized and not yet finalized.
   void checkInitialized(const char *action) const;
