@@ -413,6 +413,41 @@ struct ModuleVisitor : public BaseVisitor {
         continue;
       }
 
+      // Create storage for ports and add a continuous assignment of the value
+      // given for the port
+      Value storage;
+      if (port->internalSymbol &&
+          (port->direction == slang::ast::ArgumentDirection::In ||
+           port->direction == slang::ast::ArgumentDirection::Out))
+        storage = lowering->expandedMembers.lookup(port->internalSymbol);
+      if (storage) {
+        auto portLoc = context.convertLocation(port->location);
+        if (port->direction == slang::ast::ArgumentDirection::In) {
+          auto nestedType =
+              cast<moore::RefType>(storage.getType()).getNestedType();
+          Value value = context.convertRvalueExpression(*expr, nestedType);
+          if (!value)
+            return failure();
+          moore::ContinuousAssignOp::create(builder, portLoc, storage, value);
+        } else {
+          if (const auto *assign =
+                  expr->as_if<slang::ast::AssignmentExpression>())
+            expr = &assign->left();
+          Value lvalue = context.convertLvalueExpression(*expr);
+          if (!lvalue)
+            return failure();
+          Value value = moore::ReadOp::create(builder, portLoc, storage);
+          auto dstType = cast<moore::RefType>(lvalue.getType()).getNestedType();
+          // TODO: This should honor signedness in the conversion.
+          value = context.materializeConversion(dstType, value, false, portLoc);
+          if (!value)
+            return failure();
+          moore::ContinuousAssignOp::create(builder, portLoc, lvalue, value);
+        }
+        recordMember(*port, storage);
+        continue;
+      }
+
       Value lvalue = context.convertLvalueExpression(*expr);
       if (!lvalue)
         return failure();
