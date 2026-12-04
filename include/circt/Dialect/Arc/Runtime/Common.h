@@ -24,10 +24,14 @@
 #endif
 
 /// Version of the combined public and internal API.
-#define ARC_RUNTIME_API_VERSION UINT64_C(1)
+#define ARC_RUNTIME_API_VERSION UINT64_C(2)
 
 /// Magic number used to assert the presence of an `ArcState` struct.
 #define ARC_RUNTIME_MAGIC UINT32_C(0xAC1BB1CA)
+
+/// Signature of the model's initial, eval, and final functions.
+// NOLINTNEXTLINE(modernize-use-using): This header must remain valid C.
+typedef void (*ArcModelFunction)(uint8_t *modelState);
 
 #pragma pack(push, 1)
 
@@ -76,6 +80,12 @@ struct ArcRuntimeModelInfo {
   const char *modelName;
   /// Signal tracing information. NULL iff the model is not trace instrumented.
   struct ArcModelTraceInfo *traceInfo;
+  /// Function executing the model's initial procedures. May be NULL.
+  ArcModelFunction initialFn;
+  /// Function evaluating one step of the model. May be NULL.
+  ArcModelFunction evalFn;
+  /// Function executing the model's final procedures. May be NULL.
+  ArcModelFunction finalFn;
 };
 
 #pragma pack(pop)

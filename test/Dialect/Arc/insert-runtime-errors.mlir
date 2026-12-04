@@ -1,6 +1,6 @@
 // RUN: circt-opt %s --arc-insert-runtime --verify-diagnostics
 
-hw.module @hwMod(in %foo: i1) {}
-
-// expected-error @+1 {{does not refer to a known Arc model.}}
-arc.sim.instantiate @hwMod as %model {}
+// expected-error @below {{has no eval function; run model function extraction first}}
+arc.model @Foo io !hw.modty<> storageBytes 0 {
+^bb0(%arg0: !arc.storage):
+}

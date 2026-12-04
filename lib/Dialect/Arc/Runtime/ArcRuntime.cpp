@@ -69,12 +69,14 @@ void arcRuntimeDeleteInstance(ArcState *instance) {
 
 uint64_t arcRuntimeGetAPIVersion() { return ARC_RUNTIME_API_VERSION; }
 
-void arcRuntimeOnEval(ArcState *instance) {
-  getModelInstance(instance)->onEval(instance);
+void arcRuntimeInitialize(ArcState *instance) {
+  getModelInstance(instance)->initialize();
 }
 
-void arcRuntimeOnInitialized(ArcState *instance) {
-  getModelInstance(instance)->onInitialized(instance);
+void arcRuntimeEval(ArcState *instance) { getModelInstance(instance)->eval(); }
+
+void arcRuntimeFinalize(ArcState *instance) {
+  getModelInstance(instance)->finalize();
 }
 
 ArcState *arcRuntimeGetStateFromModelState(uint8_t *modelState,
@@ -96,12 +98,16 @@ uint8_t *arcRuntimeIR_allocInstance(const ArcRuntimeModelInfo *model,
   return statePtr->modelState;
 }
 
-void arcRuntimeIR_onEval(uint8_t *modelState) {
-  arcRuntimeOnEval(arcRuntimeGetStateFromModelState(modelState, 0));
+void arcRuntimeIR_initialize(uint8_t *modelState) {
+  arcRuntimeInitialize(arcRuntimeGetStateFromModelState(modelState, 0));
 }
 
-void arcRuntimeIR_onInitialized(uint8_t *modelState) {
-  arcRuntimeOnInitialized(arcRuntimeGetStateFromModelState(modelState, 0));
+void arcRuntimeIR_eval(uint8_t *modelState) {
+  arcRuntimeEval(arcRuntimeGetStateFromModelState(modelState, 0));
+}
+
+void arcRuntimeIR_finalize(uint8_t *modelState) {
+  arcRuntimeFinalize(arcRuntimeGetStateFromModelState(modelState, 0));
 }
 
 void arcRuntimeIR_deleteInstance(uint8_t *modelState) {
@@ -189,10 +195,10 @@ namespace circt::arc::runtime {
 
 static const APICallbacks apiCallbacksGlobal{
     &arcRuntimeIR_allocInstance,   &arcRuntimeIR_deleteInstance,
-    &arcRuntimeIR_onEval,          &arcRuntimeIR_onInitialized,
-    &arcRuntimeIR_format,          &arcRuntimeIR_formatToStream,
-    &arcRuntimeIR_getStdoutStream, &arcRuntimeIR_getStderrStream,
-    &arcRuntimeIR_swapTraceBuffer};
+    &arcRuntimeIR_initialize,      &arcRuntimeIR_eval,
+    &arcRuntimeIR_finalize,        &arcRuntimeIR_format,
+    &arcRuntimeIR_formatToStream,  &arcRuntimeIR_getStdoutStream,
+    &arcRuntimeIR_getStderrStream, &arcRuntimeIR_swapTraceBuffer};
 
 const APICallbacks &getArcRuntimeAPICallbacks() { return apiCallbacksGlobal; }
 

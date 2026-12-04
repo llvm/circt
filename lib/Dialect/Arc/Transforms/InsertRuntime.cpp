@@ -90,30 +90,16 @@ struct DeleteInstanceFunction : public RuntimeFunction {
   }
 };
 
-struct OnEvalFunction : public RuntimeFunction {
-  explicit OnEvalFunction(ImplicitLocOpBuilder &builder) {
-    /*
-     void arcRuntimeIR_onEval(uint8_t *modelState);
-    */
-    auto ptrTy = LLVM::LLVMPointerType::get(builder.getContext());
-    auto voidTy = LLVM::LLVMVoidType::get(builder.getContext());
-    llvmFuncOp =
-        LLVM::LLVMFuncOp::create(builder, runtime::APICallbacks::symNameOnEval,
-                                 LLVM::LLVMFunctionType::get(voidTy, {ptrTy}));
-    setModelStateArgAttrs(builder, 0, true);
-  }
-};
-
-struct OnInitializedFunction : public RuntimeFunction {
-  explicit OnInitializedFunction(ImplicitLocOpBuilder &builder) {
-    /*
-     void arcRuntimeIR_onInitialized(uint8_t *modelState);
-    */
+/// A runtime lifecycle function taking the model state.
+struct LifecycleFunction : public RuntimeFunction {
+  /*
+   void arcRuntimeIR_<name>(uint8_t *modelState);
+  */
+  LifecycleFunction(ImplicitLocOpBuilder &builder, StringRef name) {
     auto ptrTy = LLVM::LLVMPointerType::get(builder.getContext());
     auto voidTy = LLVM::LLVMVoidType::get(builder.getContext());
     llvmFuncOp = LLVM::LLVMFuncOp::create(
-        builder, runtime::APICallbacks::symNameOnInitialized,
-        LLVM::LLVMFunctionType::get(voidTy, {ptrTy}));
+        builder, name, LLVM::LLVMFunctionType::get(voidTy, {ptrTy}));
     setModelStateArgAttrs(builder, 0, true);
   }
 };
@@ -151,7 +137,9 @@ struct GlobalRuntimeContext {
   explicit GlobalRuntimeContext(ModuleOp moduleOp)
       : mlirModuleOp(moduleOp), globalBuilder(createBuilder(moduleOp)),
         allocInstanceFn(globalBuilder), deleteInstanceFn(globalBuilder),
-        onEvalFn(globalBuilder), onInitializedFn(globalBuilder),
+        initializeFn(globalBuilder, runtime::APICallbacks::symNameInitialize),
+        evalFn(globalBuilder, runtime::APICallbacks::symNameEval),
+        finalizeFn(globalBuilder, runtime::APICallbacks::symNameFinalize),
         swapTraceBufferFn(globalBuilder) {}
 
   /// Delete all API functions that are never called
@@ -194,12 +182,13 @@ struct GlobalRuntimeContext {
   // API Functions
   AllocInstanceFunction allocInstanceFn;
   DeleteInstanceFunction deleteInstanceFn;
-  OnEvalFunction onEvalFn;
-  OnInitializedFunction onInitializedFn;
+  LifecycleFunction initializeFn;
+  LifecycleFunction evalFn;
+  LifecycleFunction finalizeFn;
   SwapTraceBufferFunction swapTraceBufferFn;
-  const std::array<RuntimeFunction *, 5> apiFunctions = {
-      &allocInstanceFn, &deleteInstanceFn, &onEvalFn, &onInitializedFn,
-      &swapTraceBufferFn};
+  const std::array<RuntimeFunction *, 6> apiFunctions = {
+      &allocInstanceFn, &deleteInstanceFn, &initializeFn,
+      &evalFn,          &finalizeFn,       &swapTraceBufferFn};
 
   // Maps model symbol name to model context
   SmallDenseMap<StringAttr, std::unique_ptr<RuntimeModelContext>> models;
@@ -259,9 +248,6 @@ struct RuntimeModelContext {
   RuntimeModelOp runtimeModelOp;
   // StateWrite ops referring to one of this model's trace taps
   SmallVector<StateWriteOp> tappedWrites;
-
-private:
-  LogicalResult lowerInstance(SimInstantiateOp &instance);
 };
 struct InsertRuntimePass
     : public arc::impl::InsertRuntimeBase<InsertRuntimePass> {
@@ -513,11 +499,16 @@ LogicalResult GlobalRuntimeContext::buildRuntimeModelOps() {
     globalBuilder.setLoc(model->modelOp.getLoc());
     auto symName = globalBuilder.getStringAttr(Twine("arcRuntimeModel_") +
                                                model->modelInfo.name);
+    auto evalFn = model->modelOp.getEvalFnAttr();
+    if (!evalFn)
+      return model->modelOp.emitOpError(
+          "has no eval function; run model function extraction first");
     model->runtimeModelOp = RuntimeModelOp::create(
         globalBuilder, symName, /*sym_visibility=*/{},
         globalBuilder.getStringAttr(model->modelInfo.name),
-        static_cast<uint64_t>(model->modelInfo.numStateBytes),
-        model->modelOp.getTraceTapsAttr());
+        globalBuilder.getI64IntegerAttr(model->modelInfo.numStateBytes),
+        model->modelOp.getInitialFnAttr(), evalFn,
+        model->modelOp.getFinalFnAttr(), model->modelOp.getTraceTapsAttr());
     model->modelOp.setTraceTapsAttr({});
   }
   globalBuilder.setLoc(savedLoc);
@@ -526,13 +517,15 @@ LogicalResult GlobalRuntimeContext::buildRuntimeModelOps() {
 
 // Lower the model and all of its instances
 LogicalResult RuntimeModelContext::lower() {
-  bool hasFailed = false;
-  for (auto &instance : instances)
-    if (failed(lowerInstance(instance)))
-      hasFailed = true;
-  if (failed(insertTraceInstrumentation()))
-    hasFailed = true;
-  return success(!hasFailed);
+  // The `arc.sim.instantiate` and `arc.sim.step` lowerings call the runtime's
+  // allocation and lifecycle functions for instances with a runtime model.
+  auto &ctx = globalContext;
+  if (!instances.empty())
+    for (RuntimeFunction *fn : std::array<RuntimeFunction *, 5>{
+             &ctx.allocInstanceFn, &ctx.deleteInstanceFn, &ctx.initializeFn,
+             &ctx.evalFn, &ctx.finalizeFn})
+      fn->used = true;
+  return insertTraceInstrumentation();
 }
 
 // Insert call to the trace instrumentation function to each tapped write
@@ -586,33 +579,6 @@ LogicalResult RuntimeModelContext::insertTraceInstrumentation() {
   }
   tappedWrites.clear();
   return success(!hasFailed);
-}
-
-LogicalResult RuntimeModelContext::lowerInstance(SimInstantiateOp &instance) {
-  // For now, these get invoked by the lowering of SimInstantiateOp
-  globalContext.allocInstanceFn.used = true;
-  globalContext.onInitializedFn.used = true;
-  globalContext.deleteInstanceFn.used = true;
-
-  // Insert onEval call for every step call
-  OpBuilder instBodyBuilder(instance);
-  instBodyBuilder.setInsertionPointToStart(
-      &instance.getBody().getBlocks().front());
-  auto runtimeInst =
-      UnrealizedConversionCastOp::create(
-          instBodyBuilder, instance.getLoc(),
-          LLVM::LLVMPointerType::get(instBodyBuilder.getContext()),
-          instance.getBody().getArgument(0))
-          .getResult(0);
-
-  instance.getBody().getBlocks().front().walk([&](SimStepOp stepOp) {
-    instBodyBuilder.setInsertionPoint(stepOp);
-    globalContext.onEvalFn.used = true;
-    LLVM::CallOp::create(instBodyBuilder, stepOp.getLoc(),
-                         globalContext.onEvalFn.llvmFuncOp, {runtimeInst});
-  });
-
-  return success();
 }
 
 void InsertRuntimePass::runOnOperation() {

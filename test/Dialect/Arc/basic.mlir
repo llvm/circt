@@ -297,7 +297,13 @@ func.func @with_attr() {
   return
 }
 
-arc.runtime.model @rtFooModel "FooModel" numStateBytes 123
+// CHECK-LABEL: arc.runtime.model @rtFooModel "FooModel" numStateBytes 123 eval @FooEval{{$}}
+arc.runtime.model @rtFooModel "FooModel" numStateBytes 123 eval @FooEval
+// CHECK-LABEL: arc.runtime.model @rtFooModel2 "FooModel" numStateBytes 123 initial @FooInitial eval @FooEval final @FooFinal{{$}}
+arc.runtime.model @rtFooModel2 "FooModel" numStateBytes 123 initial @FooInitial eval @FooEval final @FooFinal
+func.func private @FooInitial(!arc.storage)
+func.func private @FooEval(!arc.storage)
+func.func private @FooFinal(!arc.storage)
 
 // CHECK-LABEL: func.func @with_rt
 func.func @with_rt() {
