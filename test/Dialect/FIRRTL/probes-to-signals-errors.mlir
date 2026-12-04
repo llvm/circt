@@ -73,7 +73,7 @@ firrtl.circuit "RejectLayerForce" {
     %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>,
                                            !firrtl.rwprobe<uint<8>>
     firrtl.layerblock @Layer {
-      // expected-error @below {{force inside a layerblock is not supported}}
+      // expected-error @below {{force inside 'firrtl.layerblock' is not supported; force must be directly in a module body}}
       firrtl.ref.force %clock, %enable, %w_ref, %value : !firrtl.clock,
           !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
     }
@@ -90,7 +90,7 @@ firrtl.circuit "RejectWhenForce" {
     %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>,
                                            !firrtl.rwprobe<uint<8>>
     firrtl.when %enable : !firrtl.uint<1> {
-      // expected-error @below {{force inside a when or match block is not supported}}
+      // expected-error @below {{force inside 'firrtl.when' is not supported; force must be directly in a module body}}
       firrtl.ref.force %clock, %enable, %w_ref, %value : !firrtl.clock,
           !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
     }
@@ -105,7 +105,7 @@ firrtl.circuit "RejectWhenRelease" {
     %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>,
                                            !firrtl.rwprobe<uint<8>>
     firrtl.when %enable : !firrtl.uint<1> {
-      // expected-error @below {{release inside a when or match block is not supported}}
+      // expected-error @below {{release inside 'firrtl.when' is not supported; release must be directly in a module body}}
       firrtl.ref.release %clock, %enable, %w_ref : !firrtl.clock,
           !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>
     }
@@ -123,10 +123,28 @@ firrtl.circuit "RejectMatchForce" {
                                            !firrtl.rwprobe<uint<8>>
     firrtl.match %tag : !firrtl.enum<Only: uint<1>> {
       case Only(%caseTag) {
-        // expected-error @below {{force inside a when or match block is not supported}}
+        // expected-error @below {{force inside 'firrtl.match' is not supported; force must be directly in a module body}}
         firrtl.ref.force %clock, %enable, %w_ref, %value : !firrtl.clock,
             !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
       }
+    }
+  }
+}
+
+// -----
+
+// Any region op other than the module body is rejected, not just when, match
+// and layerblock.
+firrtl.circuit "RejectContractForce" {
+  firrtl.module @RejectContractForce(in %clock: !firrtl.clock,
+                                     in %enable: !firrtl.uint<1>,
+                                     in %value: !firrtl.uint<8>) {
+    %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>,
+                                           !firrtl.rwprobe<uint<8>>
+    firrtl.contract {
+      // expected-error @below {{force inside 'firrtl.contract' is not supported; force must be directly in a module body}}
+      firrtl.ref.force %clock, %enable, %w_ref, %value : !firrtl.clock,
+          !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
     }
   }
 }
@@ -291,6 +309,35 @@ firrtl.circuit "ForceForwardedPortsTwoClockDomains" {
     firrtl.ref.force %c1, %en, %m_q1, %v : !firrtl.clock, !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
     // expected-error @below {{target is forced or released from different clock domains}}
     firrtl.ref.release %c2, %en, %m_q2 : !firrtl.clock, !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>
+  }
+}
+
+// -----
+
+// Force control is not routed through an instance choice, so one with a
+// forceable probe port is rejected, even if nothing forces it.
+firrtl.circuit "InstanceChoiceRWProbe" {
+  firrtl.option @Platform {
+    firrtl.option_case @FPGA
+  }
+  firrtl.module private @Default(in %v: !firrtl.uint<8>, out %p: !firrtl.rwprobe<uint<8>>) {
+    %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>, !firrtl.rwprobe<uint<8>>
+    firrtl.matchingconnect %w, %v : !firrtl.uint<8>
+    firrtl.ref.define %p, %w_ref : !firrtl.rwprobe<uint<8>>
+  }
+  firrtl.module private @Alt(in %v: !firrtl.uint<8>, out %p: !firrtl.rwprobe<uint<8>>) {
+    %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>, !firrtl.rwprobe<uint<8>>
+    firrtl.matchingconnect %w, %v : !firrtl.uint<8>
+    firrtl.ref.define %p, %w_ref : !firrtl.rwprobe<uint<8>>
+  }
+  firrtl.module @InstanceChoiceRWProbe(in %v: !firrtl.uint<8>, out %o: !firrtl.uint<8>) {
+    // expected-error @below {{unsupported instance_choice with forceable probe port "p": force control cannot be routed through an instance choice}}
+    %c_v, %c_p = firrtl.instance_choice c @Default alternatives @Platform {
+      @FPGA -> @Alt
+    } (in v: !firrtl.uint<8>, out p: !firrtl.rwprobe<uint<8>>)
+    firrtl.matchingconnect %c_v, %v : !firrtl.uint<8>
+    %0 = firrtl.ref.resolve %c_p : !firrtl.rwprobe<uint<8>>
+    firrtl.matchingconnect %o, %0 : !firrtl.uint<8>
   }
 }
 

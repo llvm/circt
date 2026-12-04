@@ -915,7 +915,8 @@ def ProbesToSignals : Pass<"firrtl-probes-to-signals", "firrtl::CircuitOp"> {
     Force/release on an RWProbe is synthesized into one state machine per
     target. Every forceable `rwprobe` port, including those of extmodules and
     pass-through modules, gains an appended `<name>_force_ctrl` input port
-    whether or not a force exists.
+    whether or not a force exists. An `instance_choice` with a forceable
+    `rwprobe` port is rejected, as force control is not routed through it.
   }];
 }
 

@@ -182,6 +182,40 @@ firrtl.circuit "ForceControlPortNameCollision" {
 
 // -----
 
+// Discardable attributes on a converted instance are kept, both with and
+// without inserted force-control ports.
+
+// CHECK-LABEL: "InstanceDiscardableAttrs"
+firrtl.circuit "InstanceDiscardableAttrs" {
+  firrtl.module private @RO(out %p: !firrtl.probe<uint<8>>) {
+    %w = firrtl.wire : !firrtl.uint<8>
+    %ref = firrtl.ref.send %w : !firrtl.uint<8>
+    firrtl.ref.define %p, %ref : !firrtl.probe<uint<8>>
+  }
+  firrtl.module private @RW(out %p: !firrtl.rwprobe<uint<8>>) {
+    %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>, !firrtl.rwprobe<uint<8>>
+    firrtl.ref.define %p, %w_ref : !firrtl.rwprobe<uint<8>>
+  }
+  firrtl.module @InstanceDiscardableAttrs(in %clock: !firrtl.clock,
+                                          in %en: !firrtl.uint<1>,
+                                          in %value: !firrtl.uint<8>,
+                                          out %o: !firrtl.uint<8>,
+                                          out %o2: !firrtl.uint<8>) {
+    // CHECK: firrtl.instance ro {foo = "bar", output_file = #hw.output_file<"ro.sv">} @RO(
+    %ro_p = firrtl.instance ro {foo = "bar", output_file = #hw.output_file<"ro.sv">} @RO(out p: !firrtl.probe<uint<8>>)
+    // CHECK: firrtl.instance rw {foo = "baz", output_file = #hw.output_file<"rw.sv">} @RW(
+    // CHECK-SAME: in p_force_ctrl:
+    %rw_p = firrtl.instance rw {foo = "baz", output_file = #hw.output_file<"rw.sv">} @RW(out p: !firrtl.rwprobe<uint<8>>)
+    firrtl.ref.force %clock, %en, %rw_p, %value : !firrtl.clock, !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
+    %r = firrtl.ref.resolve %ro_p : !firrtl.probe<uint<8>>
+    firrtl.matchingconnect %o, %r : !firrtl.uint<8>
+    %r2 = firrtl.ref.resolve %rw_p : !firrtl.rwprobe<uint<8>>
+    firrtl.matchingconnect %o2, %r2 : !firrtl.uint<8>
+  }
+}
+
+// -----
+
 // Check reading a forceable RWProbe.
 
 // CHECK-LABEL: "ForceableToRead"

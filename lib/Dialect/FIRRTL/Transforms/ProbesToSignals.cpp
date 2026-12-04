@@ -108,25 +108,38 @@ using namespace firrtl;
 
 namespace {
 
+/// One `ref.force` or `ref.release`, recorded during the body walk and
+/// synthesized into control logic once the module has been visited.
 struct ForceReleaseAccess {
+  /// The original force or release op, used for locations and diagnostics.
   Operation *op;
+  /// The condition under which the access takes effect.
   Value predicate;
-  std::optional<Value> forceValue;
+  /// The value to force; null for a release.
+  Value forceValue;
+  /// The clock on which the access is sampled.
   Value clock;
 
-  bool isForce() const { return forceValue.has_value(); }
+  /// Return true if this is a force, false if it is a release.
+  bool isForce() const { return forceValue != nullptr; }
 };
 
-/// A null field means that local control is absent.
+/// The control signals of one force source. A null field means that local
+/// control is absent.
 struct CtrlGroup {
+  /// `UInt<1>` that is high when a force takes effect.
   Value forceActive;
+  /// `UInt<1>` that is high when a release takes effect.
   Value releaseActive;
+  /// The value of the winning force; may be null for release-only control.
   Value forcedValue;
 };
 
 /// Reduced control and its clock.
 struct ForceCtrl {
+  /// The reduced control signals.
   CtrlGroup group;
+  /// The clock that samples `group`.
   Value clk;
 };
 
@@ -136,9 +149,14 @@ using PortAliasLeaders = DenseMap<StringAttr, SmallVector<unsigned>>;
 
 class ProbeVisitor : public FIRRTLVisitor<ProbeVisitor, LogicalResult> {
 public:
+  /// Field names of the force-control bundle. They are part of the ABI between
+  /// a module and its instances; see `createForceCtrlBundleType`.
   static constexpr StringRef forceActiveName = "forceActive";
+  /// See `forceActiveName`.
   static constexpr StringRef releaseActiveName = "releaseActive";
+  /// See `forceActiveName`.
   static constexpr StringRef forcedValueName = "forcedValue";
+  /// See `forceActiveName`.
   static constexpr StringRef clockName = "clk";
 
   ProbeVisitor(hw::InnerRefNamespace &irn,
@@ -241,11 +259,11 @@ public:
 
   LogicalResult visitStmt(RefDefineOp op);
 
-  // Collect force and release operations for later synthesis.
+  /// Collect force and release operations for later synthesis.
   LogicalResult visitStmt(RefForceOp op);
   LogicalResult visitStmt(RefReleaseOp op);
 
-  // The `_initial` forms are unsupported.
+  /// The `_initial` forms are unsupported.
   LogicalResult visitStmt(RefForceInitialOp op) {
     return op.emitError("force_initial not supported");
   }
@@ -259,9 +277,13 @@ private:
 
   /// Exported probe port, recorded before its argument type is rewritten.
   struct ExportedTarget {
+    /// The probe that the port is defined from.
     Value probeSrc;
-    Operation *define;
+    /// The `ref.define` that exports the probe through the port.
+    RefDefineOp define;
   };
+  /// Exported target of each probe port argument, keyed by the original
+  /// (probe-typed) block argument.
   DenseMap<Value, ExportedTarget> exportedTargets;
 
   /// Probe paths through which force control cannot be routed.
@@ -287,11 +309,16 @@ private:
 
   /// Per-target force state, keyed by hardware value.
   struct TargetState {
+    /// Local force/release accesses to the target, in source order.
     SmallVector<ForceReleaseAccess> accesses;
+    /// For an instance result, the force-control input of the instance that
+    /// this module drives; null for a local target.
     Value instanceCtrl;
     /// For an instance result whose port aliases other ports, the result of
     /// the lowest aliased port.
     Value aliasLeader;
+    /// Force-control input ports of this module whose probe port exports the
+    /// target, in ascending port order.
     SmallVector<Value, 1> inboundCtrls;
   };
 
@@ -301,28 +328,46 @@ private:
   /// Reuse the first materialized value for each `ref.rwprobe` target.
   DenseMap<hw::InnerRefAttr, Value> rwProbeTargetCache;
 
+  /// Record `data` as the hardware value of `target`, unless one is already
+  /// recorded.
   void recordRWProbeTarget(hw::InnerRefAttr target, Value data) {
     rwProbeTargetCache.try_emplace(target, data);
   }
 
   Value resolveForceTarget(Value probe, Operation *&blocker);
+
+  /// Return the hardware target of the force or release `access` through the
+  /// probe `dest`. Emit an error at `access` and fail if it cannot be found.
   FailureOr<Value> resolveForceDest(Operation *access, Value dest);
 
-  /// Reduce accesses at module-body end so all operands dominate.
-  ForceCtrl reduceAccesses(ImplicitLocOpBuilder &builder,
-                           ArrayRef<ForceReleaseAccess> accesses);
-
+  /// Add the force-control input of each forceable probe port to the
+  /// `inboundCtrls` of the local target that the port exports.
+  /// `rwProbePorts` pairs each port index with its control argument, in
+  /// ascending port order. Fail if a target cannot be resolved.
   LogicalResult
   collectExportedTargets(FModuleLike mod, Block *block,
                          ArrayRef<std::pair<unsigned, Value>> rwProbePorts);
 
+  /// Build the force control logic of every target in `mod`: drive the
+  /// control inputs of instances, and build state machines for local targets.
   LogicalResult materializeForceControl(FModuleLike mod);
 
-  LogicalResult buildStateMachineRegisters(Value data, const ForceCtrl &in);
+  /// Build the `forced` state register of the local target `data`, clocked by
+  /// `in.clk`, and override the reads of `data` with the forced value while it
+  /// is set. Fail if `data` is an output port. `body` is the body of the
+  /// module enclosing `data`. The logic is created at the end of `body` at the
+  /// location of `builder`; the insertion point of `builder` is preserved.
+  LogicalResult buildStateMachineRegisters(ImplicitLocOpBuilder &builder,
+                                           Block *body, Value data,
+                                           const ForceCtrl &in);
 
   /// Override reads while leaving the target single-driven. Only ground types
-  /// are supported. `body` is the body of the module enclosing `data`.
-  LogicalResult injectReadSideOverride(Block *body, Value data, Value effForced,
+  /// are supported. `body` is the body of the module enclosing `data`. The
+  /// override is created at the location of `builder`: the observed wire next
+  /// to `data`, and the mux at the end of `body`. The insertion point of
+  /// `builder` is preserved.
+  LogicalResult injectReadSideOverride(ImplicitLocOpBuilder &builder,
+                                       Block *body, Value data, Value effForced,
                                        Value effValue);
 };
 
@@ -347,6 +392,8 @@ static bool containsClock(RefType refType) {
   return found;
 }
 
+/// Return a subfield of `bundle` for the field named `fieldName`, which must
+/// exist.
 static Value getBundleField(ImplicitLocOpBuilder &builder, Value bundle,
                             StringRef fieldName) {
   auto bundleType = type_cast<BundleType>(bundle.getType());
@@ -363,6 +410,9 @@ static Value getU1Const(ImplicitLocOpBuilder &builder, bool value) {
                                             /*isUnsigned=*/true));
 }
 
+/// Return the force-control bundle type for a target of type `probedType`:
+/// `{forceActive: UInt<1>, releaseActive: UInt<1>, forcedValue: probedType,
+/// clk: Clock}`.
 static BundleType createForceCtrlBundleType(FIRRTLBaseType probedType) {
   auto *ctx = probedType.getContext();
   auto u1Type = UIntType::get(ctx, 1);
@@ -417,14 +467,12 @@ static Block *getBodyBlock(FModuleLike mod) {
   return !blocks.empty() ? &blocks.front() : nullptr;
 }
 
+/// Attach a note at the op through which force control cannot be routed. The
+/// blocker is always a `ref.rwprobe`, `ref.cast` or `ref.sub` recorded in
+/// `unsupportedForceDests`.
 static void attachForceDestBlockerNote(InFlightDiagnostic &diag,
                                        Operation *blocker) {
-  if (isa<FInstanceLike>(blocker))
-    diag.attachNote(blocker->getLoc())
-        << "target is a probe of this instance, whose module has no body to "
-           "carry the force control";
-  else
-    diag.attachNote(blocker->getLoc()) << "target is reached through this op";
+  diag.attachNote(blocker->getLoc()) << "target is reached through this op";
 }
 
 /// Visit a module, converting its ports and internals to use hardware signals
@@ -513,14 +561,14 @@ LogicalResult ProbeVisitor::visit(FModuleLike mod) {
     mod.insertPorts(getForceCtrlPorts(mod, forceablePorts));
 
     if (block)
-      for (auto [k, port] : llvm::enumerate(forceablePorts))
-        rwProbePorts.emplace_back(port.first, block->getArgument(appendAt + k));
+      for (auto [k, portInfo] : llvm::enumerate(forceablePorts))
+        rwProbePorts.emplace_back(portInfo.first,
+                                  block->getArgument(appendAt + k));
   }
 
-  if (block && !rwProbePorts.empty()) {
+  if (block && !rwProbePorts.empty())
     if (failed(collectExportedTargets(mod, block, rwProbePorts)))
       return failure();
-  }
 
   if (failed(materializeForceControl(mod)))
     return failure();
@@ -667,6 +715,8 @@ LogicalResult ProbeVisitor::visitDecl(WireOp op) {
   return success();
 }
 
+/// Return subfields of the force-control `bundle` for the control signals,
+/// excluding the clock.
 static CtrlGroup readCtrlGroup(ImplicitLocOpBuilder &builder, Value bundle) {
   CtrlGroup group;
   group.forceActive =
@@ -678,6 +728,7 @@ static CtrlGroup readCtrlGroup(ImplicitLocOpBuilder &builder, Value bundle) {
   return group;
 }
 
+/// Return a subfield of the force-control `bundle` for the clock.
 static Value readForceCtrlClock(ImplicitLocOpBuilder &builder, Value bundle) {
   return getBundleField(builder, bundle, ProbeVisitor::clockName);
 }
@@ -731,6 +782,7 @@ LogicalResult ProbeVisitor::visitActiveForceableDecl(Forceable fop) {
 // Read-side override injection
 //===----------------------------------------------------------------------===//
 
+/// Return true if `use` is the destination of a connect.
 static bool isWriteUse(OpOperand &use) {
   if (auto conn = dyn_cast<FConnectLike>(use.getOwner())) {
     // Operand index, not value: `connect a, a` writes dest and reads src.
@@ -740,6 +792,8 @@ static bool isWriteUse(OpOperand &use) {
   return false;
 }
 
+/// Replace every read of `raw` with `observed`, except reads by ops in `skip`.
+/// Connect destinations are left alone. Return true if any read was replaced.
 static bool redirectReads(Value raw, Value observed,
                           SmallPtrSetImpl<Operation *> &skip) {
   bool redirected = false;
@@ -753,6 +807,15 @@ static bool redirectReads(Value raw, Value observed,
   return redirected;
 }
 
+/// Collect into `cone` every op that defines a value feeding `roots`. The walk
+/// follows operands only, so it stops at declarations and ports, whose drivers
+/// are separate connect ops. Reads of a forced target inside its own control
+/// cone must keep the raw value, or the override would form a combinational
+/// loop. The cone is computed per target and not shared across targets: if
+/// target A's control reads target B, a shared cone would leave that read on
+/// raw B, but it must see B's forced value. The cost is O(N * T) in the worst
+/// case, where N is the cone size and T the number of forced targets in a
+/// module.
 static void collectFanInCone(ArrayRef<Value> roots,
                              SmallPtrSetImpl<Operation *> &cone) {
   SmallVector<Value> worklist(roots);
@@ -764,9 +827,10 @@ static void collectFanInCone(ArrayRef<Value> roots,
   }
 }
 
-LogicalResult ProbeVisitor::injectReadSideOverride(Block *body, Value data,
-                                                   Value effForced,
-                                                   Value effValue) {
+LogicalResult
+ProbeVisitor::injectReadSideOverride(ImplicitLocOpBuilder &builder, Block *body,
+                                     Value data, Value effForced,
+                                     Value effValue) {
   auto type = type_dyn_cast<FIRRTLBaseType>(data.getType());
   if (!type || !type.isGround())
     return mlir::emitError(data.getLoc())
@@ -777,21 +841,20 @@ LogicalResult ProbeVisitor::injectReadSideOverride(Block *body, Value data,
   SmallPtrSet<Operation *, 16> skip;
   collectFanInCone({effForced, effValue}, skip);
 
-  Location loc = data.getLoc();
+  OpBuilder::InsertionGuard guard(builder);
 
   // Place the observed wire next to the target; control is emitted at block
   // end.
-  ImplicitLocOpBuilder wireBuilder(loc, data.getContext());
   if (auto *dataDef = data.getDefiningOp())
-    wireBuilder.setInsertionPointAfter(dataDef);
+    builder.setInsertionPointAfter(dataDef);
   else
-    wireBuilder.setInsertionPointToStart(body);
+    builder.setInsertionPointToStart(body);
   SmallString<32> wireName;
   if (auto [name, valid] = getFieldName(FieldRef(data, 0), /*nameSafe=*/true);
       valid)
     wireName = name;
   wireName += "_forced";
-  auto observedWire = WireOp::create(wireBuilder, data.getType(), wireName);
+  auto observedWire = WireOp::create(builder, data.getType(), wireName);
   skip.insert(observedWire);
   Value observed = observedWire.getData();
 
@@ -800,7 +863,7 @@ LogicalResult ProbeVisitor::injectReadSideOverride(Block *body, Value data,
     return success();
   }
 
-  ImplicitLocOpBuilder builder(loc, body, body->end());
+  builder.setInsertionPointToEnd(body);
   auto mux = MuxPrimOp::create(builder, effForced, effValue, data);
   skip.insert(mux);
   Value selected = mux.getResult();
@@ -810,13 +873,16 @@ LogicalResult ProbeVisitor::injectReadSideOverride(Block *body, Value data,
   return success();
 }
 
-LogicalResult ProbeVisitor::buildStateMachineRegisters(Value data,
-                                                       const ForceCtrl &in) {
+LogicalResult
+ProbeVisitor::buildStateMachineRegisters(ImplicitLocOpBuilder &builder,
+                                         Block *body, Value data,
+                                         const ForceCtrl &in) {
   Location loc = data.getLoc();
-  ImplicitLocOpBuilder builder(loc, data.getContext());
 
   auto fModule = getParentModule(data);
   assert(fModule && "Expected to find parent FModuleOp");
+  assert(body == fModule.getBodyBlock() &&
+         "expected the body of the module enclosing the target");
 
   // The override never drives the target; it redirects the target's reads in
   // this module. That is a complete force only if every reader is local. This
@@ -838,7 +904,7 @@ LogicalResult ProbeVisitor::buildStateMachineRegisters(Value data,
   auto u1Type = UIntType::get(data.getContext(), 1);
 
   // Sample the event but keep the winning force's RHS live.
-  auto *body = fModule.getBodyBlock();
+  OpBuilder::InsertionGuard guard(builder);
   builder.setInsertionPointToEnd(body);
 
   CtrlGroup group =
@@ -860,7 +926,8 @@ LogicalResult ProbeVisitor::buildStateMachineRegisters(Value data,
                                 builder.createOrFold<MuxPrimOp>(
                                     group.releaseActive, cZero, forcedReg)));
 
-  return injectReadSideOverride(body, data, forcedReg, group.forcedValue);
+  return injectReadSideOverride(builder, body, data, forcedReg,
+                                group.forcedValue);
 }
 
 LogicalResult ProbeVisitor::visitInstanceLike(FInstanceLike oldInst) {
@@ -881,9 +948,14 @@ LogicalResult ProbeVisitor::visitInstanceLike(FInstanceLike oldInst) {
       forceablePorts.emplace_back(idx, refType.getType());
   auto newInst = oldInst.cloneWithInsertedPorts(
       getForceCtrlPorts(oldInst, forceablePorts));
+  // `cloneWithInsertedPorts` keeps only the `output_file` discardable
+  // attribute. Copy the others so that no instance metadata is lost.
+  for (NamedAttribute attr : oldInst->getDiscardableAttrs())
+    newInst->setDiscardableAttr(attr.getName(), attr.getValue());
 
   // Aliased ports were recorded before conversion, so this does not inspect
-  // the callee either.
+  // the callee either. Instance choices with forceable ports are rejected
+  // before conversion, so only an `InstanceOp` can have aliased ports.
   ArrayRef<unsigned> aliasLeaders;
   if (auto inst = dyn_cast<InstanceOp>(oldInst.getOperation()))
     if (auto it = portAliasLeaders.find(inst.getReferencedModuleNameAttr());
@@ -1121,9 +1193,9 @@ static CtrlGroup reduceCtrlSources(ImplicitLocOpBuilder &builder,
                                    Value clk) {
   // Mask each source when a higher-priority source is active.
   Value higherActive;
-  for (size_t idx = sources.size(); idx-- > 0;) {
-    CtrlGroup &source = sources[idx];
-    // The lowest-priority source is not masked.
+  for (auto [idx, source] : llvm::reverse(llvm::enumerate(sources))) {
+    // The lowest-priority source is still masked below, but no source has a
+    // lower priority, so it does not contribute to `higherActive`.
     Value active = idx == 0 ? Value()
                             : builder.createOrFold<OrPrimOp>(
                                   source.forceActive, source.releaseActive);
@@ -1190,8 +1262,9 @@ static void connectControlFields(ImplicitLocOpBuilder &builder, Value control,
   emitConnect(builder, clkField, clk);
 }
 
-ForceCtrl ProbeVisitor::reduceAccesses(ImplicitLocOpBuilder &builder,
-                                       ArrayRef<ForceReleaseAccess> accesses) {
+/// Reduce accesses at module-body end so all operands dominate.
+static ForceCtrl reduceAccesses(ImplicitLocOpBuilder &builder,
+                                ArrayRef<ForceReleaseAccess> accesses) {
   Value clk = accesses.front().clock;
 
   // Later accesses have higher priority.
@@ -1200,7 +1273,7 @@ ForceCtrl ProbeVisitor::reduceAccesses(ImplicitLocOpBuilder &builder,
   sources.reserve(accesses.size());
   for (auto &access : accesses) {
     if (access.isForce())
-      sources.push_back({access.predicate, cZero, access.forceValue.value()});
+      sources.push_back({access.predicate, cZero, access.forceValue});
     else
       sources.push_back({cZero, access.predicate, Value()});
   }
@@ -1221,9 +1294,9 @@ LogicalResult ProbeVisitor::collectExportedTargets(
              << mod.getPortNameAttr(portIdx).getValue();
 
     const auto &exported = exportIt->second;
-    auto refDef = cast<RefDefineOp>(exported.define);
+    auto refDef = exported.define;
 
-    Operation *blocker;
+    Operation *blocker = {};
     Value target = resolveForceTarget(exported.probeSrc, blocker);
     if (blocker) {
       auto diag = refDef.emitError(
@@ -1282,21 +1355,24 @@ LogicalResult ProbeVisitor::materializeForceControl(FModuleLike mod) {
     return {};
   };
 
+  // The control logic is built at the end of the module body. Each step sets
+  // the location of the ops it creates.
+  ImplicitLocOpBuilder builder(mod.getLoc(), mod.getContext());
   for (auto &[hwVal, state] : targets) {
     auto probedType = type_cast<FIRRTLBaseType>(hwVal.getType());
+    builder.setInsertionPointToEnd(block);
 
     ForceCtrl local;
     if (!state.accesses.empty()) {
       // The synthesized logic assumes one normalized clock per target.
       const ForceReleaseAccess &first = state.accesses.front();
 
-      ImplicitLocOpBuilder builder(first.op->getLoc(), block, block->end());
+      builder.setLoc(first.op->getLoc());
       local = reduceAccesses(builder, state.accesses);
     }
 
     if (!state.inboundCtrls.empty()) {
-      ImplicitLocOpBuilder builder(state.inboundCtrls.front().getLoc(), block,
-                                   block->end());
+      builder.setLoc(state.inboundCtrls.front().getLoc());
       // Preserve port order when merging control bundles.
       SmallVector<CtrlGroup> inboundGroups;
       inboundGroups.reserve(state.inboundCtrls.size());
@@ -1313,22 +1389,25 @@ LogicalResult ProbeVisitor::materializeForceControl(FModuleLike mod) {
         continue;
       }
 
-      if (failed(buildStateMachineRegisters(hwVal, ForceCtrl{group, clk})))
+      builder.setLoc(hwVal.getLoc());
+      if (failed(buildStateMachineRegisters(builder, block, hwVal,
+                                            ForceCtrl{group, clk})))
         return failure();
       continue;
     }
 
     if (state.instanceCtrl) {
-      auto *ctrlBlock = state.instanceCtrl.getParentBlock();
-      ImplicitLocOpBuilder builder(state.instanceCtrl.getLoc(), ctrlBlock,
-                                   ctrlBlock->end());
+      OpBuilder::InsertionGuard guard(builder);
+      builder.setInsertionPointToEnd(state.instanceCtrl.getParentBlock());
+      builder.setLoc(state.instanceCtrl.getLoc());
       connectControlFields(builder, state.instanceCtrl, probedType, local.group,
                            getClock(builder, state, local.clk));
       continue;
     }
 
     assert(!state.accesses.empty());
-    if (failed(buildStateMachineRegisters(hwVal, local)))
+    builder.setLoc(hwVal.getLoc());
+    if (failed(buildStateMachineRegisters(builder, block, hwVal, local)))
       return failure();
   }
 
@@ -1339,14 +1418,16 @@ LogicalResult ProbeVisitor::materializeForceControl(FModuleLike mod) {
 // Visitor: Force/Release operations
 //===----------------------------------------------------------------------===//
 
-/// Reject accesses whose nested region cannot be represented at module scope.
+/// Reject accesses that are not directly in a module body. The force control
+/// logic is built at the end of the module body, where the predicate and value
+/// of a nested access may not dominate.
 static LogicalResult checkForceReleaseNesting(Operation *op, StringRef what) {
-  if (op->getParentOfType<LayerBlockOp>())
-    return op->emitError() << what << " inside a layerblock is not supported";
-  if (op->getParentOfType<WhenOp>() || op->getParentOfType<MatchOp>())
-    return op->emitError() << what
-                           << " inside a when or match block is not supported";
-  return success();
+  Operation *parent = op->getParentOp();
+  if (isa<FModuleOp>(parent))
+    return success();
+  return op->emitError() << what << " inside '" << parent->getName()
+                         << "' is not supported; " << what
+                         << " must be directly in a module body";
 }
 
 /// Return the hardware target of a probe's alias class. Returns null if there
@@ -1403,7 +1484,7 @@ LogicalResult ProbeVisitor::visitStmt(RefReleaseOp op) {
     return failure();
 
   pendingAccesses.push_back(
-      {op.getDest(), {op, op.getPredicate(), std::nullopt, op.getClock()}});
+      {op.getDest(), {op, op.getPredicate(), {}, op.getClock()}});
   toDelete.push_back(op);
   return success();
 }
@@ -1452,22 +1533,23 @@ checkForceClockDomains(InstanceGraph &ig, hw::InnerRefNamespace &irn,
     SmallVector<std::pair<Value, ClockedAccess>> accesses;
     mod.walk([&](Operation *op) {
       TypeSwitch<Operation *>(op)
-          .Case<RefDefineOp>(
-              [&](auto op) { targets.unionSets(op.getSrc(), op.getDest()); })
-          .Case<RefCastOp>([&](auto op) {
-            if (op.getInput().getType().getType() == op.getType().getType())
-              targets.unionSets(op.getInput(), op.getResult());
+          .Case<RefDefineOp>([&](auto define) {
+            targets.unionSets(define.getSrc(), define.getDest());
           })
-          .Case<RWProbeOp>([&](auto op) {
-            joinTarget(getFieldRefForTarget(irn.lookup(op.getTarget())),
-                       op.getResult());
+          .Case<RefCastOp>([&](auto cast) {
+            if (cast.getInput().getType().getType() == cast.getType().getType())
+              targets.unionSets(cast.getInput(), cast.getResult());
           })
-          .Case<Forceable>([&](auto op) {
-            if (op.isForceable())
-              joinTarget(FieldRef(op.getData(), 0), op.getDataRef());
+          .Case<RWProbeOp>([&](auto probe) {
+            joinTarget(getFieldRefForTarget(irn.lookup(probe.getTarget())),
+                       probe.getResult());
           })
-          .Case<RefForceOp, RefReleaseOp>([&](auto op) {
-            accesses.push_back({op.getDest(), {op.getClock(), op}});
+          .Case<Forceable>([&](auto decl) {
+            if (decl.isForceable())
+              joinTarget(FieldRef(decl.getData(), 0), decl.getDataRef());
+          })
+          .Case<RefForceOp, RefReleaseOp>([&](auto access) {
+            accesses.push_back({access.getDest(), {access.getClock(), access}});
           })
           .Case<InstanceOp>([&](InstanceOp inst) {
             auto child = inst.getReferencedModule<FModuleOp>(ig);
@@ -1548,27 +1630,29 @@ void ProbesToSignalsPass::runOnOperation() {
   // Collect clocked roots before changing module signatures: force/release ops,
   // forceable registers, and registers targeted by an RWProbe.
   //
-  // Also reject clock forces before anything is converted. Reject every force
+  // Also reject unsupported IR before anything is converted. Reject every force
   // or release of a clock, and every public forceable probe port of a clock,
-  // which could be forced from outside the circuit. Each is reported.
-  bool clockForced = false;
+  // which could be forced from outside the circuit. Reject every instance
+  // choice with a forceable probe port, as force control is not routed through
+  // instance choices. Each is reported.
+  bool unsupported = false;
   SetVector<Operation *> gatedClockRoots;
   getOperation()->walk([&](Operation *op) {
     TypeSwitch<Operation *>(op)
-        .Case<RefForceOp, RefReleaseOp>([&](auto op) {
-          gatedClockRoots.insert(op);
-          if (!containsClock(type_cast<RefType>(op.getDest().getType())))
+        .Case<RefForceOp, RefReleaseOp>([&](auto access) {
+          gatedClockRoots.insert(access);
+          if (!containsClock(type_cast<RefType>(access.getDest().getType())))
             return;
-          op.emitError("unsupported force/release of a clock: the synthesized "
-                       "override would mux the clock");
-          clockForced = true;
+          access.emitError("unsupported force/release of a clock: the "
+                           "synthesized override would mux the clock");
+          unsupported = true;
         })
-        .Case<RegOp, RegResetOp>([&](auto op) {
-          if (op.isForceable())
-            gatedClockRoots.insert(op);
+        .Case<RegOp, RegResetOp>([&](auto reg) {
+          if (reg.isForceable())
+            gatedClockRoots.insert(reg);
         })
-        .Case<RWProbeOp>([&](auto op) {
-          auto ref = getFieldRefForTarget(irn.lookup(op.getTarget()));
+        .Case<RWProbeOp>([&](auto probe) {
+          auto ref = getFieldRefForTarget(irn.lookup(probe.getTarget()));
           auto *defOp = ref.getValue().getDefiningOp();
           if (isa_and_nonnull<RegOp, RegResetOp>(defOp))
             gatedClockRoots.insert(defOp);
@@ -1586,19 +1670,32 @@ void ProbesToSignalsPass::runOnOperation() {
                 << mod.getPortNameAttr(idx)
                 << ": it could be forced from outside the circuit, which "
                    "would mux the clock";
-            clockForced = true;
+            unsupported = true;
+          }
+        })
+        .Case<InstanceChoiceOp>([&](auto inst) {
+          for (auto [idx, type] : llvm::enumerate(inst->getResultTypes())) {
+            auto refType = dyn_cast<RefType>(type);
+            if (!refType || !refType.getForceable())
+              continue;
+            inst.emitError("unsupported instance_choice with forceable probe "
+                           "port ")
+                << inst.getPortNameAttr(idx)
+                << ": force control cannot be routed through an instance "
+                   "choice";
+            unsupported = true;
+            return;
           }
         });
   });
-  if (clockForced)
+  if (unsupported)
     return signalPassFailure();
-
-  auto &instanceGraph = getAnalysis<InstanceGraph>();
 
   // The conversion mutates signatures, so run it sequentially. Without any
   // force or release there is no clock to share, so no aliases are needed.
   PortAliasLeaders portAliasLeaders;
   if (!gatedClockRoots.empty()) {
+    auto &instanceGraph = getAnalysis<InstanceGraph>();
     GatedClockConversion tracer(instanceGraph);
     for (auto *op : gatedClockRoots)
       if (failed(tracer.addRoot(op)))
