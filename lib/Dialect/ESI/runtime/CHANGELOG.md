@@ -21,6 +21,12 @@
 
 ### Fixed
 
+- **Cosim's device-to-host memory writes no longer tear 64-bit words.**
+  `CosimHostMem` stored DMA write data a byte at a time, low byte first, so a
+  host thread polling a 64-bit value (such as a DMA engine's published ring
+  index) could read new low bytes with old high bytes. A real host's memory
+  system doesn't do that. Every naturally aligned 64-bit word a write covers
+  in full is now stored with one atomic store.
 - **Cosim no longer drops bits of host-to-device messages under Questa.**
   `Cosim_Endpoint_FromHost` copied the last byte of a message whose width
   isn't a multiple of 8 out of the DPI call's buffer with a continuous

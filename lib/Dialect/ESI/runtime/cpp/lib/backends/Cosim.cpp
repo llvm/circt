@@ -22,7 +22,9 @@
 #include "esi/backends/RpcClient.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -644,6 +646,29 @@ private:
   size_t sizeWidth, dataOff, tagOff, addrOff;
 };
 
+// Store `n` bytes at `dst` the way a DMA write lands in a real host's memory:
+// a host reader polling the region sees each naturally aligned 64-bit word
+// change all at once, never a mix of old and new bytes. So every aligned
+// 8-byte word the write covers in full is stored with one atomic 64-bit store;
+// bytes of a word it covers only partly are stored individually.
+static void storeToHostMem(uint8_t *dst, const uint8_t *src, size_t n) {
+  while (n > 0) {
+    if (reinterpret_cast<uintptr_t>(dst) % sizeof(uint64_t) == 0 &&
+        n >= sizeof(uint64_t)) {
+      uint64_t word;
+      std::memcpy(&word, src, sizeof(word));
+      std::atomic_ref<uint64_t>(*reinterpret_cast<uint64_t *>(dst))
+          .store(word, std::memory_order_release);
+      dst += sizeof(uint64_t);
+      src += sizeof(uint64_t);
+      n -= sizeof(uint64_t);
+    } else {
+      *dst++ = *src++;
+      --n;
+    }
+  }
+}
+
 // PCIe caps a single memory read request at the Max_Read_Request_Size, whose
 // largest encoding (PCIe Gen 4 and earlier) is 4096 bytes, but root ports often
 // negotiate a smaller limit. Model a conservative 64-double-word (256-byte) cap
@@ -815,10 +840,12 @@ public:
                 " tag=" + std::to_string(req.tag()) +
                 " last=" + std::to_string(req.last());
         });
-    uint8_t *dataPtr = reinterpret_cast<uint8_t *>(req.address());
     size_t validBytes = req.validBytes();
+    std::vector<uint8_t> data(validBytes);
     for (size_t i = 0; i < validBytes; ++i)
-      dataPtr[i] = req.dataByte(i);
+      data[i] = req.dataByte(i);
+    storeToHostMem(reinterpret_cast<uint8_t *>(req.address()), data.data(),
+                   validBytes);
     HostMemWriteResp resp = req.tag();
     return MessageData::from(resp);
   }
