@@ -148,6 +148,21 @@ class SVHandleElementConstraint<string value, string handleElement>
                   handleElement, value, "sv::getHandleElementType($_self)">;
 
 //===----------------------------------------------------------------------===//
+// String type
+//===----------------------------------------------------------------------===//
+
+def SVStringType : SVType<"String"> {
+  let summary = "SystemVerilog string data type";
+  let description = [{
+    The string data type is an ordered collection of characters. Variables of
+    type string are dynamic as their length may vary during simulation.
+
+    See SystemVerilog Spec 6.16.
+  }];
+  let mnemonic = "string";
+}
+
+//===----------------------------------------------------------------------===//
 // UnpackedOpenArrayType type 
 //===----------------------------------------------------------------------===//
 
