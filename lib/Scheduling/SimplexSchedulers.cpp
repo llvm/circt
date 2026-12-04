@@ -175,7 +175,9 @@ protected:
   void moveBy(unsigned startTimeVariable, unsigned amount);
   unsigned getStartTime(unsigned startTimeVariable);
 
-  void dumpTableau();
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+  LLVM_DUMP_METHOD void dumpTableau();
+#endif
 
 public:
   explicit SimplexSchedulerBase(Operation *lastOp) : lastOp(lastOp) {}
@@ -772,7 +774,8 @@ unsigned SimplexSchedulerBase::getStartTime(unsigned startTimeVariable) {
   return getParametricConstant(-startTimeLocations[startTimeVariable]);
 }
 
-void SimplexSchedulerBase::dumpTableau() {
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+LLVM_DUMP_METHOD void SimplexSchedulerBase::dumpTableau() {
   for (unsigned j = 0; j < nColumns; ++j)
     dbgs() << "====";
   dbgs() << "==\n";
@@ -803,6 +806,7 @@ void SimplexSchedulerBase::dumpTableau() {
                      nonBasicVariables[j - firstNonBasicVariableColumn]);
   dbgs() << '\n';
 }
+#endif
 
 //===----------------------------------------------------------------------===//
 // SimplexScheduler
