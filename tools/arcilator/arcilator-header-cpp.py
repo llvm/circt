@@ -81,13 +81,11 @@ public:
     storage(runtimeInstance->modelState),
     view(&storage[0])
   {
-{% if model.initialFnSym %}
-    {{ model.initialFnSym }}(&storage[0]);
-{% endif %}
-    arcRuntimeOnInitialized(runtimeInstance);
+    arcRuntimeInitialize(runtimeInstance);
   }
 
   ~{{ model.name }}() {
+    arcRuntimeFinalize(runtimeInstance);
     arcRuntimeDeleteInstance(runtimeInstance);
     storage = nullptr;
     runtimeInstance = nullptr;
@@ -104,9 +102,10 @@ public:
 
   void eval() {
 #ifdef ARC_USE_COMPILED_RUNTIME_LIB
-    arcRuntimeOnEval(runtimeInstance);
-#endif
+    arcRuntimeEval(runtimeInstance);
+#else
     {{ model.evalFnSym }}(&storage[0]);
+#endif
   }
 
   ValueChangeDump<{{ model.name }}Layout> vcd(std::basic_ostream<char> &os) {

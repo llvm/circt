@@ -79,17 +79,14 @@ arcRuntimeIR_allocInstance(const ArcRuntimeModelInfo *model, const char *args);
 /// have been allocated by `arcRuntimeIR_allocInstance`.
 ARC_IR_EXPORT void arcRuntimeIR_deleteInstance(uint8_t *modelState);
 
-/// Pre-Eval hook of the runtime library.
-///
-/// Simulation drivers must call this once before every invocation of the
-/// model's `eval` function.
-ARC_IR_EXPORT void arcRuntimeIR_onEval(uint8_t *modelState);
+/// Run the model's initial procedures. See `arcRuntimeInitialize`.
+ARC_IR_EXPORT void arcRuntimeIR_initialize(uint8_t *modelState);
 
-/// Post-initialization hook of the runtime library.
-///
-/// Simulation drivers must call this once after the invocation of the model's
-/// `initial` function.
-ARC_IR_EXPORT void arcRuntimeIR_onInitialized(uint8_t *modelState);
+/// Evaluate one step of the model. See `arcRuntimeEval`.
+ARC_IR_EXPORT void arcRuntimeIR_eval(uint8_t *modelState);
+
+/// Run the model's final procedures. See `arcRuntimeFinalize`.
+ARC_IR_EXPORT void arcRuntimeIR_finalize(uint8_t *modelState);
 
 /// Prints a formatted string to stdout.
 ///

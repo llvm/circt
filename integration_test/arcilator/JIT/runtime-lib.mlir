@@ -17,6 +17,8 @@
 // CHECK:      d0 = 00
 // CHECK-NEXT: d0 = ca
 
+// DBGOFF-NOT: [ArcRuntime] Instance with ID 0 finalized
+// DBGON-NEXT: [ArcRuntime] Instance with ID 0 finalized
 // DBGOFF-NOT: [ArcRuntime] Deleting instance of model "flipflop" with ID 0 after 1 step(s)
 // DBGON-NEXT: [ArcRuntime] Deleting instance of model "flipflop" with ID 0 after 1 step(s)
 
@@ -29,6 +31,8 @@
 // CHECK:      d1 = 00
 // CHECK-NEXT: d1 = fe
 
+// DBGOFF-NOT: [ArcRuntime] Instance with ID 1 finalized
+// DBGON-NEXT: [ArcRuntime] Instance with ID 1 finalized
 // DBGOFF-NOT: [ArcRuntime] Deleting instance of model "flipflop" with ID 1 after 3 step(s)
 // DBGON-NEXT: [ArcRuntime] Deleting instance of model "flipflop" with ID 1 after 3 step(s)
 
