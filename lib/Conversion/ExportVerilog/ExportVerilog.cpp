@@ -1909,7 +1909,7 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
         return true;
       })
 
-      .Case<sv::StringType>([&](sv::StringType) {
+      .Case([&](sv::StringType) {
         os << "string";
         return true;
       })
