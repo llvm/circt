@@ -1908,7 +1908,6 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
         emitDims(dims, os, loc, emitter);
         return true;
       })
-
       .Case([&](sv::StringType) {
         os << "string";
         return true;
