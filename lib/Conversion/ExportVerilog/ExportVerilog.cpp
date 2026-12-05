@@ -301,7 +301,8 @@ static void getTypeDims(
     return getTypeDims(dims, uarray.getElementType(), loc, errorHandler);
   if (auto uarray = hw::type_dyn_cast<sv::UnpackedOpenArrayType>(type))
     return getTypeDims(dims, uarray.getElementType(), loc, errorHandler);
-  if (hw::type_isa<InterfaceType, StructType, EnumType, UnionType>(type))
+  if (hw::type_isa<InterfaceType, StructType, EnumType, UnionType,
+                   sv::StringType>(type))
     return;
 
   errorHandler(loc) << "value has an unsupported verilog type " << type;
@@ -380,7 +381,7 @@ static bool hasStructType(Type type) {
           [](auto parentType) {
             return hasStructType(parentType.getElementType());
           })
-      .Case<StructType, UnionType, EnumType, TypeAliasType>(
+      .Case<StructType, UnionType, EnumType, TypeAliasType, sv::StringType>(
           [](auto) { return true; })
       .Default([](auto) { return false; });
 }
@@ -1629,6 +1630,10 @@ static StringRef getVerilogDeclWord(Operation *op,
       return hasStructType(var.getElementType()) ? "automatic"
                                                  : "automatic logic";
 
+    // Strings are declared as `string x;`, without a `var` keyword.
+    if (isa<sv::StringType>(stripUnpackedTypes(var.getElementType())))
+      return "";
+
     switch (emitter.state.options.varOpDeclStyle) {
     case circt::LoweringOptions::VarOpDeclStyle::VarLogic:
       return hasExplicitType ? "var" : "var logic";
@@ -1903,7 +1908,10 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
         emitDims(dims, os, loc, emitter);
         return true;
       })
-
+      .Case([&](sv::StringType) {
+        os << "string";
+        return true;
+      })
       .Case<InterfaceType>([](InterfaceType ifaceType) { return false; })
       .Case<ModportType>([&](ModportType modportType) {
         auto modportAttr = modportType.getModport();
