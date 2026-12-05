@@ -2160,9 +2160,13 @@ ModuleEmitter::printParamValue(Attribute value, raw_ostream &os,
   // This returns true if the operand is signed.
   // TODO: This could try harder to omit redundant casts like the mainline
   // expression emitter.
-  auto emitOperand = [&](Attribute operand) -> bool {
+  auto emitOperand = [&](Attribute operand, bool isFirst = true) -> bool {
     // If surrounding with signed/unsigned, inner expr doesn't need parens.
+    // Operators are left associative, so an operand after the first that
+    // prints at the same precedence needs parens, like P * (Q / R).
     auto subprec = operandSign.has_value() ? LowestPrecedence : subprecedence;
+    if (!isFirst && !operandSign.has_value() && !hasOpenClose)
+      subprec = VerilogPrecedence(subprec - 1);
     if (operandSign.has_value())
       os << (*operandSign == IsSigned ? "$signed(" : "$unsigned(");
     auto signedness =
@@ -2201,7 +2205,7 @@ ModuleEmitter::printParamValue(Attribute value, raw_ostream &os,
     }
 
     os << operatorStr;
-    allOperandsSigned &= emitOperand(op);
+    allOperandsSigned &= emitOperand(op, /*isFirst=*/false);
   }
   if (hasOpenClose)
     os << closeStr;
@@ -2583,6 +2587,28 @@ private:
 };
 } // end anonymous namespace
 
+/// Return true if `rhs`, the right operand of the binary `op`, can be emitted
+/// at the precedence of `op`, so without parentheses. The left operands of
+/// `rhs` then join the expression of `op`: `a * (b * c)` prints as `a * b * c`,
+/// which reads as `(a * b) * c`. That keeps the value only when every operator
+/// on this left chain regroups with `op`: the same reassociative operator, or
+/// a subtraction under an addition (operands and result share one width, so
+/// + and - wrap the same way). A division or modulus on the chain under a
+/// multiplication does not regroup: `a * (b / c)` is not `(a * b) / c`.
+static bool rhsRegroupsWithParent(Operation *op, Value rhs) {
+  if (!isa<AddOp, MulOp, AndOp, OrOp, XorOp>(op))
+    return false;
+  Operation *cur = rhs.getDefiningOp();
+  while (cur && (cur->getName() == op->getName() ||
+                 (isa<AddOp>(op) && isa<SubOp>(cur))))
+    cur = cur->getOperand(0).getDefiningOp();
+  // The first operator on the chain that does not regroup must not print at
+  // the precedence of `op`. Division, modulus and parameter expressions, like
+  // `P / Q`, can share it with `*`.
+  return !(cur && isa<MulOp>(op) &&
+           isa<DivUOp, DivSOp, ModUOp, ModSOp, ParamValueOp>(cur));
+}
+
 SubExprInfo ExprEmitter::emitBinary(Operation *op, VerilogPrecedence prec,
                                     const char *syntax,
                                     unsigned emitBinaryFlags) {
@@ -2621,11 +2647,12 @@ SubExprInfo ExprEmitter::emitBinary(Operation *op, VerilogPrecedence prec,
 
   // Right associative operators are already generally variadic, we need to
   // handle things like: (a<4> == b<4>) == (c<3> == d<3>).  When processing the
-  // top operation of the tree, the rhs needs parens.  When processing
-  // known-reassociative operators like +, ^, etc we don't need parens.
+  // top operation of the tree, the rhs needs parens.  The rhs can skip parens
+  // only when regrouping cannot change the value, like a + (b + c) or
+  // a + (b - c), but not a * (b / c).
   // TODO: MLIR should have general "Associative" trait.
   auto rhsPrec = prec;
-  if (!isa<AddOp, MulOp, AndOp, OrOp, XorOp>(op))
+  if (!rhsRegroupsWithParent(op, op->getOperand(1)))
     rhsPrec = VerilogPrecedence(prec - 1);
 
   // If the RHS operand has self-determined width and always treated as
