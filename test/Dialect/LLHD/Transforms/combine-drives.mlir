@@ -376,3 +376,22 @@ hw.module @UnionArrayElementWholeDrives(in %u0 : !hw.union<x: i42, y: i1337>, in
 }
 
 func.func private @useSigI42(%arg0: !llhd.ref<i42>)
+
+hw.type_scope @WholeUnionTypes {
+  hw.typedecl @U : !hw.union<x: i32>
+}
+!U = !hw.typealias<@WholeUnionTypes::@U, !hw.union<x: i32>>
+
+// A whole drive to an aliased union needs only the array constructor.
+// CHECK-LABEL: @WholeAliasedUnionArrayElement
+hw.module @WholeAliasedUnionArrayElement(in %u : !U, out result : !hw.array<1x!U>) {
+  %idx = hw.constant 0 : i0
+  // CHECK: %a = llhd.sig
+  // CHECK-NEXT: [[ARRAY:%.+]] = hw.array_create %u
+  // CHECK-NEXT: llhd.assign %a, [[ARRAY]]
+  %a = llhd.sig : <!hw.array<1x!U>>
+  %element = llhd.sig.array_get %a[%idx] : <!hw.array<1x!U>>
+  llhd.assign %element, %u : !U
+  %value = llhd.prb %a : !hw.array<1x!U>
+  hw.output %value : !hw.array<1x!U>
+}
