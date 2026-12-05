@@ -349,7 +349,8 @@ def ClassOp : FIRRTLModuleLike<"class", [
                        DenseBoolArrayAttr:$portDirections,
                        ArrayRefAttr:$portNames, ArrayRefAttr:$portTypes,
                        ArrayRefAttr:$portSymbols, ArrayRefAttr:$portLocations,
-                       DefaultValuedAttr<ArrayRefAttr, "{}">:$domainInfo);
+                       DefaultValuedAttr<ArrayRefAttr, "{}">:$domainInfo,
+                       UnitAttr:$linkonce_odr);
   let results = (outs);
   let regions = (region SizedRegion<1>:$body);
 
