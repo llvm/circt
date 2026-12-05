@@ -340,14 +340,47 @@ void ExtractInstancesPass::collectAnnos() {
   }
 
   // Gather the annotations on instances to be extracted.
+  auto &nlaTable = getAnalysis<NLATable>();
   circuit.walk([&](InstanceOp inst) {
     SmallVector<Annotation, 1> instAnnos;
     Operation *module = inst.getReferencedModule(*instanceGraph);
 
-    // Module-level annotations.
+    // Module-level annotations. Dedup makes an annotation non-local when only
+    // some of the modules it merges carry it. Such an annotation applies only
+    // to the instance at the end of its path. Moving that instance extracts it
+    // from every instance of its parent, so reject a path that starts above the
+    // parent.
     auto it = annotatedModules.find(module);
-    if (it != annotatedModules.end())
-      instAnnos.append(it->second);
+    if (it != annotatedModules.end()) {
+      for (auto anno : it->second) {
+        auto nlaName = anno.getMember<FlatSymbolRefAttr>("circt.nonlocal");
+        if (!nlaName) {
+          instAnnos.push_back(anno);
+          continue;
+        }
+        auto nla = nlaTable.getNLA(nlaName.getAttr());
+        auto instSym = inst.getInnerSymAttr();
+        if (!nla || !instSym)
+          continue;
+        auto parentName =
+            inst->getParentOfType<FModuleLike>().getModuleNameAttr();
+        unsigned leafIdx = nla.getNamepath().size() - 2;
+        if (nla.modPart(leafIdx) != parentName ||
+            nla.refPart(leafIdx) != instSym.getSymName())
+          continue;
+        if (leafIdx != 0) {
+          inst.emitError("cannot extract instance `")
+              << inst.getName()
+              << "`: its extraction annotation only applies along the "
+                 "non-local path "
+              << nlaName << ", which starts above module `"
+              << parentName.getValue() << "`";
+          anyFailures = true;
+          continue;
+        }
+        instAnnos.push_back(anno);
+      }
+    }
 
     // Instance-level annotations.
     AnnotationSet::removeAnnotations(inst, [&](Annotation anno) {
