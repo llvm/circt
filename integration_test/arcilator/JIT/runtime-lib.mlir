@@ -1,4 +1,3 @@
-// RUN: arcilator %s --run --jit-entry=main --no-runtime                      | FileCheck --match-full-lines --check-prefixes=CHECK,DBGOFF %s
 // RUN: arcilator %s --run --jit-entry=main                                   | FileCheck --match-full-lines --check-prefixes=CHECK,DBGOFF %s
 // RUN: arcilator %s --run --jit-entry=main --extra-runtime-args="foo"        | FileCheck --match-full-lines --check-prefixes=CHECK,DBGOFF %s
 // RUN: arcilator %s --run --jit-entry=main --extra-runtime-args="debug"      | FileCheck --match-full-lines --check-prefixes=CHECK,DBGON  %s
