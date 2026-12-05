@@ -654,16 +654,12 @@ private:
 // address is stored byte by byte.
 static void storeToHostMem(uint8_t *dst, const uint8_t *src, size_t n) {
   size_t i = 0;
-  if (reinterpret_cast<uintptr_t>(dst) % sizeof(uint64_t) == 0) {
-    for (; i + sizeof(uint64_t) <= n; i += sizeof(uint64_t)) {
-      uint64_t word;
-      std::memcpy(&word, src + i, sizeof(word));
+  if (reinterpret_cast<uintptr_t>(dst) % sizeof(uint64_t) == 0)
+    for (; i + sizeof(uint64_t) <= n; i += sizeof(uint64_t))
       std::atomic_ref<uint64_t>(*reinterpret_cast<uint64_t *>(dst + i))
-          .store(word, std::memory_order_release);
-    }
-  }
-  for (; i < n; ++i)
-    dst[i] = src[i];
+          .store(*reinterpret_cast<const uint64_t *>(src + i),
+                 std::memory_order_release);
+  memcpy(dst + i, src + i, n - i);
 }
 
 // PCIe caps a single memory read request at the Max_Read_Request_Size, whose
