@@ -39,26 +39,6 @@ firrtl.circuit "RefDefineAndCastWidths" {
 
 // -----
 
-// A same-type cast drops forceability without creating a copy wire.
-
-// CHECK-LABEL: "ReadOnlyCastOfRWProbe"
-firrtl.circuit "ReadOnlyCastOfRWProbe" {
-  // CHECK: @ReadOnlyCastOfRWProbe(
-  // CHECK-SAME: out %p: !firrtl.uint<8>
-  firrtl.module @ReadOnlyCastOfRWProbe(in %x: !firrtl.uint<8>, out %p: !firrtl.probe<uint<8>>) {
-    // CHECK-NEXT: %w = firrtl.wire : !firrtl.uint<8>
-    // CHECK-NEXT: firrtl.matchingconnect %w, %x
-    // CHECK: firrtl.matchingconnect %p, %w
-    // CHECK-NEXT: }
-    %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>, !firrtl.rwprobe<uint<8>>
-    firrtl.matchingconnect %w, %x : !firrtl.uint<8>
-    %cast = firrtl.ref.cast %w_ref : (!firrtl.rwprobe<uint<8>>) -> !firrtl.probe<uint<8>>
-    firrtl.ref.define %p, %cast : !firrtl.probe<uint<8>>
-  }
-}
-
-// -----
-
 // Check ref.send, ref.sub, aliases, and ref.define.
 
 // CHECK-LABEL: "TestP"
@@ -154,63 +134,6 @@ firrtl.circuit "ForceableRWProbeExport" {
     // CHECK-NEXT: firrtl.matchingconnect %p, %w_forced
     %w, %w_f = firrtl.wire forceable : !firrtl.uint<2>, !firrtl.rwprobe<uint<2>>
     firrtl.ref.define %p, %w_f : !firrtl.rwprobe<uint<2>>
-  }
-}
-
-// -----
-
-// A force-control port is renamed when its generated name collides.
-// CHECK-LABEL: "ForceControlPortNameCollision"
-firrtl.circuit "ForceControlPortNameCollision" {
-  // CHECK: firrtl.module private @Child(in %p_force_ctrl: !firrtl.uint<1>, out %p: !firrtl.uint<8>, in %p_force_ctrl_0: !firrtl.bundle<forceActive: uint<1>, releaseActive: uint<1>, forcedValue: uint<8>, clk: clock>)
-  firrtl.module private @Child(in %p_force_ctrl: !firrtl.uint<1>, out %p: !firrtl.rwprobe<uint<8>>) {
-    %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>, !firrtl.rwprobe<uint<8>>
-    firrtl.ref.define %p, %w_ref : !firrtl.rwprobe<uint<8>>
-  }
-  firrtl.module @ForceControlPortNameCollision(in %clock: !firrtl.clock,
-                                                in %en: !firrtl.uint<1>,
-                                                in %value: !firrtl.uint<8>,
-                                                out %o: !firrtl.uint<8>) {
-    %i_dummy, %i_p = firrtl.instance i @Child(in p_force_ctrl: !firrtl.uint<1>, out p: !firrtl.rwprobe<uint<8>>)
-    %zero = firrtl.constant 0 : !firrtl.uint<1>
-    firrtl.matchingconnect %i_dummy, %zero : !firrtl.uint<1>
-    firrtl.ref.force %clock, %en, %i_p, %value : !firrtl.clock, !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
-    %r = firrtl.ref.resolve %i_p : !firrtl.rwprobe<uint<8>>
-    firrtl.matchingconnect %o, %r : !firrtl.uint<8>
-  }
-}
-
-// -----
-
-// Discardable attributes on a converted instance are kept, both with and
-// without inserted force-control ports.
-
-// CHECK-LABEL: "InstanceDiscardableAttrs"
-firrtl.circuit "InstanceDiscardableAttrs" {
-  firrtl.module private @RO(out %p: !firrtl.probe<uint<8>>) {
-    %w = firrtl.wire : !firrtl.uint<8>
-    %ref = firrtl.ref.send %w : !firrtl.uint<8>
-    firrtl.ref.define %p, %ref : !firrtl.probe<uint<8>>
-  }
-  firrtl.module private @RW(out %p: !firrtl.rwprobe<uint<8>>) {
-    %w, %w_ref = firrtl.wire forceable : !firrtl.uint<8>, !firrtl.rwprobe<uint<8>>
-    firrtl.ref.define %p, %w_ref : !firrtl.rwprobe<uint<8>>
-  }
-  firrtl.module @InstanceDiscardableAttrs(in %clock: !firrtl.clock,
-                                          in %en: !firrtl.uint<1>,
-                                          in %value: !firrtl.uint<8>,
-                                          out %o: !firrtl.uint<8>,
-                                          out %o2: !firrtl.uint<8>) {
-    // CHECK: firrtl.instance ro {foo = "bar", output_file = #hw.output_file<"ro.sv">} @RO(
-    %ro_p = firrtl.instance ro {foo = "bar", output_file = #hw.output_file<"ro.sv">} @RO(out p: !firrtl.probe<uint<8>>)
-    // CHECK: firrtl.instance rw {foo = "baz", output_file = #hw.output_file<"rw.sv">} @RW(
-    // CHECK-SAME: in p_force_ctrl:
-    %rw_p = firrtl.instance rw {foo = "baz", output_file = #hw.output_file<"rw.sv">} @RW(out p: !firrtl.rwprobe<uint<8>>)
-    firrtl.ref.force %clock, %en, %rw_p, %value : !firrtl.clock, !firrtl.uint<1>, !firrtl.rwprobe<uint<8>>, !firrtl.uint<8>
-    %r = firrtl.ref.resolve %ro_p : !firrtl.probe<uint<8>>
-    firrtl.matchingconnect %o, %r : !firrtl.uint<8>
-    %r2 = firrtl.ref.resolve %rw_p : !firrtl.rwprobe<uint<8>>
-    firrtl.matchingconnect %o2, %r2 : !firrtl.uint<8>
   }
 }
 

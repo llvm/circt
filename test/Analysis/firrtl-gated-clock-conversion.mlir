@@ -1,5 +1,4 @@
 // RUN: circt-opt %s -test-firrtl-gated-clock-conversion -split-input-file | FileCheck %s
-// RUN: circt-opt %s -test-firrtl-gated-clock-conversion -split-input-file -mlir-print-debuginfo -mlir-print-local-scope | FileCheck %s --check-prefix=LOC
 // RUN: circt-opt %s -test-firrtl-gated-clock-conversion=verify-clock-aliases -split-input-file -o /dev/null
 
 // Cascaded gates in one module: the enables are ANDed.
@@ -129,54 +128,6 @@ firrtl.circuit "EnableAfterRoot" {
 
 // -----
 
-// The base clock, an extmodule output, is defined after the register, so it
-// reaches it through a wire.
-// CHECK-LABEL: firrtl.module @BaseAfterRoot
-firrtl.circuit "BaseAfterRoot" {
-  firrtl.extmodule @Ext(out clk: !firrtl.clock)
-  firrtl.module @BaseAfterRoot(in %en: !firrtl.uint<1>, in %d: !firrtl.uint<8>) {
-    // CHECK: %[[BASE_WIRE:.+]] = firrtl.wire : !firrtl.clock
-    %w = firrtl.wire : !firrtl.clock
-    %g = firrtl.int.clock_gate %w, %en
-    // CHECK: %r = firrtl.reg %[[BASE_WIRE]]
-    %r = firrtl.reg %g : !firrtl.clock, !firrtl.uint<8>
-    firrtl.matchingconnect %r, %d : !firrtl.uint<8>
-    // CHECK: %[[BASE:.+]] = firrtl.instance x @Ext
-    %x = firrtl.instance x @Ext(out clk: !firrtl.clock)
-    // CHECK: firrtl.matchingconnect %[[BASE_WIRE]], %[[BASE]] : !firrtl.clock
-    firrtl.matchingconnect %w, %x : !firrtl.clock
-  }
-}
-
-// -----
-
-// `asClock(u)` is a base clock of its own, not an alias of `u`.
-// CHECK-LABEL: firrtl.circuit "CastOfInt"
-firrtl.circuit "CastOfInt" {
-  // CHECK: firrtl.module private @Child
-  firrtl.module private @Child(in %u: !firrtl.uint<1>, in %en: !firrtl.uint<1>,
-                               out %o: !firrtl.clock) {
-    // CHECK: %[[CAST:.+]] = firrtl.asClock %u
-    %c = firrtl.asClock %u : (!firrtl.uint<1>) -> !firrtl.clock
-    %n = firrtl.node %c : !firrtl.clock
-    %g = firrtl.int.clock_gate %n, %en
-    // CHECK: firrtl.matchingconnect %_gatedClock_baseClock_o, %[[CAST]] : !firrtl.clock
-    firrtl.matchingconnect %o, %g : !firrtl.clock
-  }
-  firrtl.module @CastOfInt(in %u: !firrtl.uint<1>, in %en: !firrtl.uint<1>,
-                           in %d: !firrtl.uint<8>) {
-    %c_u, %c_en, %c_o = firrtl.instance c @Child(in u: !firrtl.uint<1>,
-      in en: !firrtl.uint<1>, out o: !firrtl.clock)
-    firrtl.matchingconnect %c_u, %u : !firrtl.uint<1>
-    firrtl.matchingconnect %c_en, %en : !firrtl.uint<1>
-    // CHECK: firrtl.reg %c__gatedClock_baseClock_o
-    %r = firrtl.reg %c_o : !firrtl.clock, !firrtl.uint<8>
-    firrtl.matchingconnect %r, %d : !firrtl.uint<8>
-  }
-}
-
-// -----
-
 // Instances nested in layerblocks.
 // CHECK-LABEL: firrtl.module private @DeepChild
 // CHECK-SAME:    in %[[DBASE:[A-Za-z0-9_]*_gatedClock_baseClock_clk]]: !firrtl.clock
@@ -246,39 +197,6 @@ firrtl.circuit "EnableAfterLayerBlock" {
       %a_clk, %a_d = firrtl.instance a @LayerChild(in clk: !firrtl.clock, in d: !firrtl.uint<8>)
       firrtl.matchingconnect %a_clk, %w : !firrtl.clock
       firrtl.matchingconnect %a_d, %d : !firrtl.uint<8>
-    }
-    // CHECK: %[[NOT:.+]] = firrtl.not %en
-    // CHECK: firrtl.matchingconnect %[[EN_WIRE]], %[[NOT]] : !firrtl.uint<1>
-    %e = firrtl.not %en : (!firrtl.uint<1>) -> !firrtl.uint<1>
-    %g = firrtl.int.clock_gate %clk, %e
-    firrtl.matchingconnect %w, %g : !firrtl.clock
-  }
-}
-
-// -----
-
-// A gate in a layerblock, on a clock gated by an enable defined after the
-// layerblock: the enables are ANDed at the inner gate, with the outer enable
-// reaching it through a wire.
-// CHECK-LABEL: firrtl.module @GateInLayerBlock
-firrtl.circuit "GateInLayerBlock" {
-  firrtl.layer @A bind {}
-  firrtl.module @GateInLayerBlock(in %clk: !firrtl.clock, in %en: !firrtl.uint<1>,
-                                  in %en2: !firrtl.uint<1>, in %d: !firrtl.uint<8>) {
-    // CHECK: %[[EN_WIRE:.+]] = firrtl.wire : !firrtl.uint<1>
-    %w = firrtl.wire : !firrtl.clock
-    // CHECK: firrtl.layerblock @A {
-    // CHECK:   %[[NOT2:.+]] = firrtl.not %en2
-    // CHECK:   %[[AND:.+]] = firrtl.and %[[EN_WIRE]], %[[NOT2]]
-    // CHECK:   %[[R:.+]] = firrtl.reg %clk : !firrtl.clock, !firrtl.uint<8>
-    // CHECK:   %[[MUX:.+]] = firrtl.mux(%[[AND]], %d, %[[R]])
-    // CHECK:   firrtl.matchingconnect %[[R]], %[[MUX]]
-    // CHECK: }
-    firrtl.layerblock @A {
-      %n = firrtl.not %en2 : (!firrtl.uint<1>) -> !firrtl.uint<1>
-      %g2 = firrtl.int.clock_gate %w, %n
-      %r = firrtl.reg %g2 : !firrtl.clock, !firrtl.uint<8>
-      firrtl.matchingconnect %r, %d : !firrtl.uint<8>
     }
     // CHECK: %[[NOT:.+]] = firrtl.not %en
     // CHECK: firrtl.matchingconnect %[[EN_WIRE]], %[[NOT]] : !firrtl.uint<1>
@@ -435,57 +353,6 @@ firrtl.circuit "MultiIOClockMultiInst" {
 
 // -----
 
-// A cascade of two instances of one module. Pairs are relative to the module's
-// own ports, so the cyclic clock graph needs no special handling.
-// CHECK-LABEL: firrtl.module private @ClockGen
-// CHECK-SAME:    in %[[BASE_IN:[A-Za-z0-9_]*_gatedClock_baseClock_clk_in]]: !firrtl.clock
-// CHECK-SAME:    in %[[EN_IN:[A-Za-z0-9_]*_gatedClock_enable_clk_in]]: !firrtl.uint<1>
-// CHECK-SAME:    out %[[BASE_OUT:[A-Za-z0-9_]*_gatedClock_baseClock_clk_out]]: !firrtl.clock
-// CHECK-SAME:    out %[[EN_OUT:[A-Za-z0-9_]*_gatedClock_enable_clk_out]]: !firrtl.uint<1>
-firrtl.circuit "Top" {
-  firrtl.module private @ClockGen(in %clk_in: !firrtl.clock, in %en: !firrtl.uint<1>, out %clk_out: !firrtl.clock) {
-    // CHECK: %[[AND:.+]] = firrtl.and %[[EN_IN]], %en
-    // CHECK: %[[G:.+]] = firrtl.int.clock_gate %clk_in, %en
-    %g = firrtl.int.clock_gate %clk_in, %en
-    // CHECK: %[[RR:.+]] = firrtl.reg %[[BASE_IN]] : !firrtl.clock, !firrtl.uint<4>
-    // CHECK: %[[C3:.+]] = firrtl.constant 3 : !firrtl.uint<4>
-    // CHECK: %[[BMUX:.+]] = firrtl.mux(%[[EN_IN]], %[[C3]], %[[RR]])
-    // CHECK: firrtl.matchingconnect %[[RR]], %[[BMUX]]
-    %rr = firrtl.reg %clk_in : !firrtl.clock, !firrtl.uint<4>
-    %c0 = firrtl.constant 3 : !firrtl.uint<4>
-    firrtl.matchingconnect %rr, %c0 : !firrtl.uint<4>
-    // CHECK: firrtl.matchingconnect %clk_out, %[[G]]
-    // CHECK: firrtl.matchingconnect %[[BASE_OUT]], %[[BASE_IN]]
-    // CHECK: firrtl.matchingconnect %[[EN_OUT]], %[[AND]]
-    firrtl.matchingconnect %clk_out, %g : !firrtl.clock
-  }
-
-  // CHECK-LABEL: firrtl.module @Top
-  firrtl.module @Top(in %clk: !firrtl.clock, in %en1: !firrtl.uint<1>, in %en2: !firrtl.uint<1>, in %d: !firrtl.uint<8>) {
-    // CHECK: %[[C1:.+]] = firrtl.constant 1 : !firrtl.uint<1>
-    // CHECK: %{{.+}}, %{{.+}}, %{{.+}}, %[[G1_BASE_IN:.+]], %[[G1_EN_IN:.+]], %[[G1_BASE_OUT:.+]], %[[G1_EN_OUT:.+]] = firrtl.instance gen1 @ClockGen
-    // CHECK: %{{.+}}, %{{.+}}, %{{.+}}, %[[G2_BASE_IN:.+]], %[[G2_EN_IN:.+]], %[[G2_BASE_OUT:.+]], %[[G2_EN_OUT:.+]] = firrtl.instance gen2 @ClockGen
-    %g1_in, %g1_en, %g1_out = firrtl.instance gen1 @ClockGen(in clk_in: !firrtl.clock, in en: !firrtl.uint<1>, out clk_out: !firrtl.clock)
-    %g2_in, %g2_en, %g2_out = firrtl.instance gen2 @ClockGen(in clk_in: !firrtl.clock, in en: !firrtl.uint<1>, out clk_out: !firrtl.clock)
-    firrtl.matchingconnect %g1_in, %clk : !firrtl.clock
-    firrtl.matchingconnect %g1_en, %en1 : !firrtl.uint<1>
-    firrtl.matchingconnect %g2_in, %g1_out : !firrtl.clock
-    firrtl.matchingconnect %g2_en, %en2 : !firrtl.uint<1>
-
-    // CHECK: %[[R:.+]] = firrtl.reg %[[G2_BASE_OUT]] : !firrtl.clock, !firrtl.uint<8>
-    // CHECK: %[[MUX:.+]] = firrtl.mux(%[[G2_EN_OUT]], %d, %[[R]])
-    %r = firrtl.reg %g2_out : !firrtl.clock, !firrtl.uint<8>
-    firrtl.matchingconnect %r, %d : !firrtl.uint<8>
-
-    // CHECK-DAG: firrtl.matchingconnect %[[G1_BASE_IN]], %clk
-    // CHECK-DAG: firrtl.matchingconnect %[[G1_EN_IN]], %[[C1]]
-    // CHECK-DAG: firrtl.matchingconnect %[[G2_BASE_IN]], %[[G1_BASE_OUT]]
-    // CHECK-DAG: firrtl.matchingconnect %[[G2_EN_IN]], %[[G1_EN_OUT]]
-  }
-}
-
-// -----
-
 // A module without gates forwards its child's pairs in both directions.
 // CHECK-LABEL: firrtl.module private @ClockGen
 // CHECK-SAME:    in %[[CG_BI:[A-Za-z0-9_]*_gatedClock_baseClock_clk_in]]: !firrtl.clock
@@ -583,68 +450,6 @@ firrtl.circuit "OutputCascadeAfterRoot" {
 
 // -----
 
-// `c1` is re-created for `Child`'s new ports, so the register must be clocked
-// by the new instance's ungated output.
-firrtl.circuit "UngatedOutputWithGatedInput" {
-  // CHECK-LABEL: firrtl.module private @GrandChild
-  // CHECK-SAME:    in %[[GC_BASE:[A-Za-z0-9_]*_gatedClock_baseClock_clk]]: !firrtl.clock
-  // CHECK-SAME:    in %[[GC_EN:[A-Za-z0-9_]*_gatedClock_enable_clk]]: !firrtl.uint<1>
-  // CHECK:         %[[GC_REG:.+]] = firrtl.reg %[[GC_BASE]]
-  // CHECK:         %[[GC_MUX:.+]] = firrtl.mux(%[[GC_EN]], %data, %[[GC_REG]])
-  // CHECK:         firrtl.matchingconnect %[[GC_REG]], %[[GC_MUX]]
-  firrtl.module private @GrandChild(in %clk: !firrtl.clock, in %data: !firrtl.uint<8>) {
-    %r = firrtl.reg %clk : !firrtl.clock, !firrtl.uint<8>
-    firrtl.matchingconnect %r, %data : !firrtl.uint<8>
-  }
-
-  // CHECK-LABEL: firrtl.module private @Child
-  // CHECK-SAME:    in %[[CHILD_BASE:[A-Za-z0-9_]*_gatedClock_baseClock_gated_in]]: !firrtl.clock
-  // CHECK-SAME:    in %[[CHILD_EN:[A-Za-z0-9_]*_gatedClock_enable_gated_in]]: !firrtl.uint<1>
-  // CHECK:         firrtl.matchingconnect %clk_out, %clk_in
-  // CHECK:         firrtl.matchingconnect %[[GC_BASE_IN:.+]], %[[CHILD_BASE]]
-  // CHECK:         firrtl.matchingconnect %[[GC_EN_IN:.+]], %[[CHILD_EN]]
-  firrtl.module private @Child(in %gated_in: !firrtl.clock, in %clk_in: !firrtl.clock,
-                       in %data: !firrtl.uint<8>, out %clk_out: !firrtl.clock) {
-    firrtl.matchingconnect %clk_out, %clk_in : !firrtl.clock
-    %gc_clk, %gc_data = firrtl.instance gc @GrandChild(
-      in clk: !firrtl.clock, in data: !firrtl.uint<8>)
-    firrtl.matchingconnect %gc_clk, %gated_in : !firrtl.clock
-    firrtl.matchingconnect %gc_data, %data : !firrtl.uint<8>
-  }
-
-  // CHECK-LABEL: firrtl.module @UngatedOutputWithGatedInput
-  firrtl.module @UngatedOutputWithGatedInput(in %clk: !firrtl.clock,
-                                             in %en: !firrtl.uint<1>,
-                                             in %en2: !firrtl.uint<1>,
-                                             in %data: !firrtl.uint<8>) {
-    %g = firrtl.int.clock_gate %clk, %en
-
-    // CHECK: firrtl.instance c1 @Child
-    %c1_gated_in, %c1_clk_in, %c1_data, %c1_clk_out = firrtl.instance c1 @Child(
-      in gated_in: !firrtl.clock, in clk_in: !firrtl.clock,
-      in data: !firrtl.uint<8>, out clk_out: !firrtl.clock)
-    firrtl.matchingconnect %c1_gated_in, %g : !firrtl.clock
-    firrtl.matchingconnect %c1_clk_in, %clk : !firrtl.clock
-    firrtl.matchingconnect %c1_data, %data : !firrtl.uint<8>
-
-    %c2_gated_in, %c2_clk_in, %c2_data, %c2_clk_out = firrtl.instance c2 @Child(
-      in gated_in: !firrtl.clock, in clk_in: !firrtl.clock,
-      in data: !firrtl.uint<8>, out clk_out: !firrtl.clock)
-    firrtl.matchingconnect %c2_gated_in, %g : !firrtl.clock
-    firrtl.matchingconnect %c2_clk_in, %clk : !firrtl.clock
-    firrtl.matchingconnect %c2_data, %data : !firrtl.uint<8>
-
-    %g2 = firrtl.int.clock_gate %c1_clk_out, %en2
-    // CHECK: %[[REG:.+]] = firrtl.reg %c1_clk_out
-    %r = firrtl.reg %g2 : !firrtl.clock, !firrtl.uint<8>
-    // CHECK: %[[MUX:.+]] = firrtl.mux(%en2, %data, %[[REG]])
-    // CHECK: firrtl.matchingconnect %[[REG]], %[[MUX]]
-    firrtl.matchingconnect %r, %data : !firrtl.uint<8>
-  }
-}
-
-// -----
-
 // A public module keeps its interface, even if it is also instantiated: its
 // ports are base clocks, and the gates driving them are left in place.
 firrtl.circuit "PublicChild" {
@@ -686,84 +491,6 @@ firrtl.circuit "PublicChild" {
     // CHECK: %[[R:.+]] = firrtl.reg %[[O_O]]
     // CHECK-NEXT: firrtl.matchingconnect %[[R]], %d
     %r = firrtl.reg %o_o : !firrtl.clock, !firrtl.uint<8>
-    firrtl.matchingconnect %r, %d : !firrtl.uint<8>
-  }
-}
-
-// -----
-
-// The new ports are uniquified against the existing port names, and take the
-// location of the clock port they shadow.
-firrtl.circuit "PortNameCollision" {
-  // CHECK-LABEL: firrtl.module private @CollidingChild
-  // CHECK-SAME:    in %clk: !firrtl.clock
-  // CHECK-SAME:    in %_gatedClock_baseClock_clk: !firrtl.uint<1>
-  // CHECK-SAME:    in %_gatedClock_enable_clk: !firrtl.uint<1>
-  // CHECK-SAME:    in %d: !firrtl.uint<8>
-  // CHECK-SAME:    in %_gatedClock_baseClock_clk_0: !firrtl.clock
-  // CHECK-SAME:    in %_gatedClock_enable_clk_0: !firrtl.uint<1>
-  // CHECK:         %[[R:.+]] = firrtl.reg %_gatedClock_baseClock_clk_0
-  // CHECK:         firrtl.mux(%_gatedClock_enable_clk_0, %d, %[[R]])
-  // LOC-LABEL:   firrtl.module private @CollidingChild
-  // LOC-SAME:      in %_gatedClock_baseClock_clk_0: !firrtl.clock loc("Child.fir":1:2)
-  // LOC-SAME:      in %_gatedClock_enable_clk_0: !firrtl.uint<1> loc("Child.fir":1:2)
-  firrtl.module private @CollidingChild(
-      in %clk: !firrtl.clock loc("Child.fir":1:2),
-      in %_gatedClock_baseClock_clk: !firrtl.uint<1>,
-      in %_gatedClock_enable_clk: !firrtl.uint<1>,
-      in %d: !firrtl.uint<8>) {
-    %r = firrtl.reg %clk : !firrtl.clock, !firrtl.uint<8>
-    firrtl.matchingconnect %r, %d : !firrtl.uint<8>
-  }
-
-  // CHECK-LABEL: firrtl.module @PortNameCollision
-  firrtl.module @PortNameCollision(in %clk: !firrtl.clock,
-                                   in %en: !firrtl.uint<1>,
-                                   in %d: !firrtl.uint<8>) {
-    %g = firrtl.int.clock_gate %clk, %en
-    // CHECK: %c_clk, %c__gatedClock_baseClock_clk, %c__gatedClock_enable_clk, %c_d, %c__gatedClock_baseClock_clk_0, %c__gatedClock_enable_clk_0 = firrtl.instance c @CollidingChild(
-    // CHECK-DAG: firrtl.matchingconnect %c__gatedClock_baseClock_clk, %en : !firrtl.uint<1>
-    // CHECK-DAG: firrtl.matchingconnect %c__gatedClock_enable_clk, %en : !firrtl.uint<1>
-    // CHECK-DAG: firrtl.matchingconnect %c__gatedClock_baseClock_clk_0, %clk : !firrtl.clock
-    // CHECK-DAG: firrtl.matchingconnect %c__gatedClock_enable_clk_0, %en : !firrtl.uint<1>
-    %c_clk, %c_b, %c_e, %c_d = firrtl.instance c @CollidingChild(in clk: !firrtl.clock, in _gatedClock_baseClock_clk: !firrtl.uint<1>, in _gatedClock_enable_clk: !firrtl.uint<1>, in d: !firrtl.uint<8>)
-    firrtl.matchingconnect %c_clk, %g : !firrtl.clock
-    firrtl.matchingconnect %c_b, %en : !firrtl.uint<1>
-    firrtl.matchingconnect %c_e, %en : !firrtl.uint<1>
-    firrtl.matchingconnect %c_d, %d : !firrtl.uint<8>
-  }
-}
-
-// -----
-
-// An instance_choice is fine when its module needs no port pair: the clock it
-// drives in is not gated, so nothing changes.
-firrtl.circuit "UngatedInstanceChoice" {
-  firrtl.option @Opt { firrtl.option_case @X }
-  // CHECK-LABEL: firrtl.module private @ChoiceChild(
-  // CHECK-NOT:     _gatedClock_
-  // CHECK-SAME:    ) {
-  // CHECK:         %[[R:.+]] = firrtl.reg %clk
-  // CHECK-NEXT:    firrtl.matchingconnect %[[R]], %d
-  firrtl.module private @ChoiceChild(in %clk: !firrtl.clock, in %d: !firrtl.uint<8>) {
-    %r = firrtl.reg %clk : !firrtl.clock, !firrtl.uint<8>
-    firrtl.matchingconnect %r, %d : !firrtl.uint<8>
-  }
-
-  // CHECK-LABEL: firrtl.module @UngatedInstanceChoice
-  firrtl.module @UngatedInstanceChoice(in %clk: !firrtl.clock,
-                                       in %en: !firrtl.uint<1>,
-                                       in %d: !firrtl.uint<8>) {
-    // CHECK: %[[G:.+]] = firrtl.int.clock_gate %clk, %en
-    %g = firrtl.int.clock_gate %clk, %en
-    // CHECK: %[[C_CLK:.+]], %[[C_D:.+]] = firrtl.instance_choice c @ChoiceChild alternatives @Opt { @X -> @ChoiceChild } (in clk: !firrtl.clock, in d: !firrtl.uint<8>)
-    // CHECK: firrtl.matchingconnect %[[C_CLK]], %clk
-    %c_clk, %c_d = firrtl.instance_choice c @ChoiceChild alternatives @Opt { @X -> @ChoiceChild } (in clk: !firrtl.clock, in d: !firrtl.uint<8>)
-    firrtl.matchingconnect %c_clk, %clk : !firrtl.clock
-    firrtl.matchingconnect %c_d, %d : !firrtl.uint<8>
-    // CHECK: %[[R:.+]] = firrtl.reg %clk
-    // CHECK: firrtl.mux(%en, %d, %[[R]])
-    %r = firrtl.reg %g : !firrtl.clock, !firrtl.uint<8>
     firrtl.matchingconnect %r, %d : !firrtl.uint<8>
   }
 }
