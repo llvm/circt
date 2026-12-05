@@ -81,3 +81,44 @@ firrtl.circuit "Layers" {
     firrtl.instance enabledLayers {layers = [@A]} @EnabledLayers()
   }
 }
+
+// Test that a module is NOT annotated when any of its instances has an inner
+// symbol, since a hierpath or OM path may target that instance.
+firrtl.circuit "InnerSym" {
+  hw.hierpath private @nla [@InnerSym::@sym]
+  // CHECK-LABEL: firrtl.module @InnerSym
+  firrtl.module @InnerSym(in %a: !firrtl.uint<8>) {
+    %child0_x = firrtl.instance child0 @InnerSymChild(in x: !firrtl.uint<8>)
+    %child1_x = firrtl.instance child1 sym @sym {annotations = [{circt.nonlocal = @nla, class = "circt.tracker", id = distinct[0]<>}]} @InnerSymChild(in x: !firrtl.uint<8>)
+    firrtl.matchingconnect %child0_x, %a : !firrtl.uint<8>
+    firrtl.matchingconnect %child1_x, %a : !firrtl.uint<8>
+  }
+
+  // CHECK-LABEL: firrtl.module private @InnerSymChild
+  // CHECK-NOT: InlineAnnotation
+  firrtl.module private @InnerSymChild(in %x: !firrtl.uint<8>) {}
+}
+
+// Test that modules instantiated by an instance choice are NOT annotated,
+// since the inliner cannot inline instance choices.
+firrtl.circuit "InstanceChoice" {
+  firrtl.option @Platform {
+    firrtl.option_case @FPGA
+  }
+
+  // CHECK-LABEL: firrtl.module @InstanceChoice
+  firrtl.module @InstanceChoice(in %a: !firrtl.uint<8>) {
+    %inst_x = firrtl.instance_choice inst @DefaultTarget alternatives @Platform {
+      @FPGA -> @FPGATarget
+    } (in x: !firrtl.uint<8>)
+    firrtl.matchingconnect %inst_x, %a : !firrtl.uint<8>
+  }
+
+  // CHECK-LABEL: firrtl.module private @DefaultTarget
+  // CHECK-NOT: InlineAnnotation
+  firrtl.module private @DefaultTarget(in %x: !firrtl.uint<8>) {}
+
+  // CHECK-LABEL: firrtl.module private @FPGATarget
+  // CHECK-NOT: InlineAnnotation
+  firrtl.module private @FPGATarget(in %x: !firrtl.uint<8>) {}
+}
