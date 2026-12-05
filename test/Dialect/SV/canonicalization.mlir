@@ -341,3 +341,77 @@ hw.module @Issue7563(in %in: i8) {
   sv.var_assign %r, %in : i8
   hw.output
 }
+
+// A constant synchronous reset is dropped: at 0 the body is kept, at 1 the
+// reset block replaces it. Asynchronous resets are left alone.
+// CHECK-LABEL: hw.module @alwaysff_const_reset
+hw.module @alwaysff_const_reset(in %clk : i1, in %rst : i1, in %a : i8, in %b : i8) {
+  %true = hw.constant true
+  %false = hw.constant false
+  %c0_i8 = hw.constant 0 : i8
+  %r = sv.reg : !hw.inout<i8>
+
+  // CHECK:      sv.alwaysff(posedge %clk) {
+  // CHECK-NEXT:   sv.passign %r, %a : i8
+  // CHECK-NEXT: }{{$}}
+  sv.alwaysff(posedge %clk) {
+    sv.passign %r, %a : i8
+  }(syncreset : posedge %false) {
+    sv.passign %r, %c0_i8 : i8
+  }
+
+  // CHECK-NEXT: sv.alwaysff(posedge %clk) {
+  // CHECK-NEXT:   sv.passign %r, %c0_i8 : i8
+  // CHECK-NEXT: }{{$}}
+  sv.alwaysff(posedge %clk) {
+    %x = comb.add %a, %b : i8
+    sv.passign %r, %x : i8
+  }(syncreset : posedge %true) {
+    sv.passign %r, %c0_i8 : i8
+  }
+
+  // CHECK-NEXT: sv.alwaysff(posedge %clk) {
+  // CHECK-NEXT:   sv.passign %r, %a : i8
+  // CHECK-NEXT: }(asyncreset : posedge %false) {
+  sv.alwaysff(posedge %clk) {
+    sv.passign %r, %a : i8
+  }(asyncreset : posedge %false) {
+    sv.passign %r, %c0_i8 : i8
+  }
+
+  // CHECK:      sv.alwaysff(posedge %clk) {
+  // CHECK-NEXT:   sv.passign %r, %b : i8
+  // CHECK-NEXT: }(asyncreset : negedge %true) {
+  sv.alwaysff(posedge %clk) {
+    sv.passign %r, %b : i8
+  }(asyncreset : negedge %true) {
+    sv.passign %r, %c0_i8 : i8
+  }
+
+  // CHECK:      sv.alwaysff(posedge %clk) {
+  // CHECK-NEXT:   sv.passign %r, %a : i8
+  // CHECK-NEXT: }(asyncreset : posedge %true) {
+  sv.alwaysff(posedge %clk) {
+    sv.passign %r, %a : i8
+  }(asyncreset : posedge %true) {
+    sv.passign %r, %c0_i8 : i8
+  }
+
+  // CHECK:      sv.alwaysff(posedge %clk) {
+  // CHECK-NEXT:   sv.passign %r, %a : i8
+  // CHECK-NEXT: }(asyncreset : negedge %false) {
+  sv.alwaysff(posedge %clk) {
+    sv.passign %r, %a : i8
+  }(asyncreset : negedge %false) {
+    sv.passign %r, %c0_i8 : i8
+  }
+
+  // CHECK:      sv.alwaysff(posedge %clk) {
+  // CHECK-NEXT:   sv.passign %r, %a : i8
+  // CHECK-NEXT: }(syncreset : posedge %rst) {
+  sv.alwaysff(posedge %clk) {
+    sv.passign %r, %a : i8
+  }(syncreset : posedge %rst) {
+    sv.passign %r, %c0_i8 : i8
+  }
+}
