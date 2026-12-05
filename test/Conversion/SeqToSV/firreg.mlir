@@ -1086,3 +1086,18 @@ hw.module @PresetRegUnderIfdef(in %clock : !seq.clock, in %value : i1) {
   // CHECK-NOT: sv.xmr.ref
   hw.output
 }
+
+hw.type_scope @TypeScope {
+  hw.typedecl @U : i8
+}
+
+// Randomized initialization of a register whose type is a type alias.
+// COMMON-LABEL: hw.module @TypeAlias
+hw.module @TypeAlias(in %clock: !seq.clock, in %i: !hw.typealias<@TypeScope::@U, i8>, out o: !hw.typealias<@TypeScope::@U, i8>) {
+  %r = seq.firreg %i clock %clock {firrtl.random_init_start = 0 : ui64} : !hw.typealias<@TypeScope::@U, i8>
+  hw.output %r : !hw.typealias<@TypeScope::@U, i8>
+  // CHECK:      sv.ifdef.procedural @RANDOMIZE_REG_INIT {
+  // CHECK:        %[[BITS:.+]] = comb.extract %{{.+}} from 0 : (i32) -> i8
+  // CHECK-NEXT:   %[[CAST:.+]] = hw.bitcast %[[BITS]] : (i8) -> !hw.typealias<@TypeScope::@U, i8>
+  // CHECK-NEXT:   sv.bpassign %r, %[[CAST]] : !sv.var<!hw.typealias<@TypeScope::@U, i8>>, !hw.typealias<@TypeScope::@U, i8>
+}

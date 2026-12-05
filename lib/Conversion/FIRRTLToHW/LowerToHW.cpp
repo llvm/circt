@@ -3586,7 +3586,7 @@ LogicalResult FIRRTLLowering::visitExpr(SubfieldOp op) {
 
 LogicalResult FIRRTLLowering::visitExpr(VectorCreateOp op) {
   auto resultType = lowerType(op.getResult().getType());
-  auto arrayType = cast<hw::ArrayType>(resultType);
+  auto arrayType = hw::type_cast<hw::ArrayType>(resultType);
   SmallVector<Value> operands;
   // NOTE: The operand order must be inverted.
   for (auto oper : llvm::reverse(op.getOperands())) {
@@ -3604,7 +3604,7 @@ LogicalResult FIRRTLLowering::visitExpr(VectorCreateOp op) {
 
 LogicalResult FIRRTLLowering::visitExpr(BundleCreateOp op) {
   auto resultType = lowerType(op.getResult().getType());
-  auto structType = cast<hw::StructType>(resultType);
+  auto structType = hw::type_cast<hw::StructType>(resultType);
   SmallVector<Value> operands;
   for (auto [oper, field] :
        llvm::zip_equal(op.getOperands(), structType.getElements())) {
