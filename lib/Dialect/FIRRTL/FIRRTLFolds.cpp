@@ -2398,6 +2398,40 @@ static LogicalResult canonicalizeSingleSetConnect(MatchingConnectOp op,
   return success();
 }
 
+// Replace a wire with the output or instance input port that it drives:
+//   port <= w; w <= x; use(w)  ->  port <= x; use(port)
+// The port must not have a symbol, since readers move to the port.
+static LogicalResult canonicalizeWireDrivingPort(MatchingConnectOp op,
+                                                 PatternRewriter &rewriter) {
+  auto port = op.getDest();
+  auto *instance = port.getDefiningOp();
+  if ((instance && !isa<FInstanceLike>(instance)) || hasDontTouch(port) ||
+      getSingleConnectUserOf(port) != op)
+    return failure();
+
+  // The source must be a wire that can be removed.
+  auto wire = op.getSrc().getDefiningOp<WireOp>();
+  if (!wire || hasDontTouch(wire) || !AnnotationSet(wire).empty() ||
+      !hasDroppableName(wire) || wire.isForceable())
+    return failure();
+
+  // The wire must have one driver.
+  auto writer = getSingleConnectUserOf(wire.getResult());
+  if (!writer)
+    return failure();
+
+  // The port must dominate all users of the wire.
+  if (wire->getBlock() != port.getParentBlock() ||
+      (instance && !instance->isBeforeInBlock(wire)))
+    return failure();
+
+  rewriter.eraseOp(op);
+  rewriter.modifyOpInPlace(writer,
+                           [&]() { writer.getDestMutable().assign(port); });
+  rewriter.replaceOp(wire, port);
+  return success();
+}
+
 void ConnectOp::getCanonicalizationPatterns(RewritePatternSet &results,
                                             MLIRContext *context) {
   results.insert<patterns::ConnectExtension, patterns::ConnectSameType>(
@@ -2411,6 +2445,9 @@ LogicalResult MatchingConnectOp::canonicalize(MatchingConnectOp op,
   // If there is a simple value connected to a foldable decl like a wire or reg,
   // see if we can eliminate the decl.
   if (succeeded(canonicalizeSingleSetConnect(op, rewriter)))
+    return success();
+
+  if (succeeded(canonicalizeWireDrivingPort(op, rewriter)))
     return success();
   return failure();
 }
