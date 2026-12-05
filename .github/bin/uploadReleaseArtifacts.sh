@@ -178,6 +178,15 @@ configLinuxRunner=$(cat <<EOF
 ]
 EOF
 )
+configLinuxArmRunner=$(cat <<EOF
+[
+  {
+    "runner": "ubuntu-24.04-arm",
+    "cmake_c_compiler": "clang"
+  }
+]
+EOF
+)
 configMacOsRunner=$(cat <<EOF
 [
   {
@@ -265,13 +274,16 @@ for os in "${OPT_OS[@]}"; do
     #   1. Static firtool binary
     #   2. Native full shared
     #   3. Native full static
+    #   4. Native firtool binary (ARM64)
     "linux")
       # Static:
       config=$(echo "$config" | jq '.static += $a' --argjson a "$configStatic")
       # Native:
       native=$(echo "$configNativeFullShared" "$configNativeFullStatic" | jq -s 'add')
       native=$(echo "$native" "$configLinuxRunner" | jq -s '[combinations | add]')
+      nativeFirtoolArm=$(echo "$configNativeFirtool" "$configLinuxArmRunner" | jq -s '[combinations | add]')
       config=$(echo "$config" | jq '.native += $a' --argjson a "$native")
+      config=$(echo "$config" | jq '.native += $a' --argjson a "$nativeFirtoolArm")
       ;;
     # MacOS gets:
     #   1. Native firtool binary
