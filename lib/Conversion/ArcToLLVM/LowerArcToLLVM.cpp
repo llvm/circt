@@ -454,6 +454,15 @@ protected:
     return it == modelInfo.end() ? nullptr : &it->second;
   }
 
+  /// Call one of a model's initial, eval, or final functions on the given
+  /// instance. Does nothing if the function symbol is null.
+  static void createModelFnCall(OpBuilder &builder, Location loc,
+                                FlatSymbolRefAttr fnSymbol, Value instance) {
+    if (fnSymbol)
+      LLVM::CallOp::create(builder, loc, TypeRange{}, fnSymbol,
+                           ValueRange{instance});
+  }
+
   Value createPtrToPortState(ConversionPatternRewriter &rewriter, Location loc,
                              Value state, const StateInfo &port) const {
     MLIRContext *ctx = rewriter.getContext();
@@ -551,44 +560,31 @@ struct SimInstantiateOpLowering
                              false);
     }
 
-    // Call the model's 'initial' function if present.
-    if (model->initialFnSymbol) {
-      auto initialFnType = LLVM::LLVMFunctionType::get(
-          LLVM::LLVMVoidType::get(op.getContext()),
-          {LLVM::LLVMPointerType::get(op.getContext())});
-      LLVM::CallOp::create(rewriter, loc, initialFnType, model->initialFnSymbol,
-                           ValueRange{allocated});
-    }
-
-    // Call the runtime's 'onInitialized' function if present.
+    // Run the instance through its lifecycle. With the runtime library, the
+    // runtime calls the model's initial and final functions. Without it, we
+    // call the model functions directly.
     if (useRuntime)
       LLVM::CallOp::create(rewriter, loc, TypeRange{},
-                           runtime::APICallbacks::symNameOnInitialized,
+                           runtime::APICallbacks::symNameInitialize,
                            {allocated});
+    else
+      createModelFnCall(rewriter, loc, model->initialFnSymbol, allocated);
 
-    // Execute the body.
     rewriter.inlineBlockBefore(&adaptor.getBody().getBlocks().front(), op,
                                {allocated});
 
-    // Call the model's 'final' function if present.
-    if (model->finalFnSymbol) {
-      auto finalFnType = LLVM::LLVMFunctionType::get(
-          LLVM::LLVMVoidType::get(op.getContext()),
-          {LLVM::LLVMPointerType::get(op.getContext())});
-      LLVM::CallOp::create(rewriter, loc, finalFnType, model->finalFnSymbol,
-                           ValueRange{allocated});
-    }
-
     if (useRuntime) {
+      LLVM::CallOp::create(rewriter, loc, TypeRange{},
+                           runtime::APICallbacks::symNameFinalize, {allocated});
       LLVM::CallOp::create(rewriter, loc, TypeRange{},
                            runtime::APICallbacks::symNameDeleteInstance,
                            {allocated});
     } else {
+      createModelFnCall(rewriter, loc, model->finalFnSymbol, allocated);
       FailureOr<LLVM::LLVMFuncOp> freeFunc =
           LLVM::lookupOrCreateFreeFn(rewriter, moduleOp);
       if (failed(freeFunc))
         return freeFunc;
-
       LLVM::CallOp::create(rewriter, loc, freeFunc.value(),
                            ValueRange{allocated});
     }
@@ -656,21 +652,38 @@ struct SimGetPortOpLowering : public ModelAwarePattern<arc::SimGetPortOp> {
   }
 };
 
-/// Lowers `arc.sim.step` to a call of the model's eval function.
+/// Lowers `arc.sim.step` to a call of the runtime's eval function for
+/// instances driven by the runtime library. Otherwise lowers to a direct call
+/// of the model's eval function.
 struct SimStepOpLowering : public ModelAwarePattern<arc::SimStepOp> {
-  using ModelAwarePattern::ModelAwarePattern;
+  SimStepOpLowering(const TypeConverter &typeConverter, MLIRContext *context,
+                    llvm::DenseMap<StringRef, ModelInfoMap> &modelInfo,
+                    const DenseMap<Operation *, bool> &usesRuntime)
+      : ModelAwarePattern(typeConverter, context, modelInfo),
+        usesRuntime(usesRuntime) {}
 
   LogicalResult
   matchAndRewrite(arc::SimStepOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    auto *model = lookupModel(op.getInstance());
-    if (!model || !model->evalFnSymbol)
-      return rewriter.notifyMatchFailure(op, "model has no eval function");
+    auto it = usesRuntime.find(op);
+    if (it == usesRuntime.end())
+      return rewriter.notifyMatchFailure(
+          op, "instance not defined by `arc.sim.instantiate`");
+
+    if (it->second) {
+      LLVM::CallOp::create(rewriter, op.getLoc(), TypeRange{},
+                           runtime::APICallbacks::symNameEval,
+                           {adaptor.getInstance()});
+    } else {
+      auto *model = lookupModel(op.getInstance());
+      if (!model || !model->evalFnSymbol)
+        return rewriter.notifyMatchFailure(op, "model has no eval function");
+      createModelFnCall(rewriter, op.getLoc(), model->evalFnSymbol,
+                        adaptor.getInstance());
+    }
 
     if (adaptor.getTimePostIncrement()) {
       // Increment time after step
-      OpBuilder::InsertionGuard g(rewriter);
-      rewriter.setInsertionPointAfter(op);
       auto arcContext =
           arc::AsContextOp::create(rewriter, op.getLoc(), op.getInstance());
       auto oldTime =
@@ -681,12 +694,12 @@ struct SimStepOpLowering : public ModelAwarePattern<arc::SimStepOp> {
                                 newTime);
     }
 
-    rewriter.replaceOpWithNewOp<LLVM::CallOp>(op, mlir::TypeRange(),
-                                              model->evalFnSymbol.getAttr(),
-                                              adaptor.getInstance());
-
+    rewriter.eraseOp(op);
     return success();
   }
+
+  /// Whether the runtime library drives the instance of each step.
+  const DenseMap<Operation *, bool> &usesRuntime;
 };
 
 // Stores the simulation time (i64 femtoseconds) to byte offset 0 in the
@@ -1345,9 +1358,9 @@ struct RuntimeModelOpLowering
 
     auto ptrTy = LLVM::LLVMPointerType::get(getContext());
     auto modelInfoStructType = LLVM::LLVMStructType::getLiteral(
-        getContext(),
-        {rewriter.getI64Type(), rewriter.getI64Type(), ptrTy, ptrTy});
-    static_assert(sizeof(ArcRuntimeModelInfo) == 32 &&
+        getContext(), {rewriter.getI64Type(), rewriter.getI64Type(), ptrTy,
+                       ptrTy, ptrTy, ptrTy, ptrTy});
+    static_assert(sizeof(ArcRuntimeModelInfo) == 56 &&
                   "Unexpected size of ArcRuntimeModelInfo struct");
 
     rewriter.setInsertionPoint(op);
@@ -1417,6 +1430,22 @@ struct RuntimeModelOpLowering
         rewriter, op.getLoc(), initStruct, traceInfoPtr, ArrayRef<int64_t>{3});
     static_assert(offsetof(ArcRuntimeModelInfo, traceInfo) == 24,
                   "Unexpected offset of field traceInfo");
+    // Fields: ArcModelFunction initialFn, evalFn, finalFn
+    static_assert(offsetof(ArcRuntimeModelInfo, initialFn) == 32 &&
+                      offsetof(ArcRuntimeModelInfo, evalFn) == 40 &&
+                      offsetof(ArcRuntimeModelInfo, finalFn) == 48,
+                  "Unexpected offset of model function fields");
+    auto fnSymbols = {op.getInitialFnAttr(), op.getEvalFnAttr(),
+                      op.getFinalFnAttr()};
+    for (auto [index, fnSymbol] : llvm::enumerate(fnSymbols)) {
+      Value fnPtr =
+          fnSymbol ? Value(LLVM::AddressOfOp::create(rewriter, op.getLoc(),
+                                                     ptrTy, fnSymbol))
+                   : Value(LLVM::ZeroOp::create(rewriter, op.getLoc(), ptrTy));
+      initStruct = LLVM::InsertValueOp::create(
+          rewriter, op.getLoc(), initStruct, fnPtr,
+          ArrayRef<int64_t>{4 + static_cast<int64_t>(index)});
+    }
 
     LLVM::ReturnOp::create(rewriter, op.getLoc(), initStruct);
 
@@ -1951,8 +1980,20 @@ void LowerArcToLLVMPass::runOnOperation() {
   }
 
   patterns.add<SimInstantiateOpLowering, SimSetInputOpLowering,
-               SimGetPortOpLowering, SimStepOpLowering>(
-      converter, &getContext(), modelMap);
+               SimGetPortOpLowering>(converter, &getContext(), modelMap);
+
+  // Record for each step whether its instance is driven by the runtime
+  // library. This has to happen upfront, since the instance ops are lowered
+  // before the steps in their body.
+  DenseMap<Operation *, bool> usesRuntime;
+  getOperation().walk([&](SimInstantiateOp op) {
+    bool hasRuntime = op.getRuntimeModel().has_value();
+    for (auto *user : op.getBody().getArgument(0).getUsers())
+      if (isa<SimStepOp>(user))
+        usesRuntime[user] = hasRuntime;
+  });
+  patterns.add<SimStepOpLowering>(converter, &getContext(), modelMap,
+                                  usesRuntime);
 
   // Apply the conversion.
   ConversionConfig config;

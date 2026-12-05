@@ -345,11 +345,13 @@ static void bindArcRuntimeSymbols(ExecutionEngine &executionEngine) {
                               runtimeCallbacks.symNameDeleteInstance,
                               runtimeCallbacks.fnDeleteInstance);
     bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameOnEval,
-                              runtimeCallbacks.fnOnEval);
+                              runtimeCallbacks.symNameInitialize,
+                              runtimeCallbacks.fnInitialize);
+    bindExecutionEngineSymbol(symbolMap, interner, runtimeCallbacks.symNameEval,
+                              runtimeCallbacks.fnEval);
     bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameOnInitialized,
-                              runtimeCallbacks.fnOnInitialized);
+                              runtimeCallbacks.symNameFinalize,
+                              runtimeCallbacks.fnFinalize);
     bindExecutionEngineSymbol(symbolMap, interner,
                               runtimeCallbacks.symNameFormat,
                               runtimeCallbacks.fnFormat);

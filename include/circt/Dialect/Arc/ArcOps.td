@@ -1042,9 +1042,10 @@ def SimInstantiateOp : ArcOp<"sim.instantiate",
    DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
   let summary = "Instantiates an Arc model for simulation";
   let description = [{
-    Creates an instance of an Arc model in scope, in order to simulate it.
-    The model can be used from within the associated region, modelling its
-    lifetime.
+    Creates an instance of an Arc model in scope, in order to simulate it. The
+    model can be used from within the associated region, modelling its lifetime.
+    The model's initial procedures run before the region, and its final
+    procedures run after the region.
   }];
   let regions = (region SizedRegion<1>:$body);
 
@@ -1413,7 +1414,8 @@ def VectorizeReturnOp : ArcOp<"vectorize.return", [
 }
 
 def RuntimeModelOp : ArcOp<"runtime.model", [
-  HasParent<"::mlir::ModuleOp">, Pure, SymbolName, SymbolVisibility, Symbol
+  HasParent<"::mlir::ModuleOp">, Pure, SymbolName, SymbolVisibility, Symbol,
+  DeclareOpInterfaceMethods<SymbolUserOpInterface>
 ]> {
   let summary = "Provides static metadata of an Arc model used by the runtime";
   let description = [{
@@ -1422,16 +1424,28 @@ def RuntimeModelOp : ArcOp<"runtime.model", [
     - name: Name of the model
     - numStateBytes: Number of bytes required to store the model's internal
         state
+    - initialFn: Optional function that runs the model's initial procedures
+    - evalFn: Function that evaluates the model
+    - finalFn: Optional function that runs the model's final procedures
     - traceTaps: Traced signal metadata
+
+    The model functions take a pointer to the model's storage as their only
+    argument.
   }];
   let arguments = (ins
     SymbolNameAttr:$sym_name,
     OptionalAttr<StrAttr>:$sym_visibility,
     StrAttr:$modelName,
     I64Attr:$numStateBytes,
+    OptionalAttr<FlatSymbolRefAttr>:$initialFn,
+    FlatSymbolRefAttr:$evalFn,
+    OptionalAttr<FlatSymbolRefAttr>:$finalFn,
     OptionalAttr<TraceTapArrayAttr>:$traceTaps);
   let assemblyFormat = [{
     $sym_name $modelName `numStateBytes` $numStateBytes
+    (`initial` $initialFn^)?
+    `eval` $evalFn
+    (`final` $finalFn^)?
     (`traceTaps` $traceTaps^)? attr-dict
   }];
 }
