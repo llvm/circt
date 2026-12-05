@@ -53,3 +53,11 @@ func.func @varOfNet(%arg0: !sv.var<!sv.net<i1>>) {
 func.func @varOfIndex(%arg0: !sv.var<index>) {
   return
 }
+
+// -----
+
+// expected-error @+1 {{sv.net element type must have a packed base type, but got '!sv.string'}}
+func.func @netSVString(%arg0: !sv.net<!sv.string>) {
+  return
+}
+
