@@ -1501,6 +1501,18 @@ firrtl.circuit "Simple"   attributes {annotations = [{class =
     // CHECK:      %[[V:.+]] = hw.aggregate_constant {{.*}} : !hw.array<2xi0>
   }
 
+  // Bundle and vector creates whose result type is a type alias.
+  // CHECK-LABEL: hw.module @MergeTypeAlias
+  firrtl.module @MergeTypeAlias(in %i: !firrtl.uint<8>, out %b: !firrtl.alias<B, bundle<x: uint<8>>>, out %v: !firrtl.alias<V, vector<uint<8>, 2>>) {
+    %0 = firrtl.bundlecreate %i : (!firrtl.uint<8>) -> !firrtl.alias<B, bundle<x: uint<8>>>
+    firrtl.matchingconnect %b, %0 : !firrtl.alias<B, bundle<x: uint<8>>>
+    %1 = firrtl.vectorcreate %i, %i : (!firrtl.uint<8>, !firrtl.uint<8>) -> !firrtl.alias<V, vector<uint<8>, 2>>
+    firrtl.matchingconnect %v, %1 : !firrtl.alias<V, vector<uint<8>, 2>>
+    // CHECK:      %[[B:.+]] = hw.struct_create (%i) : !hw.typealias<@Simple__TYPESCOPE_::@B, !hw.struct<x: i8>>
+    // CHECK-NEXT: %[[V:.+]] = hw.array_create %i, %i : i8 -> !hw.typealias<@Simple__TYPESCOPE_::@V, !hw.array<2xi8>>
+    // CHECK-NEXT: hw.output %[[B]], %[[V]]
+  }
+
   // CHECK-LABEL: hw.module @aggregateconstant
   firrtl.module @aggregateconstant(out %out : !firrtl.bundle<a: vector<vector<uint<8>, 2>, 2>, b: vector<vector<uint<8>, 2>, 2>>) {
     %0 = firrtl.aggregateconstant [[[0 : ui8, 1: ui8], [2 : ui8, 3: ui8]], [[4: ui8, 5: ui8], [6: ui8, 7:ui8]]] :

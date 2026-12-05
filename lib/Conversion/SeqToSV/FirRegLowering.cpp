@@ -802,8 +802,10 @@ void FirRegLowering::initializeRegisterElements(Location loc,
   if (auto intTy = hw::type_dyn_cast<IntegerType>(type)) {
     // Use randomSource[pos-1:pos-width] as a random value.
     pos -= intTy.getWidth();
-    auto elem = builder.createOrFold<comb::ExtractOp>(loc, randomSource, pos,
-                                                      intTy.getWidth());
+    Value elem = builder.createOrFold<comb::ExtractOp>(loc, randomSource, pos,
+                                                       intTy.getWidth());
+    if (elem.getType() != type)
+      elem = hw::BitcastOp::create(builder, loc, type, elem);
     sv::BPAssignOp::create(builder, loc, reg, elem);
   } else if (auto array = hw::type_dyn_cast<hw::ArrayType>(type)) {
     for (unsigned i = 0, e = array.getNumElements(); i < e; ++i) {

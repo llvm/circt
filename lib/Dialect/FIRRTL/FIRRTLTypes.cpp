@@ -3108,6 +3108,9 @@ std::optional<int64_t> firrtl::getBitWidth(FIRRTLBaseType type,
         })
         .Case<IntType>([&](IntType iType) { return iType.getWidth(); })
         .Case<ClockType, ResetType, AsyncResetType>([](Type) { return 1; })
+        .Case<BaseTypeAliasType>([&](BaseTypeAliasType alias) {
+          return getWidth(alias.getAnonymousType());
+        })
         .Default([&](auto t) { return std::nullopt; });
   };
   return getWidth(type);

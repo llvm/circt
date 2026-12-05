@@ -5,7 +5,8 @@ firrtl.circuit "SizeOf" {
   firrtl.module @SizeOf(
     out %size8: !firrtl.uint<32>,
     out %sizeBundle: !firrtl.uint<32>,
-    out %sizeZero: !firrtl.uint<32>
+    out %sizeZero: !firrtl.uint<32>,
+    out %sizeAlias: !firrtl.uint<32>
   ) {
     %uint8 = firrtl.wire : !firrtl.uint<8>
     %size8Value = firrtl.int.sizeof %uint8 :
@@ -24,5 +25,11 @@ firrtl.circuit "SizeOf" {
         (!firrtl.uint<0>) -> !firrtl.uint<32>
     // CHECK-DAG: hw.constant 0 : i32
     firrtl.matchingconnect %sizeZero, %sizeZeroValue : !firrtl.uint<32>
+
+    %alias = firrtl.wire : !firrtl.alias<U, uint<5>>
+    %sizeAliasValue = firrtl.int.sizeof %alias :
+        (!firrtl.alias<U, uint<5>>) -> !firrtl.uint<32>
+    // CHECK-DAG: hw.constant 5 : i32
+    firrtl.matchingconnect %sizeAlias, %sizeAliasValue : !firrtl.uint<32>
   }
 }
