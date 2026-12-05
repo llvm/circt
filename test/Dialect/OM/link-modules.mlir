@@ -112,3 +112,23 @@ module {
     }
   }
 }
+
+// -----
+
+// Public linkonce_odr classes coalesce without external declarations, while
+// private classes without the attribute are renamed on collision.
+// CHECK-LABEL: om.class @Shared()
+// CHECK-SAME: attributes {linkonce_odr}
+// CHECK-LABEL: om.class private @Local_A()
+// CHECK-LABEL: om.class private @Local_B()
+// CHECK-NOT: om.class{{[ ]}}
+module {
+  module attributes {om.namespace = "A"} {
+    om.class @Shared() attributes {linkonce_odr} { om.class.fields }
+    om.class private @Local() { om.class.fields }
+  }
+  module attributes {om.namespace = "B"} {
+    om.class @Shared() attributes {linkonce_odr} { om.class.fields }
+    om.class private @Local() { om.class.fields }
+  }
+}

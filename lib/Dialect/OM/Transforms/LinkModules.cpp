@@ -19,6 +19,7 @@
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/IR/Threading.h"
 #include "mlir/Pass/Pass.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/TypeSwitch.h"
 
 #include <memory>
@@ -48,7 +49,8 @@ struct ModuleInfo {
   LogicalResult initialize();
 
   // Update symbols based on the mapping and erase external classes.
-  void postProcess(const SymMappingTy &symMapping);
+  void postProcess(const SymMappingTy &symMapping,
+                   const DenseSet<Operation *> &duplicateClasses);
 
   // A map from symbols to classes.
   llvm::DenseMap<StringAttr, ClassLike> symbolToClasses;
@@ -80,7 +82,8 @@ LogicalResult ModuleInfo::initialize() {
   return success();
 }
 
-void ModuleInfo::postProcess(const SymMappingTy &symMapping) {
+void ModuleInfo::postProcess(const SymMappingTy &symMapping,
+                             const DenseSet<Operation *> &duplicateClasses) {
   AttrTypeReplacer replacer;
   replacer.addReplacement(
       // Update class types when their symbols were renamed.
@@ -96,7 +99,7 @@ void ModuleInfo::postProcess(const SymMappingTy &symMapping) {
 
   module.walk<WalkOrder::PreOrder>([&](Operation *op) {
     // External modules must be erased.
-    if (isa<ClassExternOp>(op)) {
+    if (isa<ClassExternOp>(op) || duplicateClasses.contains(op)) {
       op->erase();
       // ClassExternFieldOp will be deleted as well.
       return WalkResult::skip();
@@ -126,26 +129,40 @@ void ModuleInfo::postProcess(const SymMappingTy &symMapping) {
   });
 }
 
-// Return a failure if classes cannot be resolved. Return true if
-// it's necessary to rename symbols.
+// Return a failure if classes cannot be resolved. Otherwise record duplicate
+// linkonce_odr definitions and return whether the symbols need to be renamed.
 static FailureOr<bool> resolveClasses(StringAttr name,
-                                      ArrayRef<ClassLike> classes) {
+                                      ArrayRef<ClassLike> classes,
+                                      DenseSet<Operation *> &duplicateClasses) {
   bool existExternalClass = false;
   size_t countDefinition = 0;
   ClassOp classOp;
 
   for (auto op : classes) {
-    if (isa<ClassExternOp>(op))
+    if (isa<ClassExternOp>(op)) {
       existExternalClass = true;
-    else {
-      classOp = cast<ClassOp>(op);
-      ++countDefinition;
+      continue;
     }
+    auto definition = cast<ClassOp>(op);
+    if (!classOp)
+      classOp = definition;
+    else if (classOp.getLinkonceOdr() != definition.getLinkonceOdr()) {
+      auto diag = definition.emitError()
+                  << "cannot link class " << name
+                  << " with inconsistent linkonce_odr attributes";
+      diag.attachNote(classOp.getLoc()) << "previous definition is here";
+      return failure();
+    }
+    ++countDefinition;
   }
 
-  // There must be exactly one definition if the symbol was referred by an
-  // external class.
-  if (existExternalClass && countDefinition != 1) {
+  // linkonce_odr is a producer contract, not a structural equivalence test.
+  bool canDeduplicate = classOp && classOp.getLinkonceOdr();
+
+  // There must be exactly one definition if the symbol was referred to by an
+  // external class, unless all definitions have the linkonce_odr attribute.
+  if (existExternalClass &&
+      (countDefinition == 0 || (countDefinition != 1 && !canDeduplicate))) {
     SmallVector<Location> classExternLocs;
     SmallVector<Location> classLocs;
     for (auto op : classes)
@@ -167,10 +184,7 @@ static FailureOr<bool> resolveClasses(StringAttr name,
     return failure();
   }
 
-  if (!existExternalClass)
-    return countDefinition != 1;
-
-  assert(classOp && countDefinition == 1);
+  assert(classOp);
 
   // Raise errors if linked external modules are not compatible with the
   // definition.
@@ -183,7 +197,7 @@ static FailureOr<bool> resolveClasses(StringAttr name,
   };
 
   for (auto op : classes) {
-    if (op == classOp)
+    if (isa<ClassOp>(op))
       continue;
 
     if (classOp.getBodyBlock()->getNumArguments() !=
@@ -230,7 +244,11 @@ static FailureOr<bool> resolveClasses(StringAttr name,
         return emitError(op) << "definition has a field " << fieldName
                              << " but not found in this declaration";
   }
-  return false;
+  if (canDeduplicate)
+    for (auto op : classes)
+      if (isa<ClassOp>(op) && op != classOp)
+        duplicateClasses.insert(op.getOperation());
+  return !existExternalClass && countDefinition != 1 && !canDeduplicate;
 }
 
 void LinkModulesPass::runOnOperation() {
@@ -254,8 +272,8 @@ void LinkModulesPass::runOnOperation() {
       })))
     return signalPassFailure();
 
-  // 2. Symbol resolution. Check that there is exactly single definition for
-  //    public symbols and rename private symbols if necessary.
+  // 2. Symbol resolution. Coalesce linkonce_odr definitions, resolve external
+  //    symbols, and rename other colliding symbols if necessary.
 
   // Global namespace to get unique names to symbols.
   Namespace nameSpace;
@@ -273,12 +291,13 @@ void LinkModulesPass::runOnOperation() {
 
   // Resolve symbols. We consider a symbol used as an external module to be
   // "public" thus we cannot rename such symbols when there is collision. We
-  // require a public symbol to have exactly one definition so otherwise raise
-  // an error.
+  // require a public symbol to have exactly one definition unless its
+  // definitions are linkonce_odr.
+  DenseSet<Operation *> duplicateClasses;
   for (auto &[name, classes] : symbolToClasses) {
     // Check if it's legal to link classes. `resolveClasses` returns true if
     // it's necessary to rename symbols.
-    auto result = resolveClasses(name, classes);
+    auto result = resolveClasses(name, classes, duplicateClasses);
     if (failed(result))
       return signalPassFailure();
 
@@ -299,8 +318,9 @@ void LinkModulesPass::runOnOperation() {
   // 3. Post-processing. Update class names and erase external classes.
 
   // Rename private symbols and remove external classes.
-  parallelForEach(&getContext(), modules,
-                  [&](auto &info) { info.postProcess(symMapping); });
+  parallelForEach(&getContext(), modules, [&](auto &info) {
+    info.postProcess(symMapping, duplicateClasses);
+  });
 
   // Finally move operations to the toplevel module.
   auto *block = toplevelModule.getBody();
