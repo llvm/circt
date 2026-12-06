@@ -132,9 +132,6 @@ struct TechLibraryPattern : public CutRewritePattern {
   /// Match the cut set against this library primitive
   std::optional<MatchResult> match(CutEnumerator &enumerator, const Cut &cut,
                                    const MatchBinding &binding) const override {
-    const auto &cutNPN = cut.getNPNClass(enumerator.getOptions().npnTable);
-    if (!(cutNPN.truthTable == npnClass.truthTable))
-      return std::nullopt;
     if (!binding.hasNegation())
       return MatchResult(area, delay);
     // The per-input delay model cannot represent an output inverter on a
