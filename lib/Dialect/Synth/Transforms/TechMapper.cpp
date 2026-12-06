@@ -99,6 +99,9 @@ struct Inverter {
 /// The exact realization priced by a phase-adjusted library match. Inverters
 /// are local to this match: each selected inverter is charged and instantiated
 /// once, without assuming sharing with other cuts.
+/// TODO: Track both output polarities during cut selection to account for
+/// reusable inverted values. Local costs can otherwise over-penalize phase
+/// adjustments compared with a mapping that shares those values.
 struct TechMappingImplementation : public PatternImplementation {
   SmallVector<hw::HWModuleOp, 6> inputInverters;
   hw::HWModuleOp outputInverter;
