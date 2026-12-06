@@ -300,3 +300,138 @@ hw.module @sparse_wide_mux_single_case(in %opcode: i32, in %vA: i16, in %vDef: i
   // MIN1:     hw.output %[[MUX]] : i16
   hw.output %mA : i16
 }
+
+// CHECK-LABEL: hw.module @sparse_wide_mux_ne_true_side
+hw.module @sparse_wide_mux_ne_true_side(in %opcode: i32, in %vA: i16, in %vB: i16, in %vC: i16, in %vD: i16, in %vDef: i16, out res: i16) {
+  %c_100 = hw.constant 100 : i32
+  %c_250 = hw.constant 250 : i32
+  %c_500 = hw.constant 500 : i32
+  %c_999 = hw.constant 999 : i32
+
+  // True-side `icmp ne` chain should synthesize a BST with swapped leaf arms.
+  %cmpD = comb.icmp ne %opcode, %c_999 : i32
+  %mD = comb.mux %cmpD, %vDef, %vD : i16
+  %cmpC = comb.icmp ne %opcode, %c_500 : i32
+  %mC = comb.mux %cmpC, %mD, %vC : i16
+  %cmpB = comb.icmp ne %opcode, %c_250 : i32
+  %mB = comb.mux %cmpB, %mC, %vB : i16
+  %cmpA = comb.icmp ne %opcode, %c_100 : i32
+  %mA = comb.mux %cmpA, %mB, %vA : i16
+
+  // CHECK-NOT: comb.xor
+  // CHECK-NOT: comb.or
+  // CHECK:      %[[CMP999:.*]] = comb.icmp ne %opcode, %c999_i32 : i32
+  // CHECK-NEXT: %[[CMP500:.*]] = comb.icmp ne %opcode, %c500_i32 : i32
+  // CHECK-NEXT: %[[CMP250:.*]] = comb.icmp ne %opcode, %c250_i32 : i32
+  // CHECK-NEXT: %[[CMP100:.*]] = comb.icmp ne %opcode, %c100_i32 : i32
+  // CHECK-NEXT: %[[IS_RIGHT:.*]] = comb.icmp uge %opcode, %c500_i32 : i32
+  // CHECK-NEXT: %[[IS_250:.*]] = comb.icmp uge %opcode, %c250_i32 : i32
+  // CHECK-NEXT: %[[LEAF_100:.*]] = comb.mux %[[CMP100]], %vDef, %vA : i16
+  // CHECK-NEXT: %[[LEAF_250:.*]] = comb.mux %[[CMP250]], %vDef, %vB : i16
+  // CHECK-NEXT: %[[LEFT:.*]] = comb.mux %[[IS_250]], %[[LEAF_250]], %[[LEAF_100]] : i16
+  // CHECK-NEXT: %[[IS_999:.*]] = comb.icmp uge %opcode, %c999_i32 : i32
+  // CHECK-NEXT: %[[LEAF_500:.*]] = comb.mux %[[CMP500]], %vDef, %vC : i16
+  // CHECK-NEXT: %[[LEAF_999:.*]] = comb.mux %[[CMP999]], %vDef, %vD : i16
+  // CHECK-NEXT: %[[RIGHT:.*]] = comb.mux %[[IS_999]], %[[LEAF_999]], %[[LEAF_500]] : i16
+  // CHECK-NEXT: %[[ROOT:.*]] = comb.mux %[[IS_RIGHT]], %[[RIGHT]], %[[LEFT]] : i16
+  // CHECK-NEXT: hw.output %[[ROOT]] : i16
+  hw.output %mA : i16
+}
+
+// CHECK-LABEL: hw.module @sparse_wide_mux_or_cond
+hw.module @sparse_wide_mux_or_cond(in %opcode: i32, in %vA: i16, in %vB: i16, in %vC: i16, in %vD: i16, in %vDef: i16, out res: i16) {
+  %c_100 = hw.constant 100 : i32
+  %c_250 = hw.constant 250 : i32
+  %c_500 = hw.constant 500 : i32
+  %c_750 = hw.constant 750 : i32
+  %c_999 = hw.constant 999 : i32
+
+  // Compound `comb.or` of equalities in a 4-mux chain decomposes into
+  // individual leaf comparisons in the BST.
+  %cmpD = comb.icmp eq %opcode, %c_999 : i32
+  %mD = comb.mux %cmpD, %vD, %vDef : i16
+  %cmpC = comb.icmp eq %opcode, %c_500 : i32
+  %mC = comb.mux %cmpC, %vC, %mD : i16
+  %cmpB = comb.icmp eq %opcode, %c_250 : i32
+  %mB = comb.mux %cmpB, %vB, %mC : i16
+  %cmpA0 = comb.icmp eq %opcode, %c_100 : i32
+  %cmpA1 = comb.icmp eq %opcode, %c_750 : i32
+  %orA = comb.or %cmpA0, %cmpA1 : i1
+  %mA = comb.mux %orA, %vA, %mB : i16
+
+  // CHECK-NOT: comb.or
+  // CHECK:     %[[IS_RIGHT:.*]] = comb.icmp uge %opcode, %c500_i32 : i32
+  // CHECK:     %[[ROOT:.*]] = comb.mux %[[IS_RIGHT]],
+  // CHECK:     hw.output %[[ROOT]] : i16
+  hw.output %mA : i16
+}
+
+// CHECK-LABEL: hw.module @sparse_wide_mux_single_or_no_expand
+hw.module @sparse_wide_mux_single_or_no_expand(in %opcode: i32, in %vA: i16, in %vDef: i16, out res: i16) {
+  %c_100 = hw.constant 100 : i32
+  %c_250 = hw.constant 250 : i32
+  %c_500 = hw.constant 500 : i32
+  %c_999 = hw.constant 999 : i32
+
+  %cmp0 = comb.icmp eq %opcode, %c_100 : i32
+  %cmp1 = comb.icmp eq %opcode, %c_250 : i32
+  %cmp2 = comb.icmp eq %opcode, %c_500 : i32
+  %cmp3 = comb.icmp eq %opcode, %c_999 : i32
+  %or = comb.or %cmp0, %cmp1, %cmp2, %cmp3 : i1
+  %m = comb.mux %or, %vA, %vDef : i16
+
+  // A single mux with a 4-way OR must not expand into a deeper BST.
+  // CHECK-NOT: comb.icmp uge
+  // CHECK:     %[[OR:.*]] = comb.or
+  // CHECK:     %[[MUX:.*]] = comb.mux %[[OR]], %vA, %vDef : i16
+  // CHECK:     hw.output %[[MUX]] : i16
+  hw.output %m : i16
+}
+
+// CHECK-LABEL: hw.module @sparse_wide_mux_commuted_const
+hw.module @sparse_wide_mux_commuted_const(in %opcode: i32, in %vA: i16, in %vB: i16, in %vC: i16, in %vD: i16, in %vDef: i16, out res: i16) {
+  %c_100 = hw.constant 100 : i32
+  %c_250 = hw.constant 250 : i32
+  %c_500 = hw.constant 500 : i32
+  %c_999 = hw.constant 999 : i32
+
+  // Uncanonicalized constant-on-LHS equalities should still synthesize a BST.
+  %cmpD = comb.icmp eq %c_999, %opcode : i32
+  %mD = comb.mux %cmpD, %vD, %vDef : i16
+  %cmpC = comb.icmp eq %c_500, %opcode : i32
+  %mC = comb.mux %cmpC, %vC, %mD : i16
+  %cmpB = comb.icmp eq %c_250, %opcode : i32
+  %mB = comb.mux %cmpB, %vB, %mC : i16
+  %cmpA = comb.icmp eq %c_100, %opcode : i32
+  %mA = comb.mux %cmpA, %vA, %mB : i16
+
+  // CHECK-NOT: comb.or
+  // CHECK:     %[[IS_RIGHT:.*]] = comb.icmp uge %opcode, %c500_i32 : i32
+  // CHECK:     %[[ROOT:.*]] = comb.mux %[[IS_RIGHT]],
+  // CHECK:     hw.output %[[ROOT]] : i16
+  hw.output %mA : i16
+}
+
+// CHECK-LABEL: hw.module @sparse_wide_mux_partial_or_no_leak
+hw.module @sparse_wide_mux_partial_or_no_leak(in %opcode: i32, in %extra: i1, in %vA: i16, in %vB: i16, in %vC: i16, in %vD: i16, in %vDef: i16, out res: i16) {
+  %c_100 = hw.constant 100 : i32
+  %c_250 = hw.constant 250 : i32
+  %c_500 = hw.constant 500 : i32
+  %c_999 = hw.constant 999 : i32
+
+  // The inner mux has a non-constant OR operand, so it must stop collection
+  // atomically without leaking %c_999 into the chain (leaving 3 < threshold 4).
+  %cmpD = comb.icmp eq %opcode, %c_999 : i32
+  %orD = comb.or %cmpD, %extra : i1
+  %mD = comb.mux %orD, %vD, %vDef : i16
+  %cmpC = comb.icmp eq %opcode, %c_500 : i32
+  %mC = comb.mux %cmpC, %vC, %mD : i16
+  %cmpB = comb.icmp eq %opcode, %c_250 : i32
+  %mB = comb.mux %cmpB, %vB, %mC : i16
+  %cmpA = comb.icmp eq %opcode, %c_100 : i32
+  %mA = comb.mux %cmpA, %vA, %mB : i16
+
+  // CHECK-NOT: comb.icmp uge
+  // CHECK:     hw.output %{{.*}} : i16
+  hw.output %mA : i16
+}

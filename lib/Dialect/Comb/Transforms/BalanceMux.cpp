@@ -21,12 +21,12 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/DebugLog.h"
 #include "llvm/Support/LogicalResult.h"
 #include "llvm/Support/MathExtras.h"
 #include <algorithm>
+#include <optional>
 
 using namespace circt;
 using namespace comb;
@@ -40,209 +40,102 @@ namespace comb {
 
 namespace {
 
-/// Given a MuxOp whose condition is an ICmpOp equality comparison, extracts
-/// the non-constant subject Value and the ConstantOp. Returns std::nullopt if
-/// the condition is not an ICmpOp eq with at least one hw::ConstantOp operand.
-static std::optional<std::pair<Value, hw::ConstantOp>>
-getEqSubjectAndConstant(MuxOp mux) {
-  auto icmp = mux.getCond().getDefiningOp<ICmpOp>();
-  if (!icmp || icmp.getPredicate() != ICmpPredicate::eq)
-    return std::nullopt;
-  if (auto cst = icmp.getRhs().getDefiningOp<hw::ConstantOp>())
-    return std::make_pair(icmp.getLhs(), cst);
-  if (auto cst = icmp.getLhs().getDefiningOp<hw::ConstantOp>())
-    return std::make_pair(icmp.getRhs(), cst);
-  return std::nullopt;
-}
-
-/// Mux chain with comparison folding pattern.
+/// Mux chain with comparison folding and binary search tree synthesis pattern.
 class MuxChainWithComparison : public OpRewritePattern<MuxOp> {
   unsigned muxChainThreshold;
   unsigned maxDenseIndexWidth;
 
 public:
-  // Pattern benefit ordering: MuxChainWithComparison (3) >
-  // BalancedMuxTreePattern (2) > PriorityMuxReshape (1). Dense bit-extract is
-  // preferred when applicable, binary search tree handles wide/sparse cases,
-  // priority reshape is the general fallback.
+  // Pattern benefit ordering: MuxChainWithComparison (2) >
+  // PriorityMuxReshape (1). Dense bit-extract is preferred when applicable,
+  // binary search tree handles wide/sparse comparison chains, and priority
+  // reshape is the general fallback.
   MuxChainWithComparison(MLIRContext *context, unsigned muxChainThreshold,
                          unsigned maxDenseIndexWidth)
-      : OpRewritePattern<MuxOp>(context, /*benefit=*/3),
+      : OpRewritePattern<MuxOp>(context, /*benefit=*/2),
         muxChainThreshold(muxChainThreshold),
         maxDenseIndexWidth(maxDenseIndexWidth) {}
+
   LogicalResult matchAndRewrite(MuxOp rootMux,
                                 PatternRewriter &rewriter) const override {
-    auto fn = [this](size_t indexWidth, size_t numEntries) {
-      // In this pattern, we consider it beneficial to fold mux chains
-      // with more than the threshold into a dense bit-extract tree only
-      // when indexWidth is within the max dense threshold.
-      if (numEntries >= muxChainThreshold && indexWidth <= maxDenseIndexWidth)
-        return MuxChainWithComparisonFoldingStyle::BalancedMuxTree;
-      return MuxChainWithComparisonFoldingStyle::None;
+    auto tryRewriteSide = [&](bool isFalseSide) -> bool {
+      std::optional<MuxChainInfo> chain =
+          collectMuxChainWithComparison(rootMux, isFalseSide);
+      if (!chain)
+        return false;
+
+      size_t indexWidth =
+          cast<IntegerType>(chain->indexValue.getType()).getWidth();
+
+      // Prefer a dense bit-extract mux tree when index width is within the
+      // dense threshold; fall through to BST if dense table folding declines.
+      if (chain->cases.size() >= muxChainThreshold &&
+          indexWidth <= maxDenseIndexWidth &&
+          foldMuxChainWithComparison(
+              rewriter, rootMux, *chain,
+              MuxChainWithComparisonFoldingStyle::BalancedMuxTree))
+        return true;
+
+      // Otherwise synthesize a balanced binary search tree for wide or sparse
+      // chains. Require at least 2 unique cases and at least 2 muxes so a
+      // single mux cannot recreate itself (infinite loop at threshold <= 1) or
+      // expand a single compound-OR/AND mux into a deeper tree.
+      size_t minBSTCases = std::max(muxChainThreshold, 2u);
+      if (chain->cases.size() < minBSTCases || chain->numMuxes < minBSTCases)
+        return false;
+
+      // Sort strictly unique cases by constant value to allow deterministic
+      // recursive binary partitioning.
+      llvm::sort(chain->cases, [](MuxChainCase a, MuxChainCase b) {
+        return a.constant.getValue().ult(b.constant.getValue());
+      });
+
+      Value balancedResult = buildBalancedTree(
+          rewriter, rootMux.getLoc(), chain->indexValue, chain->cases,
+          chain->defaultValue, chain->isFalseSide, chain->allTwoState);
+
+      LDBG() << "Synthesized balanced binary search tree with "
+             << chain->cases.size() << " cases";
+
+      replaceOpAndCopyNamehint(rewriter, rootMux, balancedResult);
+      return true;
     };
-    // Try folding on both false and true sides
-    return llvm::success(foldMuxChainWithComparison(rewriter, rootMux,
-                                                    /*isFalseSide=*/true, fn) ||
-                         foldMuxChainWithComparison(rewriter, rootMux,
-                                                    /*isFalseSide=*/false, fn));
-  }
-};
 
-/// Represents an individual case in a linear comparison mux chain.
-struct MuxCaseEntry {
-  llvm::APInt caseConstant;
-  mlir::Value cond;
-  mlir::Value value;
-  mlir::Location loc;
-  bool twoState;
-};
-
-/// Rewrites a linear chain of MuxOp with mutually exclusive ICmpOp equality
-/// comparisons into a balanced binary search tree of MuxOp with median-split
-/// range comparisons.
-class BalancedMuxTreePattern : public OpRewritePattern<MuxOp> {
-  unsigned muxChainThreshold;
-
-public:
-  BalancedMuxTreePattern(MLIRContext *context, unsigned muxChainThreshold)
-      : OpRewritePattern<MuxOp>(context, /*benefit=*/2),
-        muxChainThreshold(muxChainThreshold) {}
-
-  LogicalResult matchAndRewrite(MuxOp rootMux,
-                                PatternRewriter &rewriter) const override {
-    // Only match root muxes (not intermediate nodes in an existing chain).
-    if (isIntermediateMux(rootMux))
-      return rewriter.notifyMatchFailure(rootMux, "intermediate mux node");
-
-    Value subject = nullptr;
-    SmallVector<MuxCaseEntry, 8> cases;
-    Value defaultValue = nullptr;
-    bool allTwoState = true;
-
-    if (failed(collectMuxChain(rootMux, subject, cases, defaultValue,
-                               allTwoState)))
-      return rewriter.notifyMatchFailure(rootMux,
-                                         "not a linear equality chain");
-
-    // Require at least 2 cases so a 1-case chain cannot recreate itself and
-    // loop infinitely when mux-chain-threshold <= 1.
-    if (cases.size() < std::max(muxChainThreshold, 2u))
-      return rewriter.notifyMatchFailure(rootMux,
-                                         "mux chain length below threshold");
-
-    // Sort strictly unique cases by constant value to allow deterministic
-    // recursive binary partitioning.
-    llvm::sort(cases, [](const MuxCaseEntry &a, const MuxCaseEntry &b) {
-      return a.caseConstant.ult(b.caseConstant);
-    });
-
-    Value balancedResult = buildBalancedTree(
-        rewriter, rootMux.getLoc(), subject, cases, defaultValue, allTwoState);
-
-    LDBG() << "Synthesized balanced binary search tree with " << cases.size()
-           << " cases\n";
-
-    replaceOpAndCopyNamehint(rewriter, rootMux, balancedResult);
-    return success();
+    // Try folding on both false (`icmp eq`) and true (`icmp ne`) sides.
+    return success(tryRewriteSide(/*isFalseSide=*/true) ||
+                   tryRewriteSide(/*isFalseSide=*/false));
   }
 
 private:
-  /// Checks if this mux is the false-operand of an immediate parent mux with
-  /// a compatible equality comparison on the same subject.
-  static bool isIntermediateMux(MuxOp mux) {
-    if (!mux->hasOneUse())
-      return false;
-    auto parentMux = dyn_cast<MuxOp>(*mux->user_begin());
-    if (!parentMux)
-      return false;
-    if (parentMux.getFalseValue() != mux.getResult())
-      return false;
-
-    auto parentPair = getEqSubjectAndConstant(parentMux);
-    if (!parentPair)
-      return false;
-
-    auto thisPair = getEqSubjectAndConstant(mux);
-    if (!thisPair)
-      return false;
-
-    return parentPair->first == thisPair->first;
-  }
-
-  /// Traverses a linear chain of muxes and collects equality comparison cases.
-  static LogicalResult collectMuxChain(MuxOp rootMux, Value &commonSubject,
-                                       SmallVectorImpl<MuxCaseEntry> &cases,
-                                       Value &defaultValue, bool &allTwoState) {
-    Value currentVal = rootMux.getResult();
-    DenseSet<IntegerAttr> seenConstants;
-    SmallPtrSet<Operation *, 8> visited;
-    allTwoState = true;
-
-    while (auto currentMux = currentVal.getDefiningOp<MuxOp>()) {
-      // Bail out on combinational cycles (valid in hw.module graph regions).
-      if (!visited.insert(currentMux).second)
-        return failure();
-
-      auto pair = getEqSubjectAndConstant(currentMux);
-      if (!pair)
-        break;
-
-      auto [subject, constOp] = *pair;
-
-      if (!commonSubject)
-        commonSubject = subject;
-      else if (commonSubject != subject)
-        break;
-
-      if (currentMux != rootMux && !currentMux->hasOneUse())
-        break;
-
-      auto icmp = cast<ICmpOp>(currentMux.getCond().getDefiningOp());
-      allTwoState &= currentMux.getTwoState() && icmp.getTwoState();
-
-      // Keep only the outermost (highest-priority) match for each constant;
-      // inner matches for the same constant are shadowed and dead.
-      if (seenConstants.insert(constOp.getValueAttr()).second)
-        cases.push_back({constOp.getValue(), currentMux.getCond(),
-                         currentMux.getTrueValue(), currentMux.getLoc(),
-                         currentMux.getTwoState()});
-      currentVal = currentMux.getFalseValue();
-    }
-
-    if (cases.empty())
-      return failure();
-
-    defaultValue = currentVal;
-    return success();
-  }
-
-  /// Recursively constructs a balanced binary tree of MuxOp.
+  /// Recursively constructs a balanced binary search tree of MuxOp.
   static Value buildBalancedTree(PatternRewriter &rewriter, Location loc,
                                  Value subject,
-                                 ArrayRef<MuxCaseEntry> caseSlice,
-                                 Value defaultValue, bool allTwoState) {
+                                 ArrayRef<MuxChainCase> caseSlice,
+                                 Value defaultValue, bool isFalseSide,
+                                 bool allTwoState) {
     if (caseSlice.empty())
       return defaultValue;
 
     if (caseSlice.size() == 1) {
-      const MuxCaseEntry &entry = caseSlice.front();
-      return MuxOp::create(rewriter, entry.loc, entry.cond, entry.value,
-                           defaultValue, entry.twoState);
+      MuxChainCase entry = caseSlice.front();
+      Value trueVal = isFalseSide ? entry.value : defaultValue;
+      Value falseVal = isFalseSide ? defaultValue : entry.value;
+      return MuxOp::create(rewriter, entry.loc, entry.cond, trueVal, falseVal,
+                           entry.twoState);
     }
 
     size_t mid = caseSlice.size() / 2;
-    ArrayRef<MuxCaseEntry> leftSlice = caseSlice.take_front(mid);
-    ArrayRef<MuxCaseEntry> rightSlice = caseSlice.drop_front(mid);
+    ArrayRef<MuxChainCase> leftSlice = caseSlice.take_front(mid);
+    ArrayRef<MuxChainCase> rightSlice = caseSlice.drop_front(mid);
 
-    const llvm::APInt &splitConstVal = rightSlice.front().caseConstant;
-    auto splitConst = hw::ConstantOp::create(rewriter, loc, splitConstVal);
+    hw::ConstantOp splitConst = rightSlice.front().constant;
     auto isRightCond = ICmpOp::create(rewriter, loc, ICmpPredicate::uge,
                                       subject, splitConst, allTwoState);
 
     Value leftTree = buildBalancedTree(rewriter, loc, subject, leftSlice,
-                                       defaultValue, allTwoState);
+                                       defaultValue, isFalseSide, allTwoState);
     Value rightTree = buildBalancedTree(rewriter, loc, subject, rightSlice,
-                                        defaultValue, allTwoState);
+                                        defaultValue, isFalseSide, allTwoState);
 
     return MuxOp::create(rewriter, loc, isRightCond, rightTree, leftTree,
                          allTwoState);
@@ -496,7 +389,6 @@ struct BalanceMuxPass : public impl::BalanceMuxBase<BalanceMuxPass> {
     RewritePatternSet patterns(context);
     patterns.add<MuxChainWithComparison>(context, muxChainThreshold,
                                          maxDenseIndexWidth);
-    patterns.add<BalancedMuxTreePattern>(context, muxChainThreshold);
     patterns.add<PriorityMuxReshape>(context, muxChainThreshold);
     patterns.add<OrOfMuxToMuxChain>(context);
 

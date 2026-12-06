@@ -15,8 +15,10 @@
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/PatternMatch.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallBitVector.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/KnownBits.h"
 
@@ -2193,50 +2195,258 @@ OpFoldResult MuxOp::fold(FoldAdaptor adaptor) {
   return {};
 }
 
-/// Check to see if the condition to the specified mux is an equality
-/// comparison `indexValue` and one or more constants.  If so, put the
-/// constants in the constants vector and return true, otherwise return false.
+/// Given an ICmpOp with the required equality/inequality predicate, extract the
+/// non-constant subject value and the constant operand.
+static std::optional<std::pair<Value, hw::ConstantOp>>
+getICmpSubjectAndConstant(ICmpOp cmp, bool isFalseSide) {
+  ICmpPredicate requiredPredicate =
+      isFalseSide ? ICmpPredicate::eq : ICmpPredicate::ne;
+  if (cmp.getPredicate() != requiredPredicate)
+    return std::nullopt;
+  auto lhsCst = cmp.getLhs().getDefiningOp<hw::ConstantOp>();
+  auto rhsCst = cmp.getRhs().getDefiningOp<hw::ConstantOp>();
+  if (rhsCst && !lhsCst)
+    return std::make_pair(cmp.getLhs(), rhsCst);
+  if (lhsCst && !rhsCst)
+    return std::make_pair(cmp.getRhs(), lhsCst);
+  return std::nullopt;
+}
+
+/// Find the candidate index value being compared in a mux condition, looking
+/// through matching `comb.or` (when `isFalseSide`) or `comb.and` (when
+/// `!isFalseSide`) trees while guarding against combinational cycles.
+static Value findMuxChainIndexValue(Value cond, bool isFalseSide,
+                                    SmallPtrSetImpl<Operation *> &visited) {
+  if (auto cmp = cond.getDefiningOp<ICmpOp>()) {
+    if (auto pair = getICmpSubjectAndConstant(cmp, isFalseSide))
+      return pair->first;
+    return {};
+  }
+  if (auto orOp = cond.getDefiningOp<OrOp>()) {
+    if (!isFalseSide || orOp.getOperands().empty() ||
+        !visited.insert(orOp).second)
+      return {};
+    return findMuxChainIndexValue(orOp.getOperands().front(), isFalseSide,
+                                  visited);
+  }
+  if (auto andOp = cond.getDefiningOp<AndOp>()) {
+    if (isFalseSide || andOp.getOperands().empty() ||
+        !visited.insert(andOp).second)
+      return {};
+    return findMuxChainIndexValue(andOp.getOperands().front(), isFalseSide,
+                                  visited);
+  }
+  return {};
+}
+
+/// Check to see if the condition to the specified mux is an equality or
+/// inequality comparison between `indexValue` and one or more constants.
+/// Invokes `constantFn` for each matched comparison leaf, updates
+/// `allTwoState`, and returns true iff the entire condition matches.
 ///
-/// This is part of foldMuxChain.
-///
-static bool
-getMuxChainCondConstant(Value cond, Value indexValue, bool isInverted,
-                        std::function<void(hw::ConstantOp)> constantFn) {
-  // Handle `idx == 42` and `idx != 42`.
+/// This is part of collectMuxChainWithComparison.
+static bool getMuxChainCondConstant(
+    Value cond, Value indexValue, bool isFalseSide,
+    SmallPtrSetImpl<Operation *> &activeConds, bool &allTwoState,
+    llvm::function_ref<void(ICmpOp, hw::ConstantOp)> constantFn) {
+  // Handle `idx == 42` / `42 == idx` and `idx != 42` / `42 != idx`.
   if (auto cmp = cond.getDefiningOp<ICmpOp>()) {
     // TODO: We could handle things like "x < 2" as two entries.
-    auto requiredPredicate =
-        (isInverted ? ICmpPredicate::eq : ICmpPredicate::ne);
-    if (cmp.getLhs() == indexValue && cmp.getPredicate() == requiredPredicate) {
-      if (auto cst = cmp.getRhs().getDefiningOp<hw::ConstantOp>()) {
-        constantFn(cst);
-        return true;
-      }
-    }
-    return false;
+    ICmpPredicate requiredPredicate =
+        isFalseSide ? ICmpPredicate::eq : ICmpPredicate::ne;
+    if (cmp.getPredicate() != requiredPredicate)
+      return false;
+    hw::ConstantOp cst;
+    if (cmp.getLhs() == indexValue)
+      cst = cmp.getRhs().getDefiningOp<hw::ConstantOp>();
+    else if (cmp.getRhs() == indexValue)
+      cst = cmp.getLhs().getDefiningOp<hw::ConstantOp>();
+    if (!cst)
+      return false;
+    allTwoState &= cmp.getTwoState();
+    constantFn(cmp, cst);
+    return true;
   }
 
   // Handle mux(`idx == 1 || idx == 3`, value, muxchain).
   if (auto orOp = cond.getDefiningOp<OrOp>()) {
-    if (!isInverted)
+    if (!isFalseSide || orOp.getOperands().empty() ||
+        !activeConds.insert(orOp).second)
       return false;
-    for (auto operand : orOp.getOperands())
-      if (!getMuxChainCondConstant(operand, indexValue, isInverted, constantFn))
+    allTwoState &= orOp.getTwoState();
+    for (Value operand : orOp.getOperands()) {
+      if (!getMuxChainCondConstant(operand, indexValue, isFalseSide,
+                                   activeConds, allTwoState, constantFn)) {
+        activeConds.erase(orOp);
         return false;
+      }
+    }
+    activeConds.erase(orOp);
     return true;
   }
 
   // Handle mux(`idx != 1 && idx != 3`, muxchain, value).
   if (auto andOp = cond.getDefiningOp<AndOp>()) {
-    if (isInverted)
+    if (isFalseSide || andOp.getOperands().empty() ||
+        !activeConds.insert(andOp).second)
       return false;
-    for (auto operand : andOp.getOperands())
-      if (!getMuxChainCondConstant(operand, indexValue, isInverted, constantFn))
+    allTwoState &= andOp.getTwoState();
+    for (Value operand : andOp.getOperands()) {
+      if (!getMuxChainCondConstant(operand, indexValue, isFalseSide,
+                                   activeConds, allTwoState, constantFn)) {
+        activeConds.erase(andOp);
         return false;
+      }
+    }
+    activeConds.erase(andOp);
     return true;
   }
 
   return false;
+}
+
+std::optional<MuxChainInfo>
+comb::collectMuxChainWithComparison(MuxOp rootMux, bool isFalseSide) {
+  SmallPtrSet<Operation *, 8> visitedIndexConds;
+  Value indexValue =
+      findMuxChainIndexValue(rootMux.getCond(), isFalseSide, visitedIndexConds);
+  if (!indexValue)
+    return std::nullopt;
+
+  // Return the value to use if the equality match succeeds.
+  auto getCaseValue = [&](MuxOp mux) -> Value {
+    return isFalseSide ? mux.getTrueValue() : mux.getFalseValue();
+  };
+
+  // Return the value to use if the equality match fails. This is the next
+  // mux in the sequence or the "otherwise" value.
+  auto getTreeValue = [&](MuxOp mux) -> Value {
+    return isFalseSide ? mux.getFalseValue() : mux.getTrueValue();
+  };
+
+  MuxChainInfo chain;
+  chain.indexValue = indexValue;
+  chain.isFalseSide = isFalseSide;
+  chain.allTwoState = true;
+
+  DenseSet<IntegerAttr> seenConstants;
+
+  // Extract constants and values into `chain` atomically per mux and return
+  // true if this mux is part of the chain, otherwise return false.
+  auto collectConstantValues = [&](MuxOp mux) -> bool {
+    SmallVector<std::pair<ICmpOp, hw::ConstantOp>, 4> muxCases;
+    SmallPtrSet<Operation *, 8> activeConds;
+    bool condTwoState = true;
+    if (!getMuxChainCondConstant(mux.getCond(), indexValue, isFalseSide,
+                                 activeConds, condTwoState,
+                                 [&](ICmpOp cmp, hw::ConstantOp cst) {
+                                   muxCases.push_back({cmp, cst});
+                                 }))
+      return false;
+    if (muxCases.empty())
+      return false;
+
+    ++chain.numMuxes;
+    chain.allTwoState &= mux.getTwoState() && condTwoState;
+    Value caseValue = getCaseValue(mux);
+    for (auto [cmp, cst] : muxCases) {
+      ++chain.numRawEntries;
+      chain.locations.push_back(mux.getCond().getLoc());
+      chain.locations.push_back(mux->getLoc());
+      // Keep only the outermost (highest-priority) match for each constant;
+      // inner matches for the same constant are shadowed and dead.
+      if (seenConstants.insert(cst.getValueAttr()).second)
+        chain.cases.push_back(
+            {cst, cmp, caseValue, mux.getLoc(), mux.getTwoState()});
+    }
+    return true;
+  };
+
+  // Make sure the root is a correct comparison with a constant.
+  if (!collectConstantValues(rootMux))
+    return std::nullopt;
+
+  // Make sure that we're not looking at an intermediate node in a mux tree.
+  if (rootMux->hasOneUse()) {
+    if (auto userMux = dyn_cast<MuxOp>(*rootMux->user_begin())) {
+      SmallPtrSet<Operation *, 8> activeConds;
+      bool dummyTwoState = true;
+      if (getTreeValue(userMux) == rootMux.getResult() &&
+          getMuxChainCondConstant(userMux.getCond(), indexValue, isFalseSide,
+                                  activeConds, dummyTwoState,
+                                  [](ICmpOp, hw::ConstantOp) {}))
+        return std::nullopt;
+    }
+  }
+
+  // Scan down the tree linearly while guarding against combinational cycles.
+  SmallPtrSet<Operation *, 8> visitedMuxes;
+  visitedMuxes.insert(rootMux);
+  Value nextTreeValue = getTreeValue(rootMux);
+  while (auto nextMux = nextTreeValue.getDefiningOp<MuxOp>()) {
+    if (!visitedMuxes.insert(nextMux).second)
+      return std::nullopt;
+    if (!nextMux->hasOneUse())
+      break;
+    if (!collectConstantValues(nextMux))
+      break;
+    nextTreeValue = getTreeValue(nextMux);
+  }
+
+  chain.defaultValue = nextTreeValue;
+  return chain;
+}
+
+/// Maximum index bitwidth for which `foldMuxChainWithComparison` materializes a
+/// dense 2^N lookup table (`ArrayGet` or `BalancedMuxTree`).
+static constexpr size_t kMaxMuxChainTableIndexWidth = 20;
+
+bool comb::foldMuxChainWithComparison(
+    PatternRewriter &rewriter, MuxOp rootMux, const MuxChainInfo &chain,
+    MuxChainWithComparisonFoldingStyle foldingStyle) {
+  if (foldingStyle == MuxChainWithComparisonFoldingStyle::None)
+    return false;
+
+  size_t indexWidth = cast<IntegerType>(chain.indexValue.getType()).getWidth();
+  if (indexWidth > kMaxMuxChainTableIndexWidth)
+    return false; // Too big to make a table.
+
+  uint64_t tableSize = 1ULL << indexWidth;
+
+  // Ok, we're going to do the transformation, start by building the table
+  // filled with the "otherwise" value.
+  SmallVector<Value, 8> table(tableSize, chain.defaultValue);
+
+  // Fill in entries in the table. Cases are already deduplicated root-to-leaf
+  // so outermost matches take priority.
+  for (MuxChainCase elt : chain.cases) {
+    uint64_t idx = elt.constant.getValue().getZExtValue();
+    assert(idx < table.size() && "constant should be same bitwidth as index");
+    table[idx] = elt.value;
+  }
+
+  if (foldingStyle == MuxChainWithComparisonFoldingStyle::BalancedMuxTree) {
+    SmallVector<Value> bits;
+    comb::extractBits(rewriter, chain.indexValue, bits);
+    Value result = constructMuxTree(rewriter, rootMux->getLoc(), bits, table,
+                                    chain.defaultValue);
+    replaceOpAndCopyNamehint(rewriter, rootMux, result);
+    return true;
+  }
+
+  assert(foldingStyle == MuxChainWithComparisonFoldingStyle::ArrayGet &&
+         "unknown folding style");
+
+  // The hw.array_create operation has the operand list in unintuitive order
+  // with a[0] stored as the last element, not the first.
+  std::reverse(table.begin(), table.end());
+
+  // Build the array_create and the array_get.
+  Location fusedLoc = rewriter.getFusedLoc(chain.locations);
+  auto array = hw::ArrayCreateOp::create(rewriter, fusedLoc, table);
+  replaceOpWithNewOpAndCopyNamehint<hw::ArrayGetOp>(rewriter, rootMux, array,
+                                                    chain.indexValue);
+  return true;
 }
 
 /// Given a mux, check to see if the "on true" value (or "on false" value if
@@ -2253,111 +2463,18 @@ bool comb::foldMuxChainWithComparison(
     llvm::function_ref<MuxChainWithComparisonFoldingStyle(size_t indexWidth,
                                                           size_t numEntries)>
         styleFn) {
-  // Get the index value being compared.  Later we check to see if it is
-  // compared to a constant with the right predicate.
-  auto rootCmp = rootMux.getCond().getDefiningOp<ICmpOp>();
-  if (!rootCmp)
-    return false;
-  Value indexValue = rootCmp.getLhs();
-
-  // Return the value to use if the equality match succeeds.
-  auto getCaseValue = [&](MuxOp mux) -> Value {
-    return mux.getOperand(1 + unsigned(!isFalseSide));
-  };
-
-  // Return the value to use if the equality match fails.  This is the next
-  // mux in the sequence or the "otherwise" value.
-  auto getTreeValue = [&](MuxOp mux) -> Value {
-    return mux.getOperand(1 + unsigned(isFalseSide));
-  };
-
-  // Start scanning the mux tree to see what we've got.  Keep track of the
-  // constant comparison value and the SSA value to use when equal to it.
-  SmallVector<Location> locationsFound;
-  SmallVector<std::pair<hw::ConstantOp, Value>, 4> valuesFound;
-
-  /// Extract constants and values into `valuesFound` and return true if this is
-  /// part of the mux tree, otherwise return false.
-  auto collectConstantValues = [&](MuxOp mux) -> bool {
-    return getMuxChainCondConstant(
-        mux.getCond(), indexValue, isFalseSide, [&](hw::ConstantOp cst) {
-          valuesFound.push_back({cst, getCaseValue(mux)});
-          locationsFound.push_back(mux.getCond().getLoc());
-          locationsFound.push_back(mux->getLoc());
-        });
-  };
-
-  // Make sure the root is a correct comparison with a constant.
-  if (!collectConstantValues(rootMux))
+  std::optional<MuxChainInfo> chain =
+      collectMuxChainWithComparison(rootMux, isFalseSide);
+  if (!chain)
     return false;
 
-  // Make sure that we're not looking at the intermediate node in a mux tree.
-  if (rootMux->hasOneUse()) {
-    if (auto userMux = dyn_cast<MuxOp>(*rootMux->user_begin())) {
-      if (getTreeValue(userMux) == rootMux.getResult() &&
-          getMuxChainCondConstant(userMux.getCond(), indexValue, isFalseSide,
-                                  [&](hw::ConstantOp cst) {}))
-        return false;
-    }
-  }
-
-  // Scan up the tree linearly.
-  auto nextTreeValue = getTreeValue(rootMux);
-  while (1) {
-    auto nextMux = nextTreeValue.getDefiningOp<MuxOp>();
-    if (!nextMux || !nextMux->hasOneUse())
-      break;
-    if (!collectConstantValues(nextMux))
-      break;
-    nextTreeValue = getTreeValue(nextMux);
-  }
-
-  auto indexWidth = cast<IntegerType>(indexValue.getType()).getWidth();
-
-  if (indexWidth > 20)
+  size_t indexWidth = cast<IntegerType>(chain->indexValue.getType()).getWidth();
+  if (indexWidth > kMaxMuxChainTableIndexWidth)
     return false; // Too big to make a table.
 
-  auto foldingStyle = styleFn(indexWidth, valuesFound.size());
-  if (foldingStyle == MuxChainWithComparisonFoldingStyle::None)
-    return false;
-
-  uint64_t tableSize = 1ULL << indexWidth;
-
-  // Ok, we're going to do the transformation, start by building the table
-  // filled with the "otherwise" value.
-  SmallVector<Value, 8> table(tableSize, nextTreeValue);
-
-  // Fill in entries in the table from the leaf to the root of the expression.
-  // This ensures that any duplicate matches end up with the ultimate value,
-  // which is the one closer to the root.
-  for (auto &elt : llvm::reverse(valuesFound)) {
-    uint64_t idx = elt.first.getValue().getZExtValue();
-    assert(idx < table.size() && "constant should be same bitwidth as index");
-    table[idx] = elt.second;
-  }
-
-  if (foldingStyle == MuxChainWithComparisonFoldingStyle::BalancedMuxTree) {
-    SmallVector<Value> bits;
-    comb::extractBits(rewriter, indexValue, bits);
-    auto result = constructMuxTree(rewriter, rootMux->getLoc(), bits, table,
-                                   nextTreeValue);
-    replaceOpAndCopyNamehint(rewriter, rootMux, result);
-    return true;
-  }
-
-  assert(foldingStyle == MuxChainWithComparisonFoldingStyle::ArrayGet &&
-         "unknown folding style");
-
-  // The hw.array_create operation has the operand list in unintuitive order
-  // with a[0] stored as the last element, not the first.
-  std::reverse(table.begin(), table.end());
-
-  // Build the array_create and the array_get.
-  auto fusedLoc = rewriter.getFusedLoc(locationsFound);
-  auto array = hw::ArrayCreateOp::create(rewriter, fusedLoc, table);
-  replaceOpWithNewOpAndCopyNamehint<hw::ArrayGetOp>(rewriter, rootMux, array,
-                                                    indexValue);
-  return true;
+  MuxChainWithComparisonFoldingStyle foldingStyle =
+      styleFn(indexWidth, chain->numRawEntries);
+  return foldMuxChainWithComparison(rewriter, rootMux, *chain, foldingStyle);
 }
 
 /// Given a fully associative variadic operation like (a+b+c+d), break the
