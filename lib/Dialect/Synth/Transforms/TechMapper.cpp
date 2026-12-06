@@ -29,6 +29,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
 #include <atomic>
+#include <optional>
 #include <tuple>
 
 namespace circt {
@@ -107,10 +108,10 @@ struct TechMappingImplementation : public PatternImplementation {
 struct TechLibraryPattern : public CutRewritePattern {
   TechLibraryPattern(hw::HWModuleOp module, double area,
                      SmallVector<DelayType> delay, NPNClass npnClass,
-                     const SmallVector<Inverter> &inverters)
+                     const std::optional<Inverter> &fastestInverter)
       : CutRewritePattern(module->getContext()), area(area),
         delay(std::move(delay)), module(module), npnClass(std::move(npnClass)),
-        inverters(inverters) {
+        fastestInverter(fastestInverter) {
 
     LLVM_DEBUG({
       llvm::dbgs() << "Created Tech Library Pattern for module: "
@@ -130,76 +131,32 @@ struct TechLibraryPattern : public CutRewritePattern {
   }
 
   /// Match the cut set against this library primitive
-  std::optional<MatchResult> match(CutEnumerator &enumerator, const Cut &cut,
+  std::optional<MatchResult> match(CutEnumerator &, const Cut &cut,
                                    const MatchBinding &binding) const override {
     if (!binding.hasNegation())
       return MatchResult(area, delay);
     // The per-input delay model cannot represent an output inverter on a
     // zero-input constant cell. Keep such matches on the direct path above.
-    if (inverters.empty() || cut.inputs.empty())
+    if (!fastestInverter || cut.inputs.empty())
       return std::nullopt;
 
     auto implementation = std::make_shared<TechMappingImplementation>();
     implementation->inputInverters.resize(cut.getInputSize());
     bool invertedOutput = binding.isOutputNegated(0);
 
-    const Inverter *cheapest = &inverters.front();
-    const Inverter *fastest = cheapest;
-    for (const auto &inverter : inverters) {
-      if (std::tie(inverter.area, inverter.delay) <
-          std::tie(cheapest->area, cheapest->delay))
-        cheapest = &inverter;
-      if (std::tie(inverter.delay, inverter.area) <
-          std::tie(fastest->delay, fastest->area))
-        fastest = &inverter;
-    }
-
-    bool optimizeTiming =
-        enumerator.getOptions().strategy == OptimizationStrategyTiming;
-    const Inverter *outputInverter = optimizeTiming ? fastest : cheapest;
-    DelayType outputDelay = invertedOutput ? outputInverter->delay : 0;
+    DelayType outputDelay = invertedOutput ? fastestInverter->delay : 0;
     double totalArea = area;
     if (invertedOutput) {
-      implementation->outputInverter = outputInverter->module;
-      totalArea += outputInverter->area;
-    }
-
-    // Find the fastest achievable arrival at the cell output. For timing,
-    // choose the cheapest inverter on each pin that preserves this arrival,
-    // including pins with slack. This avoids enumerating combinations of
-    // inverter drive strengths.
-    SmallVector<DelayType, 6> inputArrivalTimes;
-    DelayType fastestArrival = 0;
-    if (optimizeTiming) {
-      if (failed(cut.getInputArrivalTimes(enumerator, inputArrivalTimes)))
-        return std::nullopt;
-      for (unsigned pin = 0; pin < cut.getInputSize(); ++pin)
-        fastestArrival = std::max(
-            fastestArrival,
-            inputArrivalTimes[binding.getCutInputForPatternInput(pin)] +
-                delay[pin] +
-                (binding.isPatternInputNegated(pin) ? fastest->delay : 0));
+      implementation->outputInverter = fastestInverter->module;
+      totalArea += fastestInverter->area;
     }
 
     SmallVector<DelayType, 6> delays(delay.begin(), delay.end());
     for (unsigned pin = 0; pin < cut.getInputSize(); ++pin) {
       if (binding.isPatternInputNegated(pin)) {
-        const Inverter *selected = cheapest;
-        if (optimizeTiming) {
-          selected = fastest;
-          DelayType available =
-              fastestArrival -
-              inputArrivalTimes[binding.getCutInputForPatternInput(pin)] -
-              delay[pin];
-          for (const auto &inverter : inverters)
-            if (inverter.delay <= available &&
-                std::tie(inverter.area, inverter.delay) <
-                    std::tie(selected->area, selected->delay))
-              selected = &inverter;
-        }
-        implementation->inputInverters[pin] = selected->module;
-        totalArea += selected->area;
-        delays[pin] += selected->delay;
+        implementation->inputInverters[pin] = fastestInverter->module;
+        totalArea += fastestInverter->area;
+        delays[pin] += fastestInverter->delay;
       }
       delays[pin] += outputDelay;
     }
@@ -271,7 +228,7 @@ private:
   const SmallVector<DelayType> delay;
   hw::HWModuleOp module;
   NPNClass npnClass;
-  const SmallVector<Inverter> &inverters;
+  const std::optional<Inverter> &fastestInverter;
 };
 
 namespace {
@@ -287,11 +244,12 @@ struct TechMapperPass : public impl::TechMapperBase<TechMapperPass> {
   void runOnOperation() override {
     auto module = getOperation();
 
+    // Select one fastest inverter for phase adjustments. Patterns refer to
+    // this value, which remains immutable throughout the parallel rewrite.
+    // TODO: Revisit inverter selection when required-time propagation and
+    // cut reselection are available.
+    std::optional<Inverter> fastestInverter;
     SmallVector<std::unique_ptr<CutRewritePattern>> libraryPatterns;
-
-    // Patterns refer to this vector, which is complete before matching starts
-    // and remains immutable throughout the parallel rewrite.
-    SmallVector<Inverter> inverters;
     auto inverterClass =
         NPNClass::computeNPNCanonicalForm(BinaryTruthTable(1, 1, APInt(2, 1)));
 
@@ -360,13 +318,17 @@ struct TechMapperPass : public impl::TechMapperBase<TechMapperPass> {
         return;
       }
 
-      if (npnClass->equivalentOtherThanPermutation(inverterClass))
-        inverters.push_back({hwModule, area, delay.front()});
+      if (npnClass->equivalentOtherThanPermutation(inverterClass) &&
+          (!fastestInverter ||
+           std::tie(delay.front(), area) <
+               std::tie(fastestInverter->delay, fastestInverter->area)))
+        fastestInverter = Inverter{hwModule, area, delay.front()};
 
       // Create a CutRewritePattern for the library module
       std::unique_ptr<TechLibraryPattern> pattern =
           std::make_unique<TechLibraryPattern>(hwModule, area, std::move(delay),
-                                               std::move(*npnClass), inverters);
+                                               std::move(*npnClass),
+                                               fastestInverter);
 
       // Update the maximum input size
       maxInputSize = std::max(maxInputSize, pattern->getNumInputs());

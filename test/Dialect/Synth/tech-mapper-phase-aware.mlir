@@ -163,11 +163,17 @@ hw.module @direct_nand(in %a: i1, in %b: i1, out y: i1) {
 // Inverters are not free. For NOR, AND+2*INV has area 5, delay 4 versus the
 // direct NOR's area 4, delay 8. For mixed AND, AND+INV has area 3, delay 4
 // versus the direct cell's area 2.5, delay 6. Area and timing must disagree.
+// The cheaper, slower INV is not used for phase adjustment: charging its area
+// instead of the emitted INV would incorrectly favor AND in both area checks.
 hw.module @and_gate(in %a: i1, in %b: i1, out y: i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 1.0 : f64, arcs = [#synth.linear_timing_arc<1, 0, #synth.polarity<positive>>, #synth.linear_timing_arc<1, 0, #synth.polarity<positive>>]>} {
   %0 = synth.aig.and_inv %a, %b : i1
   hw.output %0 : i1
 }
 hw.module @inv_gate(in %a: i1, out y: i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 2.0 : f64, arcs = [#synth.linear_timing_arc<3, 0, #synth.polarity<negative>>]>} {
+  %0 = synth.aig.and_inv not %a : i1
+  hw.output %0 : i1
+}
+hw.module @inv_small(in %a: i1, out y: i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 0.25 : f64, arcs = [#synth.linear_timing_arc<9, 0, #synth.polarity<negative>>]>} {
   %0 = synth.aig.and_inv not %a : i1
   hw.output %0 : i1
 }
@@ -205,43 +211,57 @@ hw.module @charge_one_inverter(in %a: i1, in %b: i1, out y: i1) {
 
 // -----
 
-// Different physical INV implementations must retain their own area/delay.
-// Both input and output phase costs use the implementation actually emitted.
-hw.module @and_gate(in %a: i1, in %b: i1, out y: i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 1.0 : f64, arcs = [#synth.linear_timing_arc<4, 0, #synth.polarity<positive>>, #synth.linear_timing_arc<4, 0, #synth.polarity<positive>>]>} {
+// Phase adjustments always use the fastest inverter, breaking delay ties by
+// area. The larger fast inverter precedes the gate pattern, and the selected
+// fast inverter follows it; the cheaper but slower inverter comes last. Thus
+// the cached choice must consider the whole library, not its scan prefix.
+hw.module @inv_fast_large(in %a: i1, out y: i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 6.0 : f64, arcs = [#synth.linear_timing_arc<2, 0, #synth.polarity<negative>>]>} {
+  %0 = synth.aig.and_inv not %a : i1
+  hw.output %0 : i1
+}
+hw.module @nand_gate(in %a: i1, in %b: i1, out y: i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 1.0 : f64, arcs = [#synth.linear_timing_arc<4, 0, #synth.polarity<negative>>, #synth.linear_timing_arc<4, 0, #synth.polarity<negative>>]>} {
   %0 = synth.aig.and_inv %a, %b : i1
+  %1 = synth.aig.and_inv not %0 : i1
+  hw.output %1 : i1
+}
+hw.module @inv_fast(in %a: i1, out y: i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 4.0 : f64, arcs = [#synth.linear_timing_arc<2, 0, #synth.polarity<negative>>]>} {
+  %0 = synth.aig.and_inv not %a : i1
   hw.output %0 : i1
 }
 hw.module @inv_small(in %a: i1, out y: i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 1.0 : f64, arcs = [#synth.linear_timing_arc<7, 0, #synth.polarity<negative>>]>} {
   %0 = synth.aig.and_inv not %a : i1
   hw.output %0 : i1
 }
-hw.module @inv_fast(in %a: i1, out y: i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 4.0 : f64, arcs = [#synth.linear_timing_arc<2, 0, #synth.polarity<negative>>]>} {
-  %0 = synth.aig.and_inv not %a : i1
-  hw.output %0 : i1
-}
 
 // CHECK-LABEL: hw.module @input_inverter_choice(
-// AREA-NEXT: %[[SMALL_INPUT:.*]] = hw.instance {{.*}} @inv_small(a: %a: i1) -> (y: i1)
-// AREA-NEXT: %[[SMALL_AND:.*]] = hw.instance {{.*}} @and_gate(a: %b: i1, b: %[[SMALL_INPUT]]: i1) -> (y: i1) {test.arrival_times = [11]}
-// AREA-NEXT: hw.output %[[SMALL_AND]] : i1
-// TIMING-NEXT: %[[FAST_INPUT:.*]] = hw.instance {{.*}} @inv_fast(a: %a: i1) -> (y: i1)
-// TIMING-NEXT: %[[FAST_AND:.*]] = hw.instance {{.*}} @and_gate(a: %b: i1, b: %[[FAST_INPUT]]: i1) -> (y: i1) {test.arrival_times = [6]}
-// TIMING-NEXT: hw.output %[[FAST_AND]] : i1
+// CHECK-NEXT: %[[FAST_INPUT:.*]] = hw.instance {{.*}} @inv_fast(a: %a: i1) -> (y: i1)
+// CHECK-NEXT: %[[FAST_NAND:.*]] = hw.instance {{.*}} @nand_gate(a: %b: i1, b: %[[FAST_INPUT]]: i1) -> (y: i1)
+// CHECK-NEXT: %[[FAST_MIXED:.*]] = hw.instance {{.*}} @inv_fast(a: %[[FAST_NAND]]: i1) -> (y: i1) {test.arrival_times = [8]}
+// CHECK-NEXT: hw.output %[[FAST_MIXED]] : i1
 hw.module @input_inverter_choice(in %a: i1, in %b: i1, out y: i1) {
   %0 = synth.aig.and_inv not %a, %b : i1
   hw.output %0 : i1
 }
 
 // CHECK-LABEL: hw.module @output_inverter_choice(
-// CHECK-NEXT: %[[DRIVE_AND:.*]] = hw.instance {{.*}} @and_gate(a: %a: i1, b: %b: i1) -> (y: i1)
-// AREA-NEXT: %[[SMALL_OUTPUT:.*]] = hw.instance {{.*}} @inv_small(a: %[[DRIVE_AND]]: i1) -> (y: i1) {test.arrival_times = [11]}
-// AREA-NEXT: hw.output %[[SMALL_OUTPUT]] : i1
-// TIMING-NEXT: %[[FAST_OUTPUT:.*]] = hw.instance {{.*}} @inv_fast(a: %[[DRIVE_AND]]: i1) -> (y: i1) {test.arrival_times = [6]}
-// TIMING-NEXT: hw.output %[[FAST_OUTPUT]] : i1
+// CHECK-NEXT: %[[DRIVE_NAND:.*]] = hw.instance {{.*}} @nand_gate(a: %a: i1, b: %b: i1) -> (y: i1)
+// CHECK-NEXT: %[[FAST_OUTPUT:.*]] = hw.instance {{.*}} @inv_fast(a: %[[DRIVE_NAND]]: i1) -> (y: i1) {test.arrival_times = [6]}
+// CHECK-NEXT: hw.output %[[FAST_OUTPUT]] : i1
 hw.module @output_inverter_choice(in %a: i1, in %b: i1, out y: i1) {
   %0 = synth.aig.and_inv %a, %b : i1
-  %1 = synth.aig.and_inv not %0 : i1
-  hw.output %1 : i1
+  hw.output %0 : i1
+}
+
+// Ordinary inverter patterns remain available. Mapping a standalone NOT still
+// follows the strategy, independently of the cached phase-adjustment inverter.
+// CHECK-LABEL: hw.module @standalone_inverter_choice(
+// AREA-NEXT: %[[SMALL_NOT:.*]] = hw.instance {{.*}} @inv_small(a: %a: i1) -> (y: i1) {test.arrival_times = [7]}
+// AREA-NEXT: hw.output %[[SMALL_NOT]] : i1
+// TIMING-NEXT: %[[FAST_NOT:.*]] = hw.instance {{.*}} @inv_fast(a: %a: i1) -> (y: i1) {test.arrival_times = [2]}
+// TIMING-NEXT: hw.output %[[FAST_NOT]] : i1
+hw.module @standalone_inverter_choice(in %a: i1, out y: i1) {
+  %0 = synth.aig.and_inv not %a : i1
+  hw.output %0 : i1
 }
 
 // -----
@@ -279,10 +299,9 @@ hw.module @direct_without_inverter(in %a: i1, in %b: i1, out y: i1) {
 
 // -----
 
-// Timing chooses the cheapest inverter that preserves the candidate's best
-// arrival time on each pin. Only pin a is critical: fast+small reaches time 9
-// at total area 6, whereas fast+fast has the same arrival and costs area 9.
-// Area instead chooses small+small, total area 3 and arrival time 14.
+// Both strategies use the cached fastest inverter on both pins, even though
+// pin b has enough slack for the cheaper, slower inverter. The resulting delay
+// is max(1+8, 1+1) = 9 and the local area is 1 + 4 + 4 = 9.
 hw.module @and_gate(in %a: i1, in %b: i1, out y: i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 1.0 : f64, arcs = [#synth.linear_timing_arc<8, 0, #synth.polarity<positive>>, #synth.linear_timing_arc<1, 0, #synth.polarity<positive>>]>} {
   %0 = synth.aig.and_inv %a, %b : i1
   hw.output %0 : i1
@@ -297,14 +316,10 @@ hw.module @inv_fast(in %a: i1, out y: i1) attributes {synth.mapping_cost = #synt
 }
 
 // CHECK-LABEL: hw.module @inverter_slack(
-// AREA-DAG: %[[SLACK_SMALL_A:.*]] = hw.instance {{.*}} @inv_small(a: %a: i1) -> (y: i1)
-// AREA-DAG: %[[SLACK_SMALL_B:.*]] = hw.instance {{.*}} @inv_small(a: %b: i1) -> (y: i1)
-// AREA-NEXT: %[[SLACK_AREA:.*]] = hw.instance {{.*}} @and_gate(a: %[[SLACK_SMALL_A]]: i1, b: %[[SLACK_SMALL_B]]: i1) -> (y: i1) {test.arrival_times = [14]}
-// AREA-NEXT: hw.output %[[SLACK_AREA]] : i1
-// TIMING-DAG: %[[SLACK_FAST_A:.*]] = hw.instance {{.*}} @inv_fast(a: %a: i1) -> (y: i1)
-// TIMING-DAG: %[[SLACK_SLOW_B:.*]] = hw.instance {{.*}} @inv_small(a: %b: i1) -> (y: i1)
-// TIMING-NEXT: %[[SLACK_TIMING:.*]] = hw.instance {{.*}} @and_gate(a: %[[SLACK_FAST_A]]: i1, b: %[[SLACK_SLOW_B]]: i1) -> (y: i1) {test.arrival_times = [9]}
-// TIMING-NEXT: hw.output %[[SLACK_TIMING]] : i1
+// CHECK-DAG: %[[SLACK_FAST_A:.*]] = hw.instance {{.*}} @inv_fast(a: %a: i1) -> (y: i1)
+// CHECK-DAG: %[[SLACK_FAST_B:.*]] = hw.instance {{.*}} @inv_fast(a: %b: i1) -> (y: i1)
+// CHECK-NEXT: %[[SLACK_RESULT:.*]] = hw.instance {{.*}} @and_gate(a: %[[SLACK_FAST_A]]: i1, b: %[[SLACK_FAST_B]]: i1) -> (y: i1) {test.arrival_times = [9]}
+// CHECK-NEXT: hw.output %[[SLACK_RESULT]] : i1
 hw.module @inverter_slack(in %a: i1, in %b: i1, out y: i1) {
   %0 = synth.aig.and_inv not %a, not %b : i1
   hw.output %0 : i1
