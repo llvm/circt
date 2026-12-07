@@ -634,33 +634,55 @@ public:
 
   uint64_t address() const { return getBits(bytes, addrOff, 64); }
   uint8_t tag() const { return getBits(bytes, tagOff, 8); }
-  uint8_t dataByte(size_t i) const {
-    return getBits(bytes, dataOff + 8 * i, 8);
-  }
   // Number of valid data bytes in this beat (data_size holds valid_bytes - 1).
   size_t validBytes() const { return getBits(bytes, 1, sizeWidth) + 1; }
   bool last() const { return getBits(bytes, 0, 1) != 0; }
 
+  // Store the valid data bytes at `dst` the way a DMA write lands in a real
+  // host's memory: as a sequence of naturally aligned stores, each as large as
+  // possible (up to 64 bits) and each atomic. A write to an unaligned address
+  // grows its stores until it reaches 8-byte alignment, continues with 64-bit
+  // stores, then shrinks them for the tail. For example, 3 bytes at an even
+  // address are a 16-bit store followed by an 8-bit store, while at an odd
+  // address they're an 8-bit store followed by a 16-bit store.
+  void storeTo(uint8_t *dst) const {
+    size_t n = validBytes();
+    for (size_t i = 0; i < n;) {
+      // The address's alignment (capped at 8) is its lowest set bit.
+      uintptr_t addr = reinterpret_cast<uintptr_t>(dst + i);
+      size_t align = size_t{1} << std::countr_zero(addr | sizeof(uint64_t));
+      size_t chunk = std::bit_floor(std::min(n - i, align));
+      uint64_t val = getBits(bytes, dataOff + 8 * i, 8 * chunk);
+      switch (chunk) {
+      case 8:
+        atomicStore<uint64_t>(dst + i, val);
+        break;
+      case 4:
+        atomicStore<uint32_t>(dst + i, val);
+        break;
+      case 2:
+        atomicStore<uint16_t>(dst + i, val);
+        break;
+      default:
+        atomicStore<uint8_t>(dst + i, val);
+        break;
+      }
+      i += chunk;
+    }
+  }
+
 private:
+  template <typename T>
+  static void atomicStore(uint8_t *dst, uint64_t val) {
+    static_assert(std::atomic_ref<T>::required_alignment == sizeof(T),
+                  "naturally aligned stores must be valid atomic_ref targets");
+    std::atomic_ref<T>(*reinterpret_cast<T *>(dst))
+        .store(static_cast<T>(val), std::memory_order_release);
+  }
+
   const uint8_t *bytes;
   size_t sizeWidth, dataOff, tagOff, addrOff;
 };
-
-// Store `n` bytes at `dst` the way a DMA write lands in a real host's memory:
-// a host reader polling the region sees each naturally aligned 64-bit word
-// change all at once, never a mix of old and new bytes. So a write to an
-// 8-byte aligned address is stored a 64-bit word at a time, each word with one
-// atomic store, and any short tail byte by byte. A write to an unaligned
-// address is stored byte by byte.
-static void storeToHostMem(uint8_t *dst, const uint8_t *src, size_t n) {
-  size_t i = 0;
-  if (reinterpret_cast<uintptr_t>(dst) % sizeof(uint64_t) == 0)
-    for (; i + sizeof(uint64_t) <= n; i += sizeof(uint64_t))
-      std::atomic_ref<uint64_t>(*reinterpret_cast<uint64_t *>(dst + i))
-          .store(*reinterpret_cast<const uint64_t *>(src + i),
-                 std::memory_order_release);
-  memcpy(dst + i, src + i, n - i);
-}
 
 // PCIe caps a single memory read request at the Max_Read_Request_Size, whose
 // largest encoding (PCIe Gen 4 and earlier) is 4096 bytes, but root ports often
@@ -833,12 +855,7 @@ public:
                 " tag=" + std::to_string(req.tag()) +
                 " last=" + std::to_string(req.last());
         });
-    size_t validBytes = req.validBytes();
-    std::vector<uint8_t> data(validBytes);
-    for (size_t i = 0; i < validBytes; ++i)
-      data[i] = req.dataByte(i);
-    storeToHostMem(reinterpret_cast<uint8_t *>(req.address()), data.data(),
-                   validBytes);
+    req.storeTo(reinterpret_cast<uint8_t *>(req.address()));
     HostMemWriteResp resp = req.tag();
     return MessageData::from(resp);
   }
