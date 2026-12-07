@@ -26,3 +26,18 @@ hw.module @test(in %v: i1) {
   %x = sv.wire : !sv.net<i1>
   sv.assign %x, %v : !sv.net<i1>, i1
 }
+
+sv.macro.decl @M
+// CHECK-LABEL: module AssignUnderIfdef(
+hw.module @AssignUnderIfdef(in %a : i8, out o : i8) {
+  // CHECK:      wire [7:0] w;
+  // CHECK-NEXT: `ifdef M
+  // CHECK-NEXT:   assign w = a;
+  // CHECK-NEXT: `endif // M
+  %w = sv.wire : !sv.net<i8>
+  sv.ifdef @M {
+    sv.assign %w, %a : !sv.net<i8>, i8
+  }
+  %r = sv.read_inout %w : !sv.net<i8>
+  hw.output %r : i8
+}

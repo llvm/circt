@@ -6430,7 +6430,8 @@ LogicalResult StmtEmitter::emitDeclaration(Operation *op) {
         !op->getParentOp()->hasTrait<ProceduralRegion>() &&
         !hasLeadingUnpackedType(op->getResult(0).getType())) {
       // Get a single assignments if any.
-      if (auto singleAssign = getSingleAssignAndCheckUsers<AssignOp>(op)) {
+      auto singleAssign = getSingleAssignAndCheckUsers<AssignOp>(op);
+      if (singleAssign && singleAssign->getBlock() == op->getBlock()) {
         auto *source = singleAssign.getSrc().getDefiningOp();
         // Check that the source value is OK to inline in the current emission
         // point. A port or constant is fine, otherwise check that the assign is
