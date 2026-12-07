@@ -106,25 +106,21 @@ static StringAttr getSubelementName(OpBuilder &builder, StringAttr baseName,
                                     Type resultType) {
   if (!baseName || baseName.getValue().empty())
     return baseName;
+  StringRef base = baseName.getValue();
   return TypeSwitch<Type, StringAttr>(parentType)
       .Case<hw::StructType>([&](hw::StructType ty) {
-        return builder.getStringAttr((baseName.getValue() + "." +
-                                      ty.getElements()[index].name.getValue())
-                                         .str());
+        return builder.getStringAttr(base + "." +
+                                     ty.getElements()[index].name.getValue());
       })
       .Case<hw::ArrayType>([&](hw::ArrayType) {
-        return builder.getStringAttr(
-            (baseName.getValue() + "." + Twine(index)).str());
+        return builder.getStringAttr(base + "." + Twine(index));
       })
       .Case<IntegerType>([&](IntegerType) {
         unsigned width = resultType.getIntOrFloatBitWidth();
         if (width == 1)
-          return builder.getStringAttr(
-              (baseName.getValue() + "[" + Twine(index) + "]").str());
-        return builder.getStringAttr((baseName.getValue() + "[" +
-                                      Twine(index + width - 1) + ":" +
-                                      Twine(index) + "]")
-                                         .str());
+          return builder.getStringAttr(base + "[" + Twine(index) + "]");
+        return builder.getStringAttr(base + "[" + Twine(index + width - 1) +
+                                     ":" + Twine(index) + "]");
       })
       .Default([&](Type) { return baseName; });
 }
