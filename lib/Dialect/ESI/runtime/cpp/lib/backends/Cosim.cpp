@@ -648,9 +648,9 @@ public:
   void storeTo(uint8_t *dst) const {
     size_t n = validBytes();
     for (size_t i = 0; i < n;) {
-      // The address's alignment (capped at 8) is its lowest set bit.
+      // Alignment (capped at maxStoreBytes) is the address's lowest set bit.
       uintptr_t addr = reinterpret_cast<uintptr_t>(dst + i);
-      size_t align = size_t{1} << std::countr_zero(addr | sizeof(uint64_t));
+      size_t align = size_t{1} << std::countr_zero(addr | maxStoreBytes);
       size_t chunk = std::bit_floor(std::min(n - i, align));
       uint64_t val = getBits(bytes, dataOff + 8 * i, 8 * chunk);
       switch (chunk) {
@@ -664,7 +664,7 @@ public:
         atomicStore<uint16_t>(dst + i, val);
         break;
       default:
-        atomicStore<uint8_t>(dst + i, val);
+        dst[i] = static_cast<uint8_t>(val);
         break;
       }
       i += chunk;
@@ -672,10 +672,22 @@ public:
   }
 
 private:
+  // A wide store is only usable if it's a single hardware store that puts the
+  // little-endian value from getBits() in memory unchanged: a little-endian
+  // host, a lock-free atomic_ref, and no alignment stricter than natural.
+  template <typename T>
+  static constexpr bool isSingleStore =
+      std::endian::native == std::endian::little &&
+      std::atomic_ref<T>::is_always_lock_free &&
+      std::atomic_ref<T>::required_alignment == sizeof(T);
+  // The largest store size usable along with every smaller one.
+  static constexpr size_t maxStoreBytes = !isSingleStore<uint16_t>   ? 1
+                                          : !isSingleStore<uint32_t> ? 2
+                                          : !isSingleStore<uint64_t> ? 4
+                                                                     : 8;
+
   template <typename T>
   static void atomicStore(uint8_t *dst, uint64_t val) {
-    static_assert(std::atomic_ref<T>::required_alignment == sizeof(T),
-                  "naturally aligned stores must be valid atomic_ref targets");
     std::atomic_ref<T>(*reinterpret_cast<T *>(dst))
         .store(static_cast<T>(val), std::memory_order_release);
   }

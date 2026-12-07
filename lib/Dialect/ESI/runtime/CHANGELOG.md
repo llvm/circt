@@ -26,7 +26,8 @@
   host thread polling a 64-bit value (such as a DMA engine's published ring
   index) could read new low bytes with old high bytes. A real host's memory
   system doesn't do that. A write is now stored as a sequence of naturally
-  aligned atomic stores, each as large as possible up to 64 bits.
+  aligned atomic stores, each as large as possible up to 64 bits, so a host
+  thread polling with atomic loads sees each aligned word change at once.
 - **Cosim no longer drops bits of host-to-device messages under Questa.**
   `Cosim_Endpoint_FromHost` copied the last byte of a message whose width
   isn't a multiple of 8 out of the DPI call's buffer with a continuous
