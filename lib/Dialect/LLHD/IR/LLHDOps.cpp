@@ -22,6 +22,8 @@
 #include "mlir/Interfaces/FunctionImplementation.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/Twine.h"
+#include "llvm/ADT/TypeSwitch.h"
 
 using namespace circt;
 using namespace mlir;
@@ -97,6 +99,34 @@ static Value getValueAtIndex(OpBuilder &builder, Location loc, Value val,
         return comb::ExtractOp::create(builder, loc, val, index,
                                        resultType.getIntOrFloatBitWidth());
       });
+}
+
+static StringAttr getSubelementName(OpBuilder &builder, StringAttr baseName,
+                                    Type parentType, unsigned index,
+                                    Type resultType) {
+  if (!baseName || baseName.getValue().empty())
+    return baseName;
+  return TypeSwitch<Type, StringAttr>(parentType)
+      .Case<hw::StructType>([&](hw::StructType ty) {
+        return builder.getStringAttr((baseName.getValue() + "." +
+                                      ty.getElements()[index].name.getValue())
+                                         .str());
+      })
+      .Case<hw::ArrayType>([&](hw::ArrayType) {
+        return builder.getStringAttr(
+            (baseName.getValue() + "." + Twine(index)).str());
+      })
+      .Case<IntegerType>([&](IntegerType) {
+        unsigned width = resultType.getIntOrFloatBitWidth();
+        if (width == 1)
+          return builder.getStringAttr(
+              (baseName.getValue() + "[" + Twine(index) + "]").str());
+        return builder.getStringAttr((baseName.getValue() + "[" +
+                                      Twine(index + width - 1) + ":" +
+                                      Twine(index) + "]")
+                                         .str());
+      })
+      .Default([&](Type) { return baseName; });
 }
 
 void SignalOp::getAsmResultNames(OpAsmSetValueNameFn setNameFn) {
@@ -209,8 +239,10 @@ DenseMap<Attribute, MemorySlot> SignalOp::destructure(
     Value init =
         getInit() ? getValueAtIndex(builder, getLoc(), getInit(), index, type)
                   : Value{};
-    auto sigOp = SignalOp::create(builder, getLoc(), RefType::get(type),
-                                  getNameAttr(), init);
+    StringAttr elemName =
+        getSubelementName(builder, getNameAttr(), slot.valueType, index, type);
+    auto sigOp =
+        SignalOp::create(builder, getLoc(), RefType::get(type), elemName, init);
     newAllocators.push_back(sigOp);
     slotMap.try_emplace<MemorySlot>(
         IntegerAttr::get(IndexType::get(getContext()), index),
