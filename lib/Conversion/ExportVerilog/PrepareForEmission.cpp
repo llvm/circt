@@ -213,7 +213,8 @@ static void lowerFunctionCallResults(Operation *op) {
   for (auto [i, result] : llvm::enumerate(op->getResults())) {
     if (result.hasOneUse()) {
       Operation *user = *result.getUsers().begin();
-      if (isa<BPAssignOp, AssignOp>(user)) {
+      if (isa<BPAssignOp, AssignOp>(user) &&
+          user->getBlock() == op->getBlock()) {
         // Move assign op after instance to resolve cyclic dependencies.
         user->moveAfter(op);
         continue;
