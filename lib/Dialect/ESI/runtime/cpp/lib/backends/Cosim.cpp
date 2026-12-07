@@ -601,6 +601,80 @@ void validateHostMemFields(
   }
 }
 
+// The device accesses host memory the way a real DMA engine's reads and writes
+// land in a host's memory system: as a sequence of naturally aligned accesses,
+// each as large as possible (up to 64 bits) and each atomic. An access to an
+// unaligned address grows until it reaches 8-byte alignment, continues 64 bits
+// at a time, then shrinks for the tail. For example, 3 bytes at an even address
+// are a 16-bit access followed by an 8-bit one, while at an odd address they're
+// an 8-bit access followed by a 16-bit one. So a host thread using atomic
+// accesses never sees a device access to an aligned word only partly done, nor
+// does the device see a host access to one only partly done.
+
+// A wide access is only usable if it's a single hardware access that moves a
+// little-endian value (as getBits()/putBits() use) to or from memory unchanged:
+// a little-endian host, a lock-free atomic_ref, and no alignment stricter than
+// natural.
+template <typename T>
+static constexpr bool isSingleHostMemAccess =
+    std::endian::native == std::endian::little &&
+    std::atomic_ref<T>::is_always_lock_free &&
+    std::atomic_ref<T>::required_alignment == sizeof(T);
+// The largest access size usable along with every smaller one.
+static constexpr size_t maxHostMemAccessBytes =
+    !isSingleHostMemAccess<uint16_t>   ? 1
+    : !isSingleHostMemAccess<uint32_t> ? 2
+    : !isSingleHostMemAccess<uint64_t> ? 4
+                                       : 8;
+
+// The size of the next access to `ptr`, with `remaining` bytes left to access.
+size_t hostMemAccessBytes(const uint8_t *ptr, size_t remaining) {
+  // The alignment, capped at the maximum, is the address's lowest set bit.
+  uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
+  size_t align = size_t{1} << std::countr_zero(addr | maxHostMemAccessBytes);
+  return std::bit_floor(std::min(remaining, align));
+}
+
+template <typename T>
+uint64_t atomicLoad(const uint8_t *src) {
+  // atomic_ref<const T> is C++26; the load doesn't modify the object.
+  return std::atomic_ref<T>(*reinterpret_cast<T *>(const_cast<uint8_t *>(src)))
+      .load(std::memory_order_acquire);
+}
+// Load a `bytes`-byte value with one access, as chosen by hostMemAccessBytes().
+uint64_t loadHostMem(const uint8_t *src, size_t bytes) {
+  switch (bytes) {
+  case 8:
+    return atomicLoad<uint64_t>(src);
+  case 4:
+    return atomicLoad<uint32_t>(src);
+  case 2:
+    return atomicLoad<uint16_t>(src);
+  default:
+    return *src;
+  }
+}
+
+template <typename T>
+void atomicStore(uint8_t *dst, uint64_t val) {
+  std::atomic_ref<T>(*reinterpret_cast<T *>(dst))
+      .store(static_cast<T>(val), std::memory_order_release);
+}
+// Store a `bytes`-byte value with one access, as chosen by
+// hostMemAccessBytes().
+void storeHostMem(uint8_t *dst, size_t bytes, uint64_t val) {
+  switch (bytes) {
+  case 8:
+    return atomicStore<uint64_t>(dst, val);
+  case 4:
+    return atomicStore<uint32_t>(dst, val);
+  case 2:
+    return atomicStore<uint16_t>(dst, val);
+  default:
+    *dst = static_cast<uint8_t>(val);
+  }
+}
+
 // One read response beat, packed MSB-first: tag | data | last. The data starts
 // at bit 1, and unused bytes in a partial final beat are zero-filled.
 class HostMemReadRespFrame {
@@ -609,8 +683,11 @@ public:
                        size_t wordBytes, bool last)
       : bytes(wordBytes + 2, 0) {
     putBits(bytes.data(), 0, 1, last);
-    for (size_t i = 0; i < validBytes; ++i)
-      putBits(bytes.data(), 1 + i * 8, 8, data[i]);
+    for (size_t i = 0; i < validBytes;) {
+      size_t chunk = hostMemAccessBytes(data + i, validBytes - i);
+      putBits(bytes.data(), 1 + i * 8, 8 * chunk, loadHostMem(data + i, chunk));
+      i += chunk;
+    }
     putBits(bytes.data(), 1 + wordBytes * 8, 8, tag);
   }
 
@@ -638,60 +715,17 @@ public:
   size_t validBytes() const { return getBits(bytes, 1, sizeWidth) + 1; }
   bool last() const { return getBits(bytes, 0, 1) != 0; }
 
-  // Store the valid data bytes at `dst` the way a DMA write lands in a real
-  // host's memory: as a sequence of naturally aligned stores, each as large as
-  // possible (up to 64 bits) and each atomic. A write to an unaligned address
-  // grows its stores until it reaches 8-byte alignment, continues with 64-bit
-  // stores, then shrinks them for the tail. For example, 3 bytes at an even
-  // address are a 16-bit store followed by an 8-bit store, while at an odd
-  // address they're an 8-bit store followed by a 16-bit store.
+  // Store the valid data bytes at `dst`, as hostMemAccessBytes() splits them.
   void storeTo(uint8_t *dst) const {
     size_t n = validBytes();
     for (size_t i = 0; i < n;) {
-      // Alignment (capped at maxStoreBytes) is the address's lowest set bit.
-      uintptr_t addr = reinterpret_cast<uintptr_t>(dst + i);
-      size_t align = size_t{1} << std::countr_zero(addr | maxStoreBytes);
-      size_t chunk = std::bit_floor(std::min(n - i, align));
-      uint64_t val = getBits(bytes, dataOff + 8 * i, 8 * chunk);
-      switch (chunk) {
-      case 8:
-        atomicStore<uint64_t>(dst + i, val);
-        break;
-      case 4:
-        atomicStore<uint32_t>(dst + i, val);
-        break;
-      case 2:
-        atomicStore<uint16_t>(dst + i, val);
-        break;
-      default:
-        dst[i] = static_cast<uint8_t>(val);
-        break;
-      }
+      size_t chunk = hostMemAccessBytes(dst + i, n - i);
+      storeHostMem(dst + i, chunk, getBits(bytes, dataOff + 8 * i, 8 * chunk));
       i += chunk;
     }
   }
 
 private:
-  // A wide store is only usable if it's a single hardware store that puts the
-  // little-endian value from getBits() in memory unchanged: a little-endian
-  // host, a lock-free atomic_ref, and no alignment stricter than natural.
-  template <typename T>
-  static constexpr bool isSingleStore =
-      std::endian::native == std::endian::little &&
-      std::atomic_ref<T>::is_always_lock_free &&
-      std::atomic_ref<T>::required_alignment == sizeof(T);
-  // The largest store size usable along with every smaller one.
-  static constexpr size_t maxStoreBytes = !isSingleStore<uint16_t>   ? 1
-                                          : !isSingleStore<uint32_t> ? 2
-                                          : !isSingleStore<uint64_t> ? 4
-                                                                     : 8;
-
-  template <typename T>
-  static void atomicStore(uint8_t *dst, uint64_t val) {
-    std::atomic_ref<T>(*reinterpret_cast<T *>(dst))
-        .store(static_cast<T>(val), std::memory_order_release);
-  }
-
   const uint8_t *bytes;
   size_t sizeWidth, dataOff, tagOff, addrOff;
 };
