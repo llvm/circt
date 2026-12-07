@@ -6290,7 +6290,7 @@ static AssignTy getSingleAssignAndCheckUsers(Operation *op) {
           return false;
 
         if (auto assign = dyn_cast<AssignTy>(user)) {
-          if (singleAssign)
+          if (singleAssign || assign->getBlock() != op->getBlock())
             return false;
           singleAssign = assign;
           return true;
@@ -6430,8 +6430,7 @@ LogicalResult StmtEmitter::emitDeclaration(Operation *op) {
         !op->getParentOp()->hasTrait<ProceduralRegion>() &&
         !hasLeadingUnpackedType(op->getResult(0).getType())) {
       // Get a single assignments if any.
-      auto singleAssign = getSingleAssignAndCheckUsers<AssignOp>(op);
-      if (singleAssign && singleAssign->getBlock() == op->getBlock()) {
+      if (auto singleAssign = getSingleAssignAndCheckUsers<AssignOp>(op)) {
         auto *source = singleAssign.getSrc().getDefiningOp();
         // Check that the source value is OK to inline in the current emission
         // point. A port or constant is fine, otherwise check that the assign is
