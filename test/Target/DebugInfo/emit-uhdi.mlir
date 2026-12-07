@@ -155,11 +155,12 @@ hw.module @Array(in %p: !hw.array<2xi3>) {
 
 // -----
 
-// An unnamed expression has no signal binding.
+// An expression that no signal holds is a `$op` expression. The profile is
+// named by the `expr` key.
 
-// CHECK:      "profiles":[]
+// CHECK:      "profiles":["expr"]
 // CHECK:      "bindings":[{"original":"Expr","generated":"Expr","vars":{
-// CHECK-SAME: "x":{"$optimized_out":true}}}]
+// CHECK-SAME: "x":{"$op":"^","args":["a","b"]}}}]
 hw.module @Expr(in %a: i8, in %b: i8) {
   dbg.moduleinfo "Expr"
   %x = comb.xor %a, %b : i8
@@ -226,15 +227,15 @@ hw.module @Top(in %a: i8) {
 // -----
 
 // A literal is `$const` with all bits of its width; a zero-width value is
-// `$zero_width`. An unnamed sum has no signal binding.
+// `$zero_width`. An unnamed sum is reconstructed from its operands.
 
-// CHECK:      "profiles":[]
+// CHECK:      "profiles":["expr"]
 // CHECK-SAME: "bindings":[{"original":"Lit","generated":"Lit","vars":{
 // CHECK-SAME: "k":{"$const":"0b0101"},
-// CHECK-SAME: "sum":{"$optimized_out":true},
+// CHECK-SAME: "sum":{"$op":"+","args":["a","b"]},
 // CHECK-SAME: "op":{"$const":"0b01"},
 // CHECK-SAME: "none":{"$zero_width":true},
-// CHECK-SAME: "p":{"k":{"$const":"0b0101"},"sum":{"$optimized_out":true}}}}]
+// CHECK-SAME: "p":{"k":{"$const":"0b0101"},"sum":{"$op":"+","args":["a","b"]}}}}]
 hw.module @Lit(in %a: i8, in %b: i8) {
   %c5_i4 = hw.constant 5 : i4
   dbg.variable "k", %c5_i4 : i4
