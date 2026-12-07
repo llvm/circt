@@ -24,6 +24,10 @@
 
 using namespace circt;
 
+//===----------------------------------------------------------------------===//
+// Preprocess Transforms
+//===----------------------------------------------------------------------===//
+
 static LogicalResult
 addPreprocessCircuitPasses(mlir::OpPassManager &cpm,
                            const firtool::FirtoolOptions &opt) {
@@ -53,6 +57,10 @@ LogicalResult firtool::populatePreprocessTransforms(mlir::PassManager &pm,
                                                     const FirtoolOptions &opt) {
   return addPreprocessCircuitPasses(pm.nest<firrtl::CircuitOp>(), opt);
 }
+
+//===----------------------------------------------------------------------===//
+// CHIRRTL to Low FIRRTL
+//===----------------------------------------------------------------------===//
 
 static LogicalResult
 addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
@@ -232,6 +240,10 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
   return addCHIRRTLToLowFIRRTLCircuitPasses(pm.nest<firrtl::CircuitOp>(), opt);
 }
 
+//===----------------------------------------------------------------------===//
+// Low FIRRTL to HW
+//===----------------------------------------------------------------------===//
+
 static LogicalResult
 addLowFIRRTLToHWCircuitPasses(mlir::OpPassManager &cpm,
                               const firtool::FirtoolOptions &opt,
@@ -329,6 +341,10 @@ LogicalResult firtool::populateLowFIRRTLToHW(mlir::PassManager &pm,
   return success();
 }
 
+//===----------------------------------------------------------------------===//
+// HW to SV
+//===----------------------------------------------------------------------===//
+
 LogicalResult firtool::populateHWToSV(mlir::PassManager &pm,
                                       const FirtoolOptions &opt) {
   pm.nestAny().addPass(verif::createStripContractsPass());
@@ -374,6 +390,10 @@ LogicalResult firtool::populateHWToSV(mlir::PassManager &pm,
 
   return success();
 }
+
+//===----------------------------------------------------------------------===//
+// Export Verilog
+//===----------------------------------------------------------------------===//
 
 namespace detail {
 LogicalResult
@@ -442,6 +462,10 @@ LogicalResult firtool::populateExportSplitVerilog(mlir::PassManager &pm,
   return success();
 }
 
+//===----------------------------------------------------------------------===//
+// Finalize IR
+//===----------------------------------------------------------------------===//
+
 LogicalResult firtool::populateFinalizeIR(mlir::PassManager &pm,
                                           const FirtoolOptions &opt) {
   pm.addPass(firrtl::createFinalizeIR());
@@ -455,6 +479,10 @@ LogicalResult firtool::populateFinalizeIR(mlir::PassManager &pm,
 
   return success();
 }
+
+//===----------------------------------------------------------------------===//
+// HW to BTOR2
+//===----------------------------------------------------------------------===//
 
 /// BTOR2 emission pipeline, triggered with `--btor2` flag.
 LogicalResult firtool::populateHWToBTOR2(mlir::PassManager &pm,
