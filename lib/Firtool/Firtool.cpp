@@ -24,9 +24,9 @@
 
 using namespace circt;
 
-LogicalResult firtool::populatePreprocessTransforms(mlir::PassManager &pm,
-                                                    const FirtoolOptions &opt) {
-  auto &cpm = pm.nest<firrtl::CircuitOp>();
+static LogicalResult
+addPreprocessCircuitPasses(mlir::OpPassManager &cpm,
+                           const firtool::FirtoolOptions &opt) {
   cpm.addPass(firrtl::createCheckRecursiveInstantiation());
   cpm.addPass(firrtl::createCheckLayers());
   // Legalize away "open" aggregates to hw-only versions.
@@ -49,9 +49,14 @@ LogicalResult firtool::populatePreprocessTransforms(mlir::PassManager &pm,
   return success();
 }
 
-LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
-                                                  const FirtoolOptions &opt) {
-  auto &cpm = pm.nest<firrtl::CircuitOp>();
+LogicalResult firtool::populatePreprocessTransforms(mlir::PassManager &pm,
+                                                    const FirtoolOptions &opt) {
+  return addPreprocessCircuitPasses(pm.nest<firrtl::CircuitOp>(), opt);
+}
+
+static LogicalResult
+addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
+                                   const firtool::FirtoolOptions &opt) {
   cpm.addPass(firrtl::createLowerSignatures());
 
   // This pass is _not_ idempotent.  It preserves its controlling annotation for
@@ -125,7 +130,8 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
   // default connections that are then overridden later.  If this pass is run
   // before ExpandWhens, then users can get errors if they rely on last-connect
   // semantics.
-  if (auto mode = FirtoolOptions::toInferDomainsPassMode(opt.getDomainMode())) {
+  if (auto mode = firtool::FirtoolOptions::toInferDomainsPassMode(
+          opt.getDomainMode())) {
     firrtl::InferDomainsOptions passOptions;
     passOptions.mode = *mode;
     passOptions.skippedDomains.assign(opt.getSkippedDomains().begin(),
@@ -154,7 +160,7 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
   // implementation assumes it can run at a time where every register is
   // currently in the final module it will be emitted in, all registers have
   // been created, and no registers have yet been removed.
-  if (opt.isRandomEnabled(FirtoolOptions::RandomKind::Reg))
+  if (opt.isRandomEnabled(firtool::FirtoolOptions::RandomKind::Reg))
     cpm.nest<firrtl::FModuleOp>().addPass(
         firrtl::createRandomizeRegisterInit());
 
@@ -221,75 +227,88 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
   return success();
 }
 
+LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
+                                                  const FirtoolOptions &opt) {
+  return addCHIRRTLToLowFIRRTLCircuitPasses(pm.nest<firrtl::CircuitOp>(), opt);
+}
+
+static LogicalResult
+addLowFIRRTLToHWCircuitPasses(mlir::OpPassManager &cpm,
+                              const firtool::FirtoolOptions &opt,
+                              StringRef inputFilename) {
+  // Populate instance macros for instance choice operations before lowering to
+  // HW.
+  cpm.addPass(firrtl::createPopulateInstanceChoiceSymbols());
+
+  // Run layersink immediately before LowerXMR. LowerXMR will "freeze" the
+  // location of probed objects by placing symbols on them. Run layersink first
+  // so that probed objects can be sunk if possible.
+  if (!opt.shouldDisableLayerSink() && !opt.shouldDisableOptimization())
+    cpm.addPass(firrtl::createLayerSink());
+
+  // Lower the ref.resolve and ref.send ops and remove the RefType ports.
+  // LowerToHW cannot handle RefType so, this pass must be run to remove all
+  // RefType ports and ops.
+  cpm.addPass(firrtl::createLowerXMR());
+
+  // Layer lowering passes.  Move operations into layers when possible and
+  // remove layers by converting them to other constructs.  This lowering
+  // process can create a few optimization opportunities.
+  //
+  // TODO: Improve LowerLayers to avoid the need for canonicalization. See:
+  //   https://github.com/llvm/circt/issues/7896
+
+  cpm.addPass(firrtl::createLowerLayers({opt.getEmitAllBindFiles()}));
+  if (!opt.shouldDisableOptimization())
+    cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
+
+  auto outputFilename = opt.getOutputFilename();
+  if (outputFilename == "-")
+    outputFilename = "";
+
+  cpm.addPass(firrtl::createAssignOutputDirs(
+      {/*outputDirOption=*/outputFilename.str()}));
+
+  // Run passes to resolve Grand Central features.  This should run before
+  // BlackBoxReader because Grand Central needs to inform BlackBoxReader where
+  // certain black boxes should be placed.  Note: all Grand Central Taps related
+  // collateral is resolved entirely by LowerAnnotations.
+  // Run this after output directories are (otherwise) assigned,
+  // so generated interfaces can be appropriately marked.
+  cpm.addPass(
+      firrtl::createGrandCentral({/*companionMode=*/opt.getCompanionMode(),
+                                  /*noViews*/ opt.getNoViews()}));
+
+  // Read black box source files into the IR.
+  StringRef blackBoxRoot = opt.getBlackBoxRootPath().empty()
+                               ? llvm::sys::path::parent_path(inputFilename)
+                               : opt.getBlackBoxRootPath();
+  cpm.addPass(
+      firrtl::createBlackBoxReader({/*inputPrefix=*/blackBoxRoot.str()}));
+
+  // Remove TraceAnnotations and write their updated paths to an output
+  // annotation file.
+  cpm.addPass(
+      firrtl::createResolveTraces({opt.getOutputAnnotationFilename().str()}));
+
+  cpm.addPass(firrtl::createLowerDPI());
+  cpm.addPass(firrtl::createLowerDomains());
+  cpm.addPass(firrtl::createLowerClasses());
+
+  // Check for static asserts.
+  cpm.addPass(circt::firrtl::createLint(
+      {/*lintStaticAsserts=*/opt.getLintStaticAsserts(),
+       /*lintXmrsInDesign=*/opt.getLintXmrsInDesign()}));
+
+  return success();
+}
+
 LogicalResult firtool::populateLowFIRRTLToHW(mlir::PassManager &pm,
                                              const FirtoolOptions &opt,
                                              StringRef inputFilename) {
-  {
-    auto &cpm = pm.nest<firrtl::CircuitOp>();
-    // Populate instance macros for instance choice operations before lowering
-    // to HW.
-    cpm.addPass(firrtl::createPopulateInstanceChoiceSymbols());
-
-    // Run layersink immediately before LowerXMR. LowerXMR will "freeze" the
-    // location of probed objects by placing symbols on them. Run layersink
-    // first so that probed objects can be sunk if possible.
-    if (!opt.shouldDisableLayerSink() && !opt.shouldDisableOptimization())
-      cpm.addPass(firrtl::createLayerSink());
-
-    // Lower the ref.resolve and ref.send ops and remove the RefType ports.
-    // LowerToHW cannot handle RefType so, this pass must be run to remove all
-    // RefType ports and ops.
-    cpm.addPass(firrtl::createLowerXMR());
-
-    // Layer lowering passes.  Move operations into layers when possible and
-    // remove layers by converting them to other constructs.  This lowering
-    // process can create a few optimization opportunities.
-    //
-    // TODO: Improve LowerLayers to avoid the need for canonicalization. See:
-    //   https://github.com/llvm/circt/issues/7896
-
-    cpm.addPass(firrtl::createLowerLayers({opt.getEmitAllBindFiles()}));
-    if (!opt.shouldDisableOptimization())
-      cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
-
-    auto outputFilename = opt.getOutputFilename();
-    if (outputFilename == "-")
-      outputFilename = "";
-
-    cpm.addPass(firrtl::createAssignOutputDirs(
-        {/*outputDirOption=*/outputFilename.str()}));
-
-    // Run passes to resolve Grand Central features.  This should run before
-    // BlackBoxReader because Grand Central needs to inform BlackBoxReader where
-    // certain black boxes should be placed.  Note: all Grand Central Taps
-    // related collateral is resolved entirely by LowerAnnotations. Run this
-    // after output directories are (otherwise) assigned, so generated
-    // interfaces can be appropriately marked.
-    cpm.addPass(
-        firrtl::createGrandCentral({/*companionMode=*/opt.getCompanionMode(),
-                                    /*noViews*/ opt.getNoViews()}));
-
-    // Read black box source files into the IR.
-    StringRef blackBoxRoot = opt.getBlackBoxRootPath().empty()
-                                 ? llvm::sys::path::parent_path(inputFilename)
-                                 : opt.getBlackBoxRootPath();
-    cpm.addPass(
-        firrtl::createBlackBoxReader({/*inputPrefix=*/blackBoxRoot.str()}));
-
-    // Remove TraceAnnotations and write their updated paths to an output
-    // annotation file.
-    cpm.addPass(
-        firrtl::createResolveTraces({opt.getOutputAnnotationFilename().str()}));
-
-    cpm.addPass(firrtl::createLowerDPI());
-    cpm.addPass(firrtl::createLowerDomains());
-    cpm.addPass(firrtl::createLowerClasses());
-
-    // Check for static asserts.
-    cpm.addPass(circt::firrtl::createLint(
-        {/*lintStaticAsserts=*/opt.getLintStaticAsserts(),
-         /*lintXmrsInDesign=*/opt.getLintXmrsInDesign()}));
-  }
+  if (failed(addLowFIRRTLToHWCircuitPasses(pm.nest<firrtl::CircuitOp>(), opt,
+                                           inputFilename)))
+    return failure();
 
   pm.addPass(createLowerFIRRTLToHWPass(opt.shouldEnableAnnotationWarning(),
                                        opt.getVerificationFlavor(),
