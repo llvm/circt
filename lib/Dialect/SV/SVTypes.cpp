@@ -156,7 +156,7 @@ mlir::Type circt::sv::getVarElementType(mlir::Type type) {
 }
 
 static bool isValidVarElementTypeImpl(Type type) {
-  if (isPackedType(type) || isa<sv::StringType, hw::StringType>(type))
+  if (isPackedType(type) || isa<sv::StringType>(type))
     return true;
 
   if (auto uarray = dyn_cast<hw::UnpackedArrayType>(type))

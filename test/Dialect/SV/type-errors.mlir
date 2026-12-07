@@ -1,7 +1,7 @@
 // RUN: circt-opt %s -split-input-file -verify-diagnostics
 
-// expected-error @+1 {{sv.net element type must have a packed base type, but got '!hw.string'}}
-func.func @netString(%arg0: !sv.net<!hw.string>) {
+// expected-error @+1 {{sv.net element type must have a packed base type, but got '!sv.string'}}
+func.func @netString(%arg0: !sv.net<!sv.string>) {
   return
 }
 
@@ -54,10 +54,5 @@ func.func @varOfIndex(%arg0: !sv.var<index>) {
   return
 }
 
-// -----
 
-// expected-error @+1 {{sv.net element type must have a packed base type, but got '!sv.string'}}
-func.func @netSVString(%arg0: !sv.net<!sv.string>) {
-  return
-}
 
