@@ -39,6 +39,9 @@ struct DIModule {
 };
 
 struct DIInstance {
+  /// Relative Verilog instance path crossed by outlining, including a final
+  /// dot.
+  StringAttr physicalPrefix;
   /// The operation that generated this instance.
   Operation *op = nullptr;
   /// The name of this instance.
@@ -48,6 +51,9 @@ struct DIInstance {
 };
 
 struct DIVariable {
+  /// Relative Verilog instance path crossed by outlining, including a final
+  /// dot.
+  StringAttr physicalPrefix;
   /// The name of this variable.
   StringAttr name;
   /// The location of the variable's declaration.

@@ -127,26 +127,39 @@ cannot lose it. An instance's class is the `dbg.moduleinfo` of the module it
 instantiates. External modules have no body, so their class is the optional
 inherent attribute `sourceName` (see [External module classes](#external-module-classes)).
 
-| Module | Meaning in UHDI |
-|---|---|
-| Has an unscoped `dbg.moduleinfo` | Written in the source; a scope with that class |
-| Has none, and nothing instantiates it | A scope with no class (a top module) |
-| Has none, and is instantiated | Made by the compiler; transparent |
-| External module | A scope whose variables are its ports; its class is `sourceName`, if set |
+An instance without a scope operand introduces a scope named after the
+instance. Its class comes from the target module's debug metadata, or from the
+module name when no metadata is available. The emitter also keeps the default
+hardware hierarchy when the input contains no debug declarations.
 
-The rows for a top module without a `dbg.moduleinfo` and for an external
-module state what the emitter does today; the design does not fix them. An
-external module is a scope even when it is instantiated.
+A pass that introduces a physical instance boundary inside a source scope
+attaches `dbg.current_scope` to that instance. Its variables and child
+instances then belong to the enclosing scope and retain their physical paths.
+Lowering layer blocks, grouping extracted instances, wrapping a DUT and
+lowering a memory wrapper use this operand to keep generated boundaries out of
+the source hierarchy.
 
-A transparent module adds no level to the source hierarchy. Its variables and
-instances move into the scope that instantiates it. Layer modules, the bound
-instances that carry them, and other modules made by lowering are transparent
-this way, with no marker of their own.
+### Instance scopes and outlining
 
-`MaterializeDebugInfo` adds no `dbg.moduleinfo` today. So with `-g` and no
-frontend intrinsics, only modules that nothing instantiates are scopes, and
-everything under them is hoisted. Whether it should add an empty
-`dbg.moduleinfo ""` to every module without one is open.
+Both `firrtl.instance` and `hw.instance` accept an optional `scope` operand.
+Use `dbg.scope` for a named scope, or `dbg.instance` to reference source module
+metadata. A `dbg.module` symbol holds the source class and language-specific
+extension data independently of any hardware module. For example:
+
+```mlir
+dbg.module @Alu.debuginfo typeName "Alu"
+%s = dbg.instance "alu" @Alu.debuginfo
+hw.instance "impl" @AluImpl(...) scope %s
+```
+
+Passing `scope %s` to the hardware instance retains the source scope through
+renaming. The implementation module may be inlined or erased without affecting
+the debug module symbol, so no symbol-to-string conversion is needed.
+
+Outlining can introduce a hardware boundary inside one source scope. Pass the
+result of `dbg.current_scope` to the new instance at its creation site. A
+variable `x` outlined into instance `u` remains in the parent scope, with a
+binding to the physical signal under `u`.
 
 ### External module classes
 
@@ -176,25 +189,20 @@ class parameters stay separate.
 
 ## Inliner
 
-When `ModuleInliner` inlines an instance, it creates a `dbg.scope` for it and
-gives that scope to the inlined `dbg.variable`, `dbg.scope` and
-`dbg.moduleinfo` ops. A `dbg.moduleinfo` that already has a scope from an
-earlier inline keeps it, and that scope is nested in the new one. The class of
-an inlined instance is the `dbg.moduleinfo` whose scope is that instance's
-`dbg.scope`, never the scope's `moduleName` string.
+When inlining an instance, the inliner reuses its explicit scope or creates
+one for the inlined body. Debug declarations that used the callee's implicit
+scope move into that scope. Existing child scopes stay nested. When the
+instance supplies its own scope, the callee's module metadata does not replace
+it.
 
-The instances of the inlined module move into the parent too. The inliner
-sets their optional `scope` operand to the new `dbg.scope`, so UHDI lists them
-under the inlined instance. `firrtl.instance` and `hw.instance` have this
-operand; LowerToHW and the passes that rebuild an instance copy it. Without
-`-g` the inliner creates no scope and the operand stays empty. A pass that
-drops it only moves the instance to the enclosing module in the debug info;
-the operand is not a port, so the Verilog does not change.
+A surviving child instance with no explicit scope gets a new `dbg.scope`
+nested inside the inlined instance's scope. It keeps its original source name
+even when the inliner renames the hardware instance. An instance that used
+`dbg.current_scope` keeps sharing the scope of the inlined body.
 
-`hw-flatten-modules` does the same for `hw.instance`: the scope's parent is the
-instance's own `scope` operand, if it has one. Debug ops are not renamed with
-the instance prefix, since the scope carries the path. A scope that only
-instances would use is dropped, so a design without Debug ops is unchanged.
+Both the FIRRTL inliner and `hw-flatten-modules` use this model. LowerToHW and
+the passes that rebuild instances copy the scope operand. The operand is debug
+metadata and does not add a Verilog port.
 
 ## What `-g` costs
 
@@ -223,11 +231,14 @@ section covers only how the emitter maps the IR onto it.
 
 ### Scopes
 
-- A source module is a scope, and so is an inlined instance (a `dbg.scope`
-  with a `dbg.moduleinfo`), bound to the module it was inlined into. A
-  `dbg.scope` without one is transparent, like a module without one.
-- An instance is a variable whose type is a module. Its value is the
-  instance's path, or its inline path if it was inlined.
+- An unscoped instance introduces the target module's implicit scope.
+  `dbg.scope` and `dbg.instance` introduce explicit scopes, whether or not they
+  carry a `dbg.moduleinfo`.
+- An instance with a scope operand contributes its declarations directly to
+  that scope. Multiple physical instances can contribute to one scope.
+- The binding of an implicit child records its physical instance path. The
+  binding of an explicit child records its scope path; the variables in that
+  scope record where their signals live.
 - Inlined copies of one module that produce equal entries share one entry.
 - More than one unscoped `dbg.moduleinfo` in a module, or more than one per
   scope, is an error.
@@ -288,11 +299,9 @@ An error is preferred over a partial description: the user can drop `-g`.
 | External module classes | A name from `circt.DebugSourceNameAnnotation`, no `params` |
 | FIRRTL enums (`FEnumType`) | An enum operand is an error in the converter; `MaterializeDebugInfo` warns and skips it |
 | Instance choices inside an inlined module | Listed under the enclosing module (`firrtl.instance_choice` has no scope operand) |
-| Instances in a layer block of an inlined module | Listed under the enclosing module: the scope stays outside the layer module, so LowerLayers drops the operand |
-| Instance names inside an inlined module | The key is the Verilog-level name with the inliner's prefix (`child_leaf`), not the source name (`leaf`) |
 | `instance_choice` alternatives | Each alternative is its own instance under its Verilog name, not one scope with options |
 | ExtractInstances | An extracted instance appears under its new parent, not its source parent |
-| InjectDUTHierarchy | The new DUT has no class and is hoisted; the source instance shows up as the wrapper's instance |
+| InjectDUTHierarchy | The generated outer DUT instance is transparent. The source instance appears under the wrapper's instance name |
 | Statement-level info | No connect enables, reset guards or breakpoint lines |
 | Expressions | A variable bound to an expression is `$optimized_out` |
 
@@ -300,7 +309,6 @@ An error is preferred over a partial description: the user can drop `-g`.
 
 | Question | Today |
 |---|---|
-| Should `MaterializeDebugInfo` add `dbg.moduleinfo ""` to modules without one? | It does not, so without frontend intrinsics only top modules are scopes |
 | How should the emitter pick the language-data key? | The frontend chooses the `x-<lang>` keys; the emitter copies them verbatim |
 | Should the class be a body op or an inherent module attribute? | A body op on modules; the inherent `sourceName` on external modules, which have no body |
 | Should Dedup treat only `name` or every Debug attribute as essential? | Only `name`; the two choices behave the same on today's Debug ops |

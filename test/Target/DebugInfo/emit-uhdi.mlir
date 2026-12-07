@@ -155,8 +155,9 @@ hw.module @Array(in %p: !hw.array<2xi3>) {
 
 // -----
 
-// An expression with no named signal is optimized out.
+// An unnamed expression has no signal binding.
 
+// CHECK:      "profiles":[]
 // CHECK:      "bindings":[{"original":"Expr","generated":"Expr","vars":{
 // CHECK-SAME: "x":{"$optimized_out":true}}}]
 hw.module @Expr(in %a: i8, in %b: i8) {
@@ -167,19 +168,22 @@ hw.module @Expr(in %a: i8, in %b: i8) {
 
 // -----
 
-// A module without `dbg.moduleinfo` was made by the compiler. Its variables
-// and instances are hoisted into the scope that instantiates it, with a path
-// relative to that scope's module. A `dbg.scope` without `dbg.moduleinfo` is
-// transparent too.
+// A module instantiated with dbg.current_scope contributes its variables and
+// instances to the enclosing scope. Both keep their physical paths. A named
+// dbg.scope creates a separate scope even without dbg.moduleinfo.
 
 // CHECK:      "original":{"Child":{
 // CHECK-SAME: "Top":{"loc":[0,1,1],"name":"Top","vars":{
 // CHECK-SAME: "deep":{"type":0,"loc":[0,3,1]},
-// CHECK-SAME: "inwhen":{"type":0,"loc":[0,4,1]},
-// CHECK-SAME: "c":{"type":1,"loc":[0,5,1]}}}}
+// CHECK-SAME: "when":
+// CHECK-SAME: "c":{"type":
+// CHECK-SAME: "inwhen":{"type":0,"loc":[0,4,1]}
 // CHECK-SAME: "generated":{"Wrap":{},"Child":{},"Top":{}}
 // CHECK-SAME: {"original":"Top","generated":"Top","vars":{
-// CHECK-SAME: "deep":"wrap_0.x","inwhen":"in","c":{"$inst":"wrap_0.c","module":"Child"}}}
+// CHECK-SAME: "deep":"wrap_0.x",
+// CHECK-SAME: "when":{"$inline":["when"]},
+// CHECK-SAME: "c":{"$inst":"wrap_0.c","module":"Child"}}}
+// CHECK-SAME: "inline_path":["when"],"vars":{"inwhen":"in"}
 hw.module private @Wrap(in %x: i8) {
   dbg.variable "deep", %x : i8 loc("Foo.scala":3:1)
   hw.instance "c" @Child(a: %x: i8) -> () {hw.verilogName = "c"} loc("Foo.scala":5:1)
@@ -190,34 +194,33 @@ hw.module private @Child(in %a: i8) {
 } loc(unknown)
 hw.module @Top(in %in: i8) {
   dbg.moduleinfo "Top" loc("Foo.scala":1:1)
-  hw.instance "wrap" @Wrap(x: %in: i8) -> () {hw.verilogName = "wrap_0"}
-  %when = dbg.scope "when", "Top"
+  %here = dbg.current_scope
+  hw.instance "wrap" @Wrap(x: %in: i8) -> () scope %here {hw.verilogName = "wrap_0"}
+  %when = dbg.scope "when", "Top" loc(unknown)
   dbg.variable "inwhen", %in scope %when : i8 loc("Foo.scala":4:1)
 } loc(unknown)
 
 // -----
 
-// An instance with a `scope` operand belongs to that scope. Without one it
-// belongs to its module.
+// An explicit scope owns the instantiated declarations, even when it carries
+// its own module metadata and the module being instantiated has the same class.
 
-// CHECK:      "original":{"Leaf":{"name":"Leaf","vars":{}},
-// CHECK-SAME: "Top":{"name":"Top","vars":{"mid":{"type":1},"top":{"type":0}}},
-// CHECK-SAME: "Mid":{"name":"Mid","vars":{"leaf":{"type":0}}}},
-// CHECK-SAME: "generated":{"Leaf":{},"Top":{}}
-// CHECK-SAME: "bindings":[{"original":"Leaf","generated":"Leaf","vars":{}},
-// CHECK-SAME: {"original":"Top","generated":"Top","vars":{
-// CHECK-SAME: "mid":{"$inline":["mid"]},"top":{"$inst":"top","module":"Leaf"}}},
-// CHECK-SAME: {"original":"Mid","generated":"Top","inline_path":["mid"],"vars":{
-// CHECK-SAME: "leaf":{"$inst":"mid_leaf","module":"Leaf"}}}]
-hw.module private @Leaf() {
+// CHECK:      "original":{"Leaf":{"name":"Leaf","vars":{"value":
+// CHECK-SAME: "Top":{"name":"Top","vars":{"mid":
+// CHECK-SAME: "Leaf_1":{"name":"Leaf","vars":{"value":
+// CHECK-SAME: "original":"Leaf","generated":"Leaf","vars":{"value":"in"}
+// CHECK-SAME: "mid":{"$inline":["mid"]},"top":{"$inst":"top","module":"Leaf"}
+// CHECK-SAME: "original":"Leaf_1","generated":"Top","inline_path":["mid"],"vars":{"value":"mid_leaf.in"}}
+hw.module private @Leaf(in %in: i8) {
   dbg.moduleinfo "Leaf" loc(unknown)
+  dbg.variable "value", %in : i8 loc(unknown)
 } loc(unknown)
-hw.module @Top() {
+hw.module @Top(in %a: i8) {
   dbg.moduleinfo "Top" loc(unknown)
-  %mid = dbg.scope "mid", "Mid" loc(unknown)
-  dbg.moduleinfo "Mid" scope %mid loc(unknown)
-  hw.instance "leaf" @Leaf() -> () scope %mid {hw.verilogName = "mid_leaf"} loc(unknown)
-  hw.instance "top" @Leaf() -> () {hw.verilogName = "top"} loc(unknown)
+  %mid = dbg.scope "mid", "Leaf" loc(unknown)
+  dbg.moduleinfo "Leaf" scope %mid loc(unknown)
+  hw.instance "leaf" @Leaf(in: %a: i8) -> () scope %mid {hw.verilogName = "mid_leaf"} loc(unknown)
+  hw.instance "top" @Leaf(in: %a: i8) -> () {hw.verilogName = "top"} loc(unknown)
 } loc(unknown)
 
 // -----
@@ -225,7 +228,8 @@ hw.module @Top() {
 // A literal is `$const` with all bits of its width; a zero-width value is
 // `$zero_width`. An unnamed sum has no signal binding.
 
-// CHECK:      "bindings":[{"original":"Lit","generated":"Lit","vars":{
+// CHECK:      "profiles":[]
+// CHECK-SAME: "bindings":[{"original":"Lit","generated":"Lit","vars":{
 // CHECK-SAME: "k":{"$const":"0b0101"},
 // CHECK-SAME: "sum":{"$optimized_out":true},
 // CHECK-SAME: "op":{"$const":"0b01"},
@@ -271,7 +275,8 @@ hw.module @Top(in %in: i8 {hw.exportPort = #hw<innerSym@sym_in>}) {
   dbg.moduleinfo "Top"
   %w = sv.wire sym @sym_w {hw.verilogName = "w_0"} : !hw.inout<i8>
   sv.assign %w, %in : i8
-  hw.instance "verif" @Top_Verif() -> () {doNotPrint, hw.verilogName = "verif"}
+  %here = dbg.current_scope
+  hw.instance "verif" @Top_Verif() -> () scope %here {doNotPrint, hw.verilogName = "verif"}
 } loc("Foo.scala":1:1)
 
 // -----

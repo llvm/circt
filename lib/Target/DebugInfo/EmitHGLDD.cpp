@@ -231,6 +231,7 @@ struct FileEmitter {
   SmallMapVector<StringAttr, std::pair<StringAttr, unsigned>, 8> sourceFiles;
   SmallMapVector<JValue, StringRef, 8> structDefs;
   SmallString<128> structNameHint;
+  SmallString<64> physicalPrefix;
 
   void emit(llvm::raw_ostream &os);
   void emit(JOStream &json);
@@ -519,12 +520,22 @@ void FileEmitter::emitModule(JOStream &json, DIModule *module) {
 /// Emit the debug info for a `DIModule` body.
 void FileEmitter::emitModuleBody(JOStream &json, DIModule *module) {
   json.attributeArray("port_vars", [&] {
-    for (auto *var : module->variables)
+    for (auto *var : module->variables) {
+      auto size = physicalPrefix.size();
+      if (var->physicalPrefix)
+        physicalPrefix += var->physicalPrefix.getValue();
       emitVariable(json, var);
+      physicalPrefix.resize(size);
+    }
   });
   json.attributeArray("children", [&] {
-    for (auto *instance : module->instances)
+    for (auto *instance : module->instances) {
+      auto size = physicalPrefix.size();
+      if (instance->physicalPrefix)
+        physicalPrefix += instance->physicalPrefix.getValue();
       emitInstance(json, instance);
+      physicalPrefix.resize(size);
+    }
   });
 }
 
@@ -537,8 +548,9 @@ void FileEmitter::emitInstance(JOStream &json, DIInstance *instance) {
   json.attribute("name", instanceName);
   if (!instance->module->isInline) {
     auto verilogName = getVerilogInstanceName(*instance);
-    if (verilogName != instanceName)
-      json.attribute("hdl_obj_name", verilogName.getValue());
+    if (!physicalPrefix.empty() || verilogName != instanceName)
+      json.attribute("hdl_obj_name",
+                     (physicalPrefix + verilogName.getValue()).str());
 
     json.attribute("obj_name",
                    getModuleName(instance->module)); // HGL
@@ -604,8 +616,8 @@ void FileEmitter::emitVariable(JOStream &json, DIVariable *variable) {
 EmittedExpr FileEmitter::emitExpression(Value value) {
   // A few helpers to simplify creating the various JSON operator and expression
   // snippets.
-  auto hglddSigName = [](StringRef sigName) -> JObject {
-    return JObject{{"sig_name", sigName}};
+  auto hglddSigName = [&](StringRef sigName) -> JObject {
+    return JObject{{"sig_name", (physicalPrefix + sigName).str()}};
   };
   auto hglddOperator = [](StringRef opcode, JValue args) -> JObject {
     return JObject{

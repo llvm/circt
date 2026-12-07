@@ -231,6 +231,22 @@ static json::Object getExt(mlir::ArrayAttr params) {
   return std::move(*value->getAsObject());
 }
 
+static json::Object getExt(mlir::DictionaryAttr ext) {
+  json::Object result;
+  if (!ext)
+    return result;
+  for (auto entry : ext) {
+    auto text = cast<mlir::StringAttr>(entry.getValue()).getValue();
+    auto value = json::parse(text);
+    if (!value) {
+      llvm::consumeError(value.takeError());
+      continue;
+    }
+    result[entry.getName().getValue()] = std::move(*value);
+  }
+  return result;
+}
+
 /// Check that `params` holds the JSON that `getExt` expects.
 static mlir::LogicalResult checkExt(Operation *op, mlir::ArrayAttr params) {
   if (!params)
@@ -469,9 +485,8 @@ struct Hop {
 
 struct Scope;
 
-/// A variable or an instance of a scope.
+/// A debug declaration, an instance of a scope, or an external module's ports.
 struct Item {
-  /// A `dbg.variable`, `hw.instance` or `dbg.scope`.
   Operation *op;
   const Hop *hop;
   /// The scope that an instance instantiates.
@@ -494,10 +509,12 @@ struct Var {
 struct Scope {
   /// The generated module that holds it.
   Operation *module;
-  /// The inlined instance; null for a module.
-  debug::ScopeOp scope;
+  /// The explicit inlined instance; null for a module.
+  Operation *scope = nullptr;
+  debug::InstanceOp instanceScope;
   debug::ModuleInfoOp info;
   const Hop *root;
+  bool hasImplicitClass = false;
   SmallVector<std::string> inlinePath;
   SmallVector<Item> items;
   SmallVector<Var> vars;
@@ -540,6 +557,7 @@ struct Emitter {
   hw::InnerSymbolTableCollection innerSymbols;
   llvm::DenseMap<Operation *, ModuleOps> moduleOps;
   llvm::DenseSet<mlir::StringAttr> instantiated;
+  llvm::DenseSet<mlir::StringAttr> implicitlyScoped;
   llvm::DenseMap<Operation *, Scope *> moduleScopes;
   // Deques: items point at hops and scopes.
   std::deque<Hop> hops;
@@ -550,6 +568,32 @@ struct Emitter {
   FileTable files;
 };
 } // namespace
+
+static StringRef getScopeInstanceName(Operation *op) {
+  if (auto scope = dyn_cast<debug::ScopeOp>(op))
+    return scope.getInstanceName();
+  return cast<debug::InstanceOp>(op).getInstanceName();
+}
+
+static debug::ModuleOp getDebugModule(debug::InstanceOp instance) {
+  SymbolTableCollection symbols;
+  return symbols.lookupNearestSymbolFrom<debug::ModuleOp>(
+      instance, instance.getModuleRefAttr());
+}
+
+static StringAttr getScopeModuleName(Operation *op) {
+  if (auto scope = dyn_cast<debug::ScopeOp>(op))
+    return scope.getModuleNameAttr();
+  return getDebugModule(cast<debug::InstanceOp>(op)).getTypeNameAttr();
+}
+
+static json::Object getScopeExt(Scope &scope) {
+  if (scope.instanceScope)
+    return getExt(getDebugModule(scope.instanceScope).getExtAttr());
+  if (scope.info)
+    return getExt(scope.info.getParamsAttr());
+  return {};
+}
 
 /// Sort the debug ops and instances of each module by scope, and check that a
 /// module and a scope each have at most one `dbg.moduleinfo`. Check the
@@ -583,9 +627,14 @@ mlir::LogicalResult Emitter::collect() {
         ops.members[getKey(var.getScope())].push_back(op);
       } else if (auto scope = dyn_cast<debug::ScopeOp>(op)) {
         ops.members[getKey(scope.getScope())].push_back(op);
+      } else if (auto instance = dyn_cast<debug::InstanceOp>(op)) {
+        ops.members[getKey(instance.getScope())].push_back(op);
       } else if (auto inst = dyn_cast<hw::InstanceOp>(op)) {
         ops.members[getKey(inst.getScope())].push_back(op);
-        instantiated.insert(inst.getModuleNameAttr().getAttr());
+        auto name = inst.getModuleNameAttr().getAttr();
+        instantiated.insert(name);
+        if (!inst.getScope())
+          implicitlyScoped.insert(name);
       }
     });
   }
@@ -600,8 +649,8 @@ const Hop *Emitter::addHop(Operation *module, const Hop *parent,
   return &hops.emplace_back(Hop{module, parent, instName, std::move(prefix)});
 }
 
-/// Make a scope of each source module, then fill each scope, which may find
-/// inlined scopes in it.
+/// Make implicit scopes for roots and unscoped instances, then collect their
+/// declarations and explicit child scopes.
 void Emitter::buildScopes() {
   for (auto &op : *top.getBody()) {
     if (!isa<hw::HWModuleOp, hw::HWModuleExternOp, sv::SVVerbatimModuleOp>(op))
@@ -609,13 +658,15 @@ void Emitter::buildScopes() {
     auto module = cast<hw::HWModuleLike>(op);
     auto it = moduleOps.find(&op);
     auto info = it != moduleOps.end() ? it->second.info : nullptr;
-    if (isa<hw::HWModuleOp>(op) && !info &&
-        instantiated.contains(module.getModuleNameAttr()))
+    auto moduleName = module.getModuleNameAttr();
+    bool hasImplicitScope = implicitlyScoped.contains(moduleName);
+    if (!hasImplicitScope && instantiated.contains(moduleName))
       continue;
     auto &scope = scopes.emplace_back();
     scope.module = &op;
     scope.info = info;
     scope.root = addHop(&op, nullptr, "");
+    scope.hasImplicitClass = hasImplicitScope;
     scope.key = module.getModuleName();
     // A module keeps its name in `original`; inlined scopes avoid it.
     originals.try_emplace(scope.key);
@@ -628,17 +679,18 @@ void Emitter::buildScopes() {
     absorb(scopes[i]);
 }
 
-/// Collect the variables and instances of `scope`, including those of the
-/// transparent modules and scopes inside it.
+/// Collect the declarations of `scope`, including instance bodies explicitly
+/// assigned to it.
 void Emitter::absorb(Scope &scope) {
-  if (!isa<hw::HWModuleOp>(scope.root->module))
-    return;
-
   SmallVector<std::pair<Operation *, const Hop *>> worklist;
   worklist.push_back(
       {scope.scope ? scope.scope : scope.root->module, scope.root});
   for (size_t i = 0; i < worklist.size(); ++i) {
     auto [key, hop] = worklist[i];
+    if (isa<hw::HWModuleExternOp, sv::SVVerbatimModuleOp>(hop->module)) {
+      scope.items.push_back({hop->module, hop});
+      continue;
+    }
     auto &ops = moduleOps[hop->module];
     auto members = ops.members.find(key);
     if (members == ops.members.end())
@@ -649,18 +701,14 @@ void Emitter::absorb(Scope &scope) {
         continue;
       }
 
-      if (auto dbgScope = dyn_cast<debug::ScopeOp>(op)) {
-        auto info = ops.scopeInfos.lookup(dbgScope);
-        if (!info) {
-          worklist.push_back({dbgScope, hop});
-          continue;
-        }
+      if (isa<debug::ScopeOp, debug::InstanceOp>(op)) {
         auto &child = scopes.emplace_back();
         child.module = scope.module;
-        child.scope = dbgScope;
-        child.info = info;
+        child.scope = op;
+        child.instanceScope = dyn_cast<debug::InstanceOp>(op);
+        child.info = ops.scopeInfos.lookup(op);
         child.root = hop;
-        child.key = dbgScope.getModuleName();
+        child.key = getScopeModuleName(op).getValue().str();
         // Inlined into a transparent module: the path goes through the
         // instances of that module.
         SmallVector<StringRef> names;
@@ -669,23 +717,24 @@ void Emitter::absorb(Scope &scope) {
         child.inlinePath = scope.inlinePath;
         for (auto name : llvm::reverse(names))
           child.inlinePath.push_back(name.str());
-        child.inlinePath.push_back(dbgScope.getInstanceName().str());
+        child.inlinePath.push_back(getScopeInstanceName(op).str());
         scope.items.push_back({op, hop, &child});
         continue;
       }
 
       auto inst = cast<hw::InstanceOp>(op);
       auto *callee = symbols.lookup(inst.getModuleNameAttr().getAttr());
-      if (auto *child = moduleScopes.lookup(callee)) {
-        scope.items.push_back({op, hop, child});
-        continue;
-      }
-      if (!isa_and_nonnull<hw::HWModuleOp>(callee)) {
+      if (!isa_and_nonnull<hw::HWModuleOp, hw::HWModuleExternOp,
+                           sv::SVVerbatimModuleOp>(callee)) {
         inst.emitWarning("UHDI leaves out this instance: its module is not "
                          "an hw.module or hw.module.extern");
         continue;
       }
-      worklist.push_back({callee, addHop(callee, hop, getInstanceName(inst))});
+      if (inst.getScope())
+        worklist.push_back(
+            {callee, addHop(callee, hop, getInstanceName(inst))});
+      else
+        scope.items.push_back({op, hop, moduleScopes.lookup(callee)});
     }
   }
 }
@@ -694,24 +743,23 @@ void Emitter::absorb(Scope &scope) {
 /// left out with a warning. Instances get theirs in `addKeys`.
 void Emitter::addVars() {
   for (auto &scope : scopes) {
-    if (isa<hw::HWModuleExternOp, sv::SVVerbatimModuleOp>(scope.module)) {
-      for (auto port : cast<hw::HWModuleLike>(scope.module).getPortList()) {
-        auto type = types.get(port.type);
-        if (!type) {
-          scope.module->emitWarning("UHDI leaves out port '")
-              << port.getName() << "': its type cannot be described";
-          continue;
-        }
-        auto kind = port.isInput()    ? debug::VariableKind::Input
-                    : port.isOutput() ? debug::VariableKind::Output
-                                      : debug::VariableKind::InOut;
-        scope.vars.push_back({"", port.getName(), *type, port.loc, kind,
-                              nullptr, port.getVerilogName()});
-      }
-      continue;
-    }
-
     for (auto &item : scope.items) {
+      if (isa<hw::HWModuleExternOp, sv::SVVerbatimModuleOp>(item.op)) {
+        for (auto port : cast<hw::HWModuleLike>(item.op).getPortList()) {
+          auto type = types.get(port.type);
+          if (!type) {
+            item.op->emitWarning("UHDI leaves out port '")
+                << port.getName() << "': its type cannot be described";
+            continue;
+          }
+          auto kind = port.isInput()    ? debug::VariableKind::Input
+                      : port.isOutput() ? debug::VariableKind::Output
+                                        : debug::VariableKind::InOut;
+          scope.vars.push_back({"", port.getName(), *type, port.loc, kind,
+                                &item, port.getVerilogName()});
+        }
+        continue;
+      }
       auto var = dyn_cast<debug::VariableOp>(item.op);
       if (!var)
         continue;
@@ -727,15 +775,20 @@ void Emitter::addVars() {
   }
 }
 
-/// The source class of a scope: the name in its `dbg.moduleinfo`, or the
-/// `sourceName` of an external module. Empty if it has none.
+/// The class of a scope, using its module name when no source class is given.
 static StringRef getClassName(Scope &scope) {
+  if (scope.instanceScope)
+    return getDebugModule(scope.instanceScope).getTypeName();
   if (scope.info)
     return scope.info.getTypeName();
+  if (scope.scope)
+    return cast<debug::ScopeOp>(scope.scope).getModuleName();
   if (auto ext = dyn_cast<hw::HWModuleExternOp>(scope.module))
     return ext.getSourceName().value_or("");
   if (auto ext = dyn_cast<sv::SVVerbatimModuleOp>(scope.module))
     return ext.getSourceName().value_or("");
+  if (scope.hasImplicitClass)
+    return cast<hw::HWModuleOp>(scope.module).getModuleName();
   return {};
 }
 
@@ -749,11 +802,10 @@ void Emitter::addKeys(Scope &scope) {
     json::Object type{{"kind", "module"}, {"module", child->key}};
     if (auto name = getClassName(*child); !name.empty())
       type["name"] = name;
-    if (child->info)
-      for (auto &entry : getExt(child->info.getParamsAttr()))
-        type[entry.first] = std::move(entry.second);
-    StringRef name = isa<debug::ScopeOp>(item.op)
-                         ? child->scope.getInstanceName()
+    for (auto &entry : getScopeExt(*child))
+      type[entry.first] = std::move(entry.second);
+    StringRef name = isa<debug::ScopeOp, debug::InstanceOp>(item.op)
+                         ? getScopeInstanceName(item.op)
                          : cast<hw::InstanceOp>(item.op).getInstanceName();
     scope.vars.push_back({"", name, types.add(std::move(type)),
                           item.op->getLoc(), std::nullopt, &item});
@@ -923,15 +975,16 @@ std::optional<std::string> Emitter::getXMRName(Value value, const Hop *hop) {
 
 void Emitter::emitOriginal(json::OStream &out, Scope &scope) {
   out.object([&] {
-    auto loc = scope.info ? scope.info.getLoc() : scope.module->getLoc();
+    auto loc = scope.info     ? scope.info.getLoc()
+               : scope.scope ? scope.scope->getLoc()
+                             : scope.module->getLoc();
     files.emitLoc(out, loc, /*emitted=*/false);
 
     // The top module has no instance whose type names its class.
     if (auto name = getClassName(scope); !name.empty())
       out.attribute("name", name);
-    if (scope.info)
-      for (auto &entry : getExt(scope.info.getParamsAttr()))
-        out.attribute(entry.first, std::move(entry.second));
+    for (auto &entry : getScopeExt(scope))
+      out.attribute(entry.first, entry.second);
 
     out.attributeObject("vars", [&] {
       for (auto &var : scope.vars)
@@ -975,8 +1028,8 @@ void Emitter::emitBinding(json::OStream &out, Scope &scope) {
     out.attributeObject("vars", [&] {
       for (auto &var : scope.vars) {
         auto *item = var.item;
-        if (!item) {
-          out.attribute(var.key, var.port);
+        if (isa<hw::HWModuleExternOp, sv::SVVerbatimModuleOp>(item->op)) {
+          out.attribute(var.key, (item->hop->prefix + var.port).str());
           continue;
         }
         if (auto dbgVar = dyn_cast<debug::VariableOp>(item->op)) {
@@ -1058,9 +1111,8 @@ void Emitter::emitProfiles(json::OStream &out) {
       if (StringRef(entry.first).starts_with("x-"))
         profiles.insert(entry.first.str());
   for (auto &scope : scopes)
-    if (scope.info)
-      for (auto &entry : getExt(scope.info.getParamsAttr()))
-        profiles.insert(entry.first.str());
+    for (auto &entry : getScopeExt(scope))
+      profiles.insert(entry.first.str());
 
   out.attributeArray("profiles", [&] {
     for (auto &profile : profiles)
