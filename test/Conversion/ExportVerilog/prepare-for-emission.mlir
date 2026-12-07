@@ -415,10 +415,9 @@ hw.module @WireInputDefinedLast(in %a : i8) {
 
 // -----
 
-sv.func private @f(in %a : i1, out o : i1 {sv.func.explicitly_returned})
-
 // A call result assigned inside a conditional must not have its assign hoisted
 // out of the conditional. The result shall be captured in a temporary instead.
+sv.func private @f(in %a : i1, out o : i1 {sv.func.explicitly_returned})
 // CHECK-LABEL: hw.module @CallResultInIf
 hw.module @CallResultInIf(in %a : i1, in %c : i1) {
   // CHECK:      %[[TEMP:.+]] = sv.var
