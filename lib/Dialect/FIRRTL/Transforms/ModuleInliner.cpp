@@ -1345,6 +1345,7 @@ private:
     SmallVector<Value> wires;                ///< Wires created for ports.
     FModuleOp childModule;                   ///< The module being inlined.
     Value debugScope;                        ///< Debug scope of the instance.
+    bool reuseDebugScope = false;            ///< Instance provided its scope.
     /// VNLAs active at this level, id-sorted (I6; see setActiveNLAsForChild).
     SmallVector<VirtualNLA *> activeNLAs;
 
@@ -1644,13 +1645,38 @@ bool Inliner::rename(StringRef prefix, Operation *op, InliningLevel &il) {
   return newSymAttr != oldSymAttr;
 }
 
+static debug::ModuleInfoOp getModuleInfo(FModuleOp module) {
+  for (auto info : module.getBodyBlock()->getOps<debug::ModuleInfoOp>())
+    if (!info.getScope())
+      return info;
+  return {};
+}
+
 bool Inliner::renameInstance(StringRef prefix, InliningLevel &il,
                              Operation *oldInst, Operation *newInst) {
-  // Like debug ops, an instance without a scope used the inlined module's.
+  // A normal instance retains its own scope inside the inlined parent.
   // Instance choices have no scope operand and stay in the enclosing module.
-  if (auto inst = dyn_cast<InstanceOp>(newInst))
-    if (!inst.getScope() && il.debugScope)
-      inst.getScopeMutable().assign(il.debugScope);
+  if (auto inst = dyn_cast<InstanceOp>(newInst);
+      il.debugScope && inst && !inst.getScope()) {
+    OpBuilder builder(inst);
+    auto moduleName = inst.getModuleNameAttr().getAttr();
+    auto *target = symbolTable.lookup(inst.getModuleName());
+    debug::ModuleInfoOp info;
+    if (auto module = dyn_cast_or_null<FModuleOp>(target))
+      info = getModuleInfo(module);
+    if (info)
+      moduleName = info.getTypeNameAttr();
+    else if (auto ext = dyn_cast_or_null<FExtModuleOp>(target))
+      if (auto sourceName = ext.getSourceNameAttr())
+        moduleName = sourceName;
+    auto scope = debug::ScopeOp::create(builder, inst.getLoc(),
+                                        inst.getInstanceNameAttr(), moduleName,
+                                        il.debugScope);
+    inst.getScopeMutable().assign(scope);
+    if (info)
+      debug::ModuleInfoOp::create(builder, info.getLoc(), moduleName,
+                                  info.getParamsAttr(), scope);
+  }
 
   auto oldInstSym = getInnerSymName(oldInst);
   auto symbolChanged = rename(prefix, newInst, il);
@@ -1845,6 +1871,18 @@ void Inliner::mapPortsToWires(StringRef prefix, InliningLevel &il,
 /// annotation contexts, and add it to the level.
 void Inliner::cloneAndRename(StringRef prefix, InliningLevel &il,
                              IRMapping &mapper, Operation &op) {
+  if (auto current = dyn_cast<debug::CurrentScopeOp>(op)) {
+    if (il.debugScope) {
+      mapper.map(current.getResult(), il.debugScope);
+      return;
+    }
+  }
+
+  // Reusing an explicit scope must not overwrite its module metadata.
+  if (auto info = dyn_cast<debug::ModuleInfoOp>(op))
+    if (il.reuseDebugScope && !info.getScope())
+      return;
+
   // Clone and rename.
   //
   // Annotations are copied verbatim: the walk only records which contexts own
@@ -2008,8 +2046,7 @@ LogicalResult Inliner::processInto(StringRef prefix, InliningLevel &il,
     // An instance moved here by an earlier inliner run keeps its scope.
     Value parentScope = il.debugScope;
     if (auto scope = instance.getScope())
-      if (auto clonedScope = mapper.lookupOrNull(scope))
-        parentScope = clonedScope;
+      parentScope = mapper.lookupOrDefault(scope);
     createDebugScope(childIL, instance, parentScope);
 
     // Create the wire mapping for results + ports.
@@ -2087,11 +2124,18 @@ LogicalResult Inliner::processInstances(FModuleOp module, bool flatten) {
 
 void Inliner::createDebugScope(InliningLevel &il, InstanceOp instance,
                                Value parentScope) {
+  if (instance.getScope()) {
+    il.debugScope = parentScope;
+    il.reuseDebugScope = true;
+    return;
+  }
   if (!emitDebugInfo)
     return;
+  auto info = getModuleInfo(il.childModule);
   auto op = debug::ScopeOp::create(
       il.mic.b, instance.getLoc(), instance.getInstanceNameAttr(),
-      instance.getModuleNameAttr().getAttr(), parentScope);
+      info ? info.getTypeNameAttr() : instance.getModuleNameAttr().getAttr(),
+      parentScope);
   debugScopes.push_back(op);
   il.debugScope = op;
 }

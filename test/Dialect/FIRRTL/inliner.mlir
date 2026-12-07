@@ -961,14 +961,16 @@ firrtl.circuit "FlattenModuleInfo" {
   }
 }
 
-// The instances of an inlined module get its scope.
+// Instances retain their own scopes inside the inlined module's scope.
 // DBG-LABEL: firrtl.circuit "InlineInstanceScope"
 firrtl.circuit "InlineInstanceScope" {
   // DBG: firrtl.module @InlineInstanceScope
   firrtl.module @InlineInstanceScope() {
     // DBG-NEXT: [[SCOPE_C:%.+]] = dbg.scope "c", "Child"
-    // DBG-NEXT: firrtl.instance c_leaf @Leaf() scope [[SCOPE_C]]
-    // DBG-NEXT: firrtl.instance c_ext @Ext() scope [[SCOPE_C]]
+    // DBG-NEXT: [[SCOPE_LEAF:%.+]] = dbg.scope "leaf", "Leaf" scope [[SCOPE_C]]
+    // DBG-NEXT: firrtl.instance c_leaf @Leaf() scope [[SCOPE_LEAF]]
+    // DBG-NEXT: [[SCOPE_EXT:%.+]] = dbg.scope "ext", "Ext" scope [[SCOPE_C]]
+    // DBG-NEXT: firrtl.instance c_ext @Ext() scope [[SCOPE_EXT]]
     firrtl.instance c @Child()
   }
   // DBG-NOT: @Child
@@ -989,8 +991,8 @@ firrtl.circuit "InlineScopedInstance" {
     // DBG-NEXT: [[SCOPE_M:%.+]] = dbg.scope "m", "Mid"
     // DBG-NEXT: [[SCOPE_C:%.+]] = dbg.scope "c", "C" scope [[SCOPE_M]]
     // DBG-NEXT: firrtl.instance m_k @Leaf() scope [[SCOPE_C]]
-    // DBG-NOT: dbg.scope
-    // DBG-NEXT: firrtl.instance m_d_leaf @Leaf() scope [[SCOPE_C]]
+    // DBG-NEXT: [[SCOPE_LEAF:%.+]] = dbg.scope "leaf", "Leaf" scope [[SCOPE_C]]
+    // DBG-NEXT: firrtl.instance m_d_leaf @Leaf() scope [[SCOPE_LEAF]]
     firrtl.instance m @Mid()
   }
   // DBG-NOT: @Mid

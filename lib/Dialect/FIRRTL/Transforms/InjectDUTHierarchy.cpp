@@ -53,6 +53,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "circt/Analysis/FIRRTLInstanceInfo.h"
+#include "circt/Dialect/Debug/DebugOps.h"
 #include "circt/Dialect/FIRRTL/AnnotationDetails.h"
 #include "circt/Dialect/FIRRTL/FIRRTLInstanceGraph.h"
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
@@ -82,6 +83,8 @@ using namespace firrtl;
 namespace {
 struct InjectDUTHierarchy
     : public circt::firrtl::impl::InjectDUTHierarchyBase<InjectDUTHierarchy> {
+  using Base::Base;
+
   void runOnOperation() override;
 };
 } // namespace
@@ -205,6 +208,10 @@ void InjectDUTHierarchy::runOnOperation() {
   /// DUT changes due to internal logic.
   FModuleOp dut = cast<FModuleOp>(instanceInfo.getDut());
 
+  InstanceGraphNode *dutNode = nullptr;
+  if (moveDut || emitDebugInfo)
+    dutNode = getAnalysis<InstanceGraph>().lookup(dut.getNameAttr());
+
   // Create a module that will become the new DUT.  The original DUT is renamed
   // to become the wrapper.  This is done to save copying into the wrapper.
   // While the logical movement is "copy the body of the DUT into a wrapper", it
@@ -254,18 +261,6 @@ void InjectDUTHierarchy::runOnOperation() {
     } else {
       dut.setPrivate();
     }
-    // The DUT name has changed.  Rewrite instances to use the new DUT name.
-    InstanceGraph &instanceGraph = getAnalysis<InstanceGraph>();
-    for (auto *use : instanceGraph.lookup(wrapper.getNameAttr())->uses()) {
-      auto instanceOp = use->getInstance<InstanceOp>();
-      if (!instanceOp) {
-        use->getInstance().emitOpError()
-            << "instantiates the design-under-test, but "
-               "is not a 'firrtl.instance'";
-        return signalPassFailure();
-      }
-      instanceOp.setModuleNameAttr(FlatSymbolRefAttr::get(dut.getNameAttr()));
-    }
   } else {
     dut.setVisibility(wrapper.getVisibility());
     dut.setAnnotationsAttr(wrapper.getAnnotationsAttr());
@@ -274,6 +269,28 @@ void InjectDUTHierarchy::runOnOperation() {
     wrapper.setAnnotationsAttr(emptyArray);
     wrapper.setPortAnnotationsAttr(emptyArray);
     wrapper.setName(name);
+  }
+
+  if (dutNode) {
+    for (auto *use : dutNode->uses()) {
+      auto instance = use->getInstance<InstanceOp>();
+      if (!instance) {
+        if (!moveDut)
+          continue;
+        use->getInstance().emitOpError()
+            << "instantiates the design-under-test, but "
+               "is not a 'firrtl.instance'";
+        return signalPassFailure();
+      }
+      if (moveDut)
+        instance.setModuleNameAttr(FlatSymbolRefAttr::get(dut.getNameAttr()));
+      // The generated shell adds no source-level hierarchy.
+      if (emitDebugInfo && !instance.getScope()) {
+        OpBuilder builder(instance);
+        auto scope = debug::CurrentScopeOp::create(builder, instance.getLoc());
+        instance.getScopeMutable().assign(scope.getResult());
+      }
+    }
   }
 
   // Instantiate the wrapper inside the DUT and wire it up.

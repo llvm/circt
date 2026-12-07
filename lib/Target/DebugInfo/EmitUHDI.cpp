@@ -559,7 +559,9 @@ mlir::LogicalResult Emitter::collect() {
   for (auto module : top.getOps<hw::HWModuleOp>()) {
     auto &ops = moduleOps[module];
     auto getKey = [&](Value scope) -> Operation * {
-      return scope ? scope.getDefiningOp() : module;
+      if (!scope || scope.getDefiningOp<debug::CurrentScopeOp>())
+        return module;
+      return scope.getDefiningOp();
     };
     module.walk([&](Operation *op) {
       if (auto info = dyn_cast<debug::ModuleInfoOp>(op)) {

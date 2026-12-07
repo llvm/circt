@@ -98,7 +98,8 @@ hw.module @DebugTop(in %x: i4, out y: i4) {
   // CHECK-NEXT: dbg.variable "top_x", %x : i4
   // CHECK-NEXT: %[[S0:.+]] = dbg.scope "mid", "DebugMid"{{$}}
   // CHECK-NEXT: dbg.variable "mid_x", %x scope %[[S0]] : i4
-  // CHECK-NEXT: hw.instance "mid/deep" @DebugExt(a: %x: i4) -> () scope %[[S0]]
+  // CHECK-NEXT: %[[DEEP:.+]] = dbg.scope "deep", "DebugExt" scope %[[S0]]
+  // CHECK-NEXT: hw.instance "mid/deep" @DebugExt(a: %x: i4) -> () scope %[[DEEP]]
   // CHECK-NEXT: %[[S1:.+]] = dbg.scope "leaf", "DebugLeaf" scope %[[S0]]
   // CHECK-NEXT: dbg.variable "leaf_x", %x scope %[[S1]] : i4
   dbg.variable "top_x", %x : i4
@@ -117,3 +118,17 @@ hw.module private @DebugLeaf(in %x: i4, out y: i4) {
   hw.output %x : i4
 }
 hw.module.extern private @DebugExt(in %a: i4)
+
+// An inlined instance that was already scoped reuses that scope for the
+// inlined debug info instead of nesting a new scope underneath it.
+// CHECK-LABEL: hw.module @DebugScoped
+hw.module @DebugScoped(in %x: i4) {
+  // CHECK: %[[P:.+]] = dbg.scope "p", "Other"
+  // CHECK-NOT: dbg.scope
+  // CHECK: dbg.variable "v", %x scope %[[P]] : i4
+  %p = dbg.scope "p", "Other"
+  hw.instance "c" @DebugLeafOnly(x: %x: i4) -> () scope %p
+}
+hw.module private @DebugLeafOnly(in %x: i4) {
+  dbg.variable "v", %x : i4
+}

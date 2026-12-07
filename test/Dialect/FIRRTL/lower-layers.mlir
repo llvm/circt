@@ -1,4 +1,5 @@
 // RUN: circt-opt -firrtl-lower-layers -split-input-file %s | FileCheck %s
+// RUN: circt-opt -firrtl-lower-layers=emit-debug-info -split-input-file %s | FileCheck %s --check-prefix=DEBUG
 
 // CHECK-LABEL: firrtl.circuit "Test"
 firrtl.circuit "Test" {
@@ -205,6 +206,11 @@ firrtl.circuit "Test" {
   // CHECK-NEXT:   firrtl.instance {{.+}} {doNotPrint, output_file = #hw.output_file<"layers-NestedCapture-A-B.sv", excludeFromFileList>} @NestedCapture_A_B()
   // CHECK-NEXT:   firrtl.instance {{.+}} sym @[[inst]] {doNotPrint, output_file = #hw.output_file<"layers-NestedCapture-A.sv", excludeFromFileList>} @NestedCapture_A()
   // CHECK-NEXT: }
+  // DEBUG-LABEL: firrtl.module @NestedCapture() {
+  // DEBUG: %[[INNER:.+]] = dbg.current_scope
+  // DEBUG-NEXT: firrtl.instance {{.+}} @NestedCapture_A_B() scope %[[INNER]]
+  // DEBUG: %[[OUTER:.+]] = dbg.current_scope
+  // DEBUG-NEXT: firrtl.instance {{.+}} @NestedCapture_A() scope %[[OUTER]]
   firrtl.module @NestedCapture() {
     firrtl.layerblock @A {
       %x = firrtl.wire : !firrtl.uint<1>

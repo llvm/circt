@@ -84,7 +84,8 @@ static void addDesignMetadataPasses(mlir::OpPassManager &cpm,
   // This pass must be run after InjectDUTHierarchy.
   //
   // TODO: This pass should be deleted along with InjectDUTHierarchy.
-  cpm.addPass(firrtl::createExtractInstances());
+  cpm.addPass(firrtl::createExtractInstances(
+      {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
 }
 
 static LogicalResult
@@ -96,7 +97,8 @@ addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
   // use by ExtractInstances.  This pass should be run before ExtractInstances.
   //
   // TODO: This pass should be deleted.
-  cpm.addPass(firrtl::createInjectDUTHierarchy());
+  cpm.addPass(firrtl::createInjectDUTHierarchy(
+      {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
 
   if (!opt.shouldDisableOptimization()) {
     if (opt.shouldDisableCSEinClasses())
@@ -208,7 +210,8 @@ addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
     cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createInferReadWrite());
 
   if (opt.shouldReplaceSequentialMemories())
-    cpm.addPass(firrtl::createLowerMemory());
+    cpm.addPass(firrtl::createLowerMemory(
+        {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
 
   if (!opt.shouldDisableOptimization())
     cpm.addPass(firrtl::createIMConstProp());
@@ -335,7 +338,9 @@ addLowFIRRTLToHWCircuitPasses(mlir::OpPassManager &cpm,
   // TODO: Improve LowerLayers to avoid the need for canonicalization. See:
   //   https://github.com/llvm/circt/issues/7896
 
-  cpm.addPass(firrtl::createLowerLayers({opt.getEmitAllBindFiles()}));
+  cpm.addPass(firrtl::createLowerLayers(
+      {/*emitAllBindFiles=*/opt.getEmitAllBindFiles(),
+       /*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
   if (!opt.shouldDisableOptimization())
     cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
 

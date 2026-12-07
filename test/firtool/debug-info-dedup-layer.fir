@@ -36,7 +36,8 @@
 ; CHECK:       dbg.moduleinfo "Inlined" scope [[INL]]
 ; CHECK:       dbg.variable "mixed", {{%.+}} scope [[INL]] kind node
 ; CHECK:       dbg.moduleinfo "Top"{{$}}
-; CHECK:       hw.instance "verification" sym @verification @Top_Verification() -> () {doNotPrint}
+; CHECK:       %[[LAYER_SCOPE:.*]] = dbg.current_scope
+; CHECK-NEXT:  hw.instance "verification" sym @verification @Top_Verification() -> () scope %[[LAYER_SCOPE]] {doNotPrint}
 
 ; UHDI-LABEL: "bindings": [
 ; UHDI:           "c0": {
