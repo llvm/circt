@@ -108,14 +108,14 @@ static StringAttr getSubelementName(OpBuilder &builder, StringAttr baseName,
     return baseName;
   StringRef base = baseName.getValue();
   return TypeSwitch<Type, StringAttr>(parentType)
-      .Case<hw::StructType>([&](hw::StructType ty) {
+      .Case([&](hw::StructType ty) {
         return builder.getStringAttr(base + "." +
                                      ty.getElements()[index].name.getValue());
       })
-      .Case<hw::ArrayType>([&](hw::ArrayType) {
+      .Case([&](hw::ArrayType) {
         return builder.getStringAttr(base + "." + Twine(index));
       })
-      .Case<IntegerType>([&](IntegerType) {
+      .Case([&](IntegerType) {
         unsigned width = resultType.getIntOrFloatBitWidth();
         if (width == 1)
           return builder.getStringAttr(base + "[" + Twine(index) + "]");
