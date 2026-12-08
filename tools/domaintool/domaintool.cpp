@@ -83,6 +83,8 @@ cl::opt<bool> splitInputFile("split-input-file",
 ///     parameter := integer | string
 ///     domain := name { `,` parameter }
 ///
+/// Lists and registries default to empty and are omitted from the command line.
+///
 /// By example, the following would create a `ClockDomain` domain with
 /// parameters "Foo" and 42:
 ///
@@ -126,7 +128,25 @@ public:
   /// Instantiate a domain based on the arguments provided or fail.
   FailureOr<om::evaluator::EvaluatorValuePtr>
   instantiate(om::Evaluator &evaluator) {
-    return evaluator.instantiate(name, parameters);
+    auto cls = evaluator.getSymbolTable().lookup<om::ClassLike>(name);
+    if (!cls)
+      return evaluator.getModule().emitError("unknown class name ") << name;
+
+    // Fill containers without consuming arguments.
+    SmallVector<om::evaluator::EvaluatorValuePtr> args;
+    ArrayRef<om::evaluator::EvaluatorValuePtr> remaining = parameters;
+    for (auto type : cls.getBodyBlock()->getArgumentTypes()) {
+      if (isa<om::ListType, om::RegistryType>(type)) {
+        auto value = om::evaluator::AttributeValue::get(type, cls.getLoc());
+        cast<om::evaluator::ListValue>(value.get())->setElements({});
+        args.push_back(std::move(value));
+      } else if (!remaining.empty()) {
+        args.push_back(remaining.consume_front());
+      }
+    }
+    // Keep extra arguments for arity checking.
+    args.append(remaining.begin(), remaining.end());
+    return evaluator.instantiate(name, args);
   }
 
 private:

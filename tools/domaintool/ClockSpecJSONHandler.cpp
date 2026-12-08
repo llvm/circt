@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/ADT/EquivalenceClasses.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
@@ -64,6 +65,7 @@ struct Relationship {
 struct Clock {
   StringAttr namePattern;
   SmallVector<Relationship> relationships;
+  SmallVector<std::string> clockGates;
 };
 
 struct SynchronousData {
@@ -128,6 +130,38 @@ getAssociationRef(om::evaluator::EvaluatorValue *association) {
   }
   // TODO: Add checks that path is empty.
   return path->getRef();
+}
+
+/// Collect slash-separated instance paths from the optional clockGates field.
+static LogicalResult collectClockGates(om::evaluator::ObjectValue *domain,
+                                       SmallVectorImpl<std::string> &gates) {
+  auto value = domain->getFields().lookup(
+      StringAttr::get(domain->getContext(), "clockGates_out"));
+  if (!value)
+    return success();
+
+  auto *list = dyn_cast<om::evaluator::ListValue>(value.get());
+  if (!list || list->isUnknown() ||
+      !isa<om::FrozenPathType>(list->getListType().getElementType()))
+    return emitError(domain->getLoc(),
+                     "expected a known clockGates list of paths");
+
+  for (const auto &element : list->getElements()) {
+    auto *path = dyn_cast<om::evaluator::PathValue>(element.get());
+    auto kind = path ? path->getTargetKind() : om::TargetKindAttr{};
+    if (!kind || path->isUnknown() ||
+        (kind.getValue() != om::TargetKind::Instance &&
+         kind.getValue() != om::TargetKind::MemberInstance) ||
+        path->getPath().getPath().empty())
+      return emitError(element->getLoc(),
+                       "expected clock gate path to target an instance");
+
+    gates.push_back(llvm::join(
+        llvm::map_range(path->getPath(),
+                        [](auto elem) { return elem.instance.getValue(); }),
+        "/"));
+  }
+  return success();
 }
 
 /// A handler that generates Clock Spec JSON output from Clock Domain
@@ -214,8 +248,10 @@ public:
 
       // Otherwise, this is a normal clock association.  Add the clock and
       // populate the associations.
-      clocks.push_back({/*namePattern=*/name,
-                        /*relationships=*/{}});
+      Clock clock{name, {}, {}};
+      if (mlir::failed(collectClockGates(objectValue, clock.clockGates)))
+        return failure();
+      clocks.push_back(std::move(clock));
 
       for (auto &association : associations) {
         if (auto ref = getAssociationRef(association.get()))
@@ -245,6 +281,7 @@ public:
             json.attribute("name_pattern", name);
             json.attribute("define_period",
                            (Twine(name.upper()) + "_PERIOD").str());
+            json.attribute("clock_gates", json::Array(clock.clockGates));
             json.attributeArray("clock_relationships", [&] {
               for (auto &rel : clock.relationships) {
                 json.object([&] {

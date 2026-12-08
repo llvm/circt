@@ -63,11 +63,13 @@ om.class @Foo_Class(
 // DEFAULT-NEXT:     {
 // DEFAULT-NEXT:       "name_pattern": "A",
 // DEFAULT-NEXT:       "define_period": "A_PERIOD",
+// DEFAULT-NEXT:       "clock_gates": [],
 // DEFAULT-NEXT:       "clock_relationships": []
 // DEFAULT-NEXT:     },
 // DEFAULT-NEXT:     {
 // DEFAULT-NEXT:       "name_pattern": "B",
 // DEFAULT-NEXT:       "define_period": "B_PERIOD",
+// DEFAULT-NEXT:       "clock_gates": [],
 // DEFAULT-NEXT:       "clock_relationships": []
 // DEFAULT-NEXT:     }
 // DEFAULT-NEXT:   ],
@@ -75,6 +77,7 @@ om.class @Foo_Class(
 // ASYNC-NEXT:       {
 // ASYNC-NEXT:         "name_pattern": "B",
 // ASYNC-NEXT:         "define_period": "B_PERIOD",
+// ASYNC-NEXT:         "clock_gates": [],
 // ASYNC-NEXT:         "clock_relationships": []
 // ASYNC-NEXT:       }
 // ASYNC-NEXT:     ],
@@ -82,6 +85,7 @@ om.class @Foo_Class(
 // STATIC-NEXT:      {
 // STATIC-NEXT:        "name_pattern": "B",
 // STATIC-NEXT:        "define_period": "B_PERIOD",
+// STATIC-NEXT:        "clock_gates": [],
 // STATIC-NEXT:        "clock_relationships": []
 // STATIC-NEXT:      }
 // STATIC-NEXT:    ],
@@ -89,11 +93,13 @@ om.class @Foo_Class(
 // SYNC-NEXT:        {
 // SYNC-NEXT:          "name_pattern": "A",
 // SYNC-NEXT:          "define_period": "A_PERIOD",
+// SYNC-NEXT:          "clock_gates": [],
 // SYNC-NEXT:          "clock_relationships": []
 // SYNC-NEXT:        },
 // SYNC-NEXT:        {
 // SYNC-NEXT:          "name_pattern": "B",
 // SYNC-NEXT:          "define_period": "B_PERIOD",
+// SYNC-NEXT:          "clock_gates": [],
 // SYNC-NEXT:          "clock_relationships": [
 // SYNC-NEXT:            {
 // SYNC-NEXT:              "name_pattern": "A",
@@ -106,11 +112,13 @@ om.class @Foo_Class(
 // RATIONAL-NEXT:    {
 // RATIONAL-NEXT:      "name_pattern": "A",
 // RATIONAL-NEXT:      "define_period": "A_PERIOD",
+// RATIONAL-NEXT:      "clock_gates": [],
 // RATIONAL-NEXT:      "clock_relationships": []
 // RATIONAL-NEXT:    },
 // RATIONAL-NEXT:    {
 // RATIONAL-NEXT:      "name_pattern": "B",
 // RATIONAL-NEXT:      "define_period": "B_PERIOD",
+// RATIONAL-NEXT:      "clock_gates": [],
 // RATIONAL-NEXT:      "clock_relationships": [
 // RATIONAL-NEXT:        {
 // RATIONAL-NEXT:          "name_pattern": "A",

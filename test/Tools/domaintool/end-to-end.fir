@@ -25,11 +25,13 @@ circuit Foo:
 ; CHECK-NEXT:     {
 ; CHECK-NEXT:       "name_pattern": "A",
 ; CHECK-NEXT:       "define_period": "A_PERIOD",
+; CHECK-NEXT:       "clock_gates": [],
 ; CHECK-NEXT:       "clock_relationships": []
 ; CHECK-NEXT:     },
 ; CHECK-NEXT:     {
 ; CHECK-NEXT:       "name_pattern": "B",
 ; CHECK-NEXT:       "define_period": "B_PERIOD",
+; CHECK-NEXT:       "clock_gates": [],
 ; CHECK-NEXT:       "clock_relationships": [
 ; CHECK-NEXT:         {
 ; CHECK-NEXT:           "name_pattern": "A",
