@@ -118,20 +118,6 @@ verif.contract {
   verif.ensure %p : !ltl.property
 }
 
-//===----------------------------------------------------------------------===//
-// Print-related
-// Must be inside hw.module to ensure that the dialect is loaded.
-//===----------------------------------------------------------------------===//
-
-hw.module @foo() {
-// CHECK:    %false = hw.constant false
-// CHECK:    %[[FSTR:.*]] = verif.format_verilog_string "Hi %x\0A"(%false) : i1
-// CHECK:    verif.print %[[FSTR]]
-  %false = hw.constant false
-  %fstr = verif.format_verilog_string "Hi %x\0A" (%false) : i1
-  verif.print %fstr
-}
-
 // CHECK-LABEL: hw.module @HasBeenReset
 hw.module @HasBeenReset(in %clock: i1, in %reset: i1) {
   // CHECK-NEXT: verif.has_been_reset %clock, async %reset
