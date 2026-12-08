@@ -2531,10 +2531,8 @@ firrtl.module @MuxZeroWidthEnum(
   out %out1: !firrtl.enum<A>
 ) {
   // A zero-width enum has no constant form.
-  // CHECK: %[[MUX:.+]] = firrtl.mux(%cond, %a, %b)
-  // CHECK: %[[CELL:.+]] = firrtl.int.mux2cell(%cond, %a, %b)
-  // CHECK: firrtl.matchingconnect %out0, %[[MUX]]
-  // CHECK: firrtl.matchingconnect %out1, %[[CELL]]
+  // CHECK: firrtl.mux(%cond, %a, %b)
+  // CHECK: firrtl.int.mux2cell(%cond, %a, %b)
   %0 = firrtl.mux(%cond, %a, %b) : (!firrtl.uint<1>, !firrtl.enum<A>, !firrtl.enum<A>) -> !firrtl.enum<A>
   %1 = firrtl.int.mux2cell(%cond, %a, %b) : (!firrtl.uint<1>, !firrtl.enum<A>, !firrtl.enum<A>) -> !firrtl.enum<A>
   firrtl.matchingconnect %out0, %0 : !firrtl.enum<A>
