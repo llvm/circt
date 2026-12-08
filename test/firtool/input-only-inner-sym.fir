@@ -55,3 +55,36 @@ circuit Top :
     connect c.clock, clock
     connect c.a, a
     propassign p, path("OMInstanceTarget:~Top|Top/c:Child")
+
+;// -----
+
+; An input-only module whose instance is on the trace hierpath of
+; ExtractInstances must not be inlined.
+
+FIRRTL version 4.0.0
+circuit Top : %[[
+  {"class":"sifive.enterprise.firrtl.MarkDUTAnnotation","target":"~Top|DUT"},
+  {"class":"sifive.enterprise.firrtl.ExtractBlackBoxAnnotation","target":"~Top|BB","filename":"bb.txt","prefix":"bb","dest":"BBWrapper"}
+]]
+  ; CHECK-LABEL: module Child(
+  ; CHECK-LABEL: module DUT(
+  ; CHECK:         Child c (
+  ; CHECK:       FILE "bb.txt"
+  ; CHECK:       bb_0 -> DUT.c.bb
+  extmodule BB :
+    defname = BB
+  module Child :
+    input a : UInt<1>
+    inst bb of BB
+  module DUT :
+    input a : UInt<1>
+    output o : UInt<1>
+    inst c of Child
+    connect c.a, a
+    connect o, a
+  public module Top :
+    input a : UInt<1>
+    output o : UInt<1>
+    inst dut of DUT
+    connect dut.a, a
+    connect o, dut.o
