@@ -501,16 +501,26 @@ hw.module @RhsPrecedence(in %a: i4, in %b: i4, in %c: i4,
 // CHECK:      assign o1 = a * ($unsigned(P) / $unsigned(Q));
 // CHECK-NEXT: assign o2 = a * ($unsigned(P) / $unsigned(Q) * c);
 // CHECK-NEXT: assign o3 = $unsigned(P) / $unsigned(Q) * ($unsigned(P) / $unsigned(R));
+// CHECK-NEXT: assign o4 = a * P * c;
+// CHECK-NEXT: assign o5 = a * ($unsigned(P) / $unsigned(Q) * R);
+// CHECK-NEXT: assign o6 = P << (Q << R);
 hw.module @RhsPrecedenceParam<P: i4, Q: i4, R: i4>(in %a: i4, in %c: i4,
                                                    out o1: i4, out o2: i4,
-                                                   out o3: i4) {
+                                                   out o3: i4, out o4: i4,
+                                                   out o5: i4, out o6: i4) {
   %0 = hw.param.value i4 = #hw.param.expr.divu<#hw.param.decl.ref<"P">, #hw.param.decl.ref<"Q">>
   %1 = comb.mul %a, %0 : i4
   %2 = hw.param.value i4 = #hw.param.expr.divu<#hw.param.decl.ref<"P">, #hw.param.decl.ref<"Q">>
   %3 = comb.mul %2, %c : i4
   %4 = comb.mul %a, %3 : i4
   %5 = hw.param.value i4 = #hw.param.expr.mul<#hw.param.expr.divu<#hw.param.decl.ref<"P">, #hw.param.decl.ref<"Q">>, #hw.param.expr.divu<#hw.param.decl.ref<"P">, #hw.param.decl.ref<"R">>>
-  hw.output %1, %4, %5 : i4, i4, i4
+  %6 = hw.param.value i4 = #hw.param.decl.ref<"P">
+  %7 = comb.mul %6, %c : i4
+  %8 = comb.mul %a, %7 : i4
+  %9 = hw.param.value i4 = #hw.param.expr.mul<#hw.param.expr.divu<#hw.param.decl.ref<"P">, #hw.param.decl.ref<"Q">>, #hw.param.decl.ref<"R">>
+  %10 = comb.mul %a, %9 : i4
+  %11 = hw.param.value i4 = #hw.param.expr.shl<#hw.param.decl.ref<"P">, #hw.param.expr.shl<#hw.param.decl.ref<"Q">, #hw.param.decl.ref<"R">>>
+  hw.output %1, %4, %5, %8, %10, %11 : i4, i4, i4, i4, i4, i4
 }
 
 

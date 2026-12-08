@@ -2597,10 +2597,21 @@ static bool rhsRegroupsWithParent(Operation *op, Value rhs) {
                  (isa<AddOp>(op) && isa<SubOp>(cur))))
     cur = cur->getOperand(0).getDefiningOp();
   // The first operator on the chain that does not regroup must not print at
-  // the precedence of `op`. Division, modulus and parameter expressions, like
-  // `P / Q`, can share it with `*`.
-  return !(cur && isa<MulOp>(op) &&
-           isa<DivUOp, DivSOp, ModUOp, ModSOp, ParamValueOp>(cur));
+  // the precedence of `op`. Only division and modulus share it with `*`.
+  if (!cur || !isa<MulOp>(op))
+    return true;
+  if (isa<DivUOp, DivSOp, ModUOp, ModSOp>(cur))
+    return false;
+  // A parameter expression like `P / Q * R` has its own left chain.
+  auto param = dyn_cast<ParamValueOp>(cur);
+  if (!param)
+    return true;
+  auto expr = dyn_cast<ParamExprAttr>(param.getValue());
+  while (expr && expr.getOpcode() == PEO::Mul)
+    expr = dyn_cast<ParamExprAttr>(expr.getOperands()[0]);
+  return !expr ||
+         !llvm::is_contained({PEO::DivU, PEO::DivS, PEO::ModU, PEO::ModS},
+                             expr.getOpcode());
 }
 
 SubExprInfo ExprEmitter::emitBinary(Operation *op, VerilogPrecedence prec,
