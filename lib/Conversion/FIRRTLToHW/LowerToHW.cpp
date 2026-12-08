@@ -3868,6 +3868,10 @@ LogicalResult FIRRTLLowering::visitDecl(RegResetOp op) {
   if (!clockVal || !resetSignal || !resetValue)
     return failure();
 
+  // The reset value has the type that an alias names. Cast it to the alias.
+  if (resetValue.getType() != resultType && isa<hw::TypeAliasType>(resultType))
+    resetValue = hw::BitcastOp::create(builder, resultType, resetValue);
+
   // Lower an optional `initial` time-zero value into a `seq.firreg` preset.
   Attribute presetAttr;
   if (auto initial = op.getInitialAttr()) {

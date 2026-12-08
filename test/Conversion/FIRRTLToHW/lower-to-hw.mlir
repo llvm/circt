@@ -1513,6 +1513,18 @@ firrtl.circuit "Simple"   attributes {annotations = [{class =
     // CHECK-NEXT: hw.output %[[B]], %[[V]]
   }
 
+  // A register with reset whose type is a type alias. The reset value is cast
+  // to the alias.
+  // CHECK-LABEL: hw.module @RegResetTypeAlias
+  firrtl.module @RegResetTypeAlias(in %clock: !firrtl.clock, in %reset: !firrtl.uint<1>, in %i: !firrtl.alias<U, uint<8>>, out %o: !firrtl.alias<U, uint<8>>) {
+    %c0 = firrtl.constant 0 : !firrtl.uint<4>
+    %r = firrtl.regreset %clock, %reset, %c0 : !firrtl.clock, !firrtl.uint<1>, !firrtl.uint<4>, !firrtl.alias<U, uint<8>>
+    firrtl.matchingconnect %r, %i : !firrtl.alias<U, uint<8>>
+    firrtl.matchingconnect %o, %r : !firrtl.alias<U, uint<8>>
+    // CHECK:      %[[INIT:.+]] = hw.bitcast %c0_i8 : (i8) -> !hw.typealias<@Simple__TYPESCOPE_::@U, i8>
+    // CHECK-NEXT: %r = seq.firreg %i clock %{{.+}} reset sync %reset, %[[INIT]] : !hw.typealias<@Simple__TYPESCOPE_::@U, i8>
+  }
+
   // CHECK-LABEL: hw.module @aggregateconstant
   firrtl.module @aggregateconstant(out %out : !firrtl.bundle<a: vector<vector<uint<8>, 2>, 2>, b: vector<vector<uint<8>, 2>, 2>>) {
     %0 = firrtl.aggregateconstant [[[0 : ui8, 1: ui8], [2 : ui8, 3: ui8]], [[4: ui8, 5: ui8], [6: ui8, 7:ui8]]] :
