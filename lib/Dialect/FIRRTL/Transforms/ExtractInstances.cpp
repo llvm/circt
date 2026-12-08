@@ -78,7 +78,9 @@ struct ExtractInstancesPass
     : public circt::firrtl::impl::ExtractInstancesBase<ExtractInstancesPass> {
   void runOnOperation() override;
   void collectAnnos();
-  void collectAnno(InstanceOp inst, Annotation anno);
+  void collectAnno(InstanceOp inst, Annotation anno,
+                   FlatSymbolRefAttr pathAboveParent);
+  bool isExtractionDone(InstanceOp inst, const ExtractionInfo &info);
   void extractInstances();
   void groupInstances();
   void createTraceFiles(ClassOp &sifiveMetadata);
@@ -342,45 +344,42 @@ void ExtractInstancesPass::collectAnnos() {
   // Gather the annotations on instances to be extracted.
   auto &nlaTable = getAnalysis<NLATable>();
   circuit.walk([&](InstanceOp inst) {
-    SmallVector<Annotation, 1> instAnnos;
+    // The annotations that apply to `inst`. The second element is set if the
+    // annotation is non-local and its path starts above the parent of `inst`.
+    SmallVector<std::pair<Annotation, FlatSymbolRefAttr>, 1> instAnnos;
     Operation *module = inst.getReferencedModule(*instanceGraph);
+    auto parentName = inst->getParentOfType<FModuleLike>().getModuleNameAttr();
 
-    // Module-level annotations. Dedup makes an annotation non-local when only
-    // some of the modules it merges carry it. Such an annotation applies only
-    // to the instance at the end of its path. Moving that instance extracts it
-    // from every instance of its parent, so reject a path that starts above the
-    // parent.
-    auto it = annotatedModules.find(module);
-    if (it != annotatedModules.end()) {
-      for (auto anno : it->second) {
-        auto nlaName = anno.getMember<FlatSymbolRefAttr>("circt.nonlocal");
-        if (!nlaName) {
-          instAnnos.push_back(anno);
-          continue;
-        }
-        auto nla = nlaTable.getNLA(nlaName.getAttr());
-        auto instSym = inst.getInnerSymAttr();
-        if (!nla || !instSym)
-          continue;
-        auto parentName =
-            inst->getParentOfType<FModuleLike>().getModuleNameAttr();
-        unsigned leafIdx = nla.getNamepath().size() - 2;
-        if (nla.modPart(leafIdx) != parentName ||
-            nla.refPart(leafIdx) != instSym.getSymName())
-          continue;
-        if (leafIdx != 0) {
-          inst.emitError("cannot extract instance `")
-              << inst.getName()
-              << "`: its extraction annotation only applies along the "
-                 "non-local path "
-              << nlaName << ", which starts above module `"
-              << parentName.getValue() << "`";
-          anyFailures = true;
-          continue;
-        }
-        instAnnos.push_back(anno);
+    // Dedup makes an annotation non-local when only some of the modules it
+    // merges carry it. Such an annotation applies only to the instance at the
+    // end of its path. The path of a module annotation ends with the instance
+    // and the module. The path of an instance annotation ends with the parent
+    // module of the instance.
+    auto addIfApplies = [&](Annotation anno, bool onModule) {
+      auto nlaName = anno.getMember<FlatSymbolRefAttr>("circt.nonlocal");
+      if (!nlaName) {
+        instAnnos.push_back({anno, {}});
+        return;
       }
-    }
+      auto nla = nlaTable.getNLA(nlaName.getAttr());
+      if (!nla)
+        return;
+      unsigned leafIdx = nla.getNamepath().size() - (onModule ? 2 : 1);
+      if (nla.modPart(leafIdx) != parentName)
+        return;
+      if (onModule) {
+        auto instSym = inst.getInnerSymAttr();
+        if (!instSym || nla.refPart(leafIdx) != instSym.getSymName())
+          return;
+      }
+      instAnnos.push_back({anno, leafIdx != 0 ? nlaName : FlatSymbolRefAttr()});
+    };
+
+    // Module-level annotations.
+    auto it = annotatedModules.find(module);
+    if (it != annotatedModules.end())
+      for (auto anno : it->second)
+        addIfApplies(anno, /*onModule=*/true);
 
     // Instance-level annotations.
     AnnotationSet::removeAnnotations(inst, [&](Annotation anno) {
@@ -388,7 +387,7 @@ void ExtractInstancesPass::collectAnnos() {
         return false;
       LLVM_DEBUG(llvm::dbgs() << "Annotated instance `" << inst.getName()
                               << "`:\n  " << anno.getDict() << "\n");
-      instAnnos.push_back(anno);
+      addIfApplies(anno, /*onModule=*/false);
       return true;
     });
 
@@ -402,14 +401,14 @@ void ExtractInstancesPass::collectAnnos() {
                << inst.getName() << "`";
       d.attachNote(inst.getLoc()) << "instance has the following annotations, "
                                      "but at most one is allowed:";
-      for (auto anno : instAnnos)
+      for (auto anno : llvm::make_first_range(instAnnos))
         d.attachNote(inst.getLoc()) << anno.getDict();
       anyFailures = true;
       return;
     }
 
     // Process the annotation.
-    collectAnno(inst, instAnnos[0]);
+    collectAnno(inst, instAnnos[0].first, instAnnos[0].second);
   });
 
   // If clock gate extraction is requested, find instances of extmodules which
@@ -490,7 +489,10 @@ void ExtractInstancesPass::collectAnnos() {
 
 /// Process an extraction annotation on an instance into a corresponding
 /// `ExtractionInfo` and a spot on the worklist for later moving things around.
-void ExtractInstancesPass::collectAnno(InstanceOp inst, Annotation anno) {
+/// `pathAboveParent` is the non-local path of the annotation if that path
+/// starts above the parent of the instance.
+void ExtractInstancesPass::collectAnno(InstanceOp inst, Annotation anno,
+                                       FlatSymbolRefAttr pathAboveParent) {
   LLVM_DEBUG(llvm::dbgs() << "Processing instance `" << inst.getName() << "` "
                           << anno.getDict() << "\n");
 
@@ -516,6 +518,19 @@ void ExtractInstancesPass::collectAnno(InstanceOp inst, Annotation anno) {
     info.prefix = prefix;
     info.wrapperModule = (dest ? dest.getValue() : "");
 
+    // Moving the instance would extract it from every instance of its parent,
+    // not only from the one on the path.
+    if (pathAboveParent && !isExtractionDone(inst, info)) {
+      inst.emitError("cannot extract instance `")
+          << inst.getName()
+          << "`: its extraction annotation only applies along the non-local "
+             "path "
+          << pathAboveParent << ", which starts above module `"
+          << inst->getParentOfType<FModuleLike>().getModuleName() << "`";
+      anyFailures = true;
+      return;
+    }
+
     // CAVEAT: If the instance has a wrapper module configured then extraction
     // should stop at the DUT module instead of extracting past the DUT into the
     // surrounding test harness. This is all very ugly and hacky.
@@ -523,6 +538,19 @@ void ExtractInstancesPass::collectAnno(InstanceOp inst, Annotation anno) {
     extractionWorklist.push_back({inst, info});
     return;
   }
+}
+
+/// Return true if `inst` is already where its extraction stops: outside the
+/// design, in the root module, in a layer, or at the DUT when the extracted
+/// instances go into a wrapper module.
+bool ExtractInstancesPass::isExtractionDone(InstanceOp inst,
+                                            const ExtractionInfo &info) {
+  auto parent = inst->getParentOfType<FModuleOp>();
+  bool stopAtDUT = !moveDut && !info.wrapperModule.empty();
+  return inst->getParentOfType<LayerBlockOp>() ||
+         !instanceInfo->anyInstanceInDesign(parent) ||
+         instanceGraph->lookup(parent)->noUses() ||
+         (stopAtDUT && instanceInfo->isDut(parent));
 }
 
 /// Find the location in an NLA that corresponds to a given instance (either by
@@ -587,18 +615,10 @@ void ExtractInstancesPass::extractInstances() {
       prefix = prefixSlot;
     }
 
-    /// Return true if this extraction should stop at the DUT or if it should
-    /// continue beyond it.
-    bool stopAtDUT = !moveDut && !info.wrapperModule.empty();
-
-    // If the instance is already in the right place (outside the DUT, already
-    // in the root module, or has hit a layer), there's nothing left for us to
-    // do.  Otherwise we proceed to bubble it up one level in the hierarchy and
-    // add the resulting instances back to the worklist.
-    if (inst->getParentOfType<LayerBlockOp>() ||
-        !instanceInfo->anyInstanceInDesign(parent) ||
-        instanceGraph->lookup(parent)->noUses() ||
-        (stopAtDUT && instanceInfo->isDut(parent))) {
+    // If the instance is already in the right place, there's nothing left for
+    // us to do.  Otherwise we proceed to bubble it up one level in the
+    // hierarchy and add the resulting instances back to the worklist.
+    if (isExtractionDone(inst, info)) {
       LLVM_DEBUG(llvm::dbgs() << "\nNo need to further move " << inst << "\n");
       extractedInstances.push_back({inst, info});
       continue;

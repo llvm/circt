@@ -965,3 +965,56 @@ firrtl.circuit "ExtractBlackBoxesNonLocal" {
 // CHECK-NOT:     firrtl.instance a
 // CHECK:       firrtl.module @ExtractBlackBoxesNonLocal
 // CHECK:         firrtl.instance a {{.*}}@BB
+// CHECK:       emit.file "BlackBoxes.txt" {
+// CHECK-NEXT:    sv.verbatim "
+// CHECK-SAME{LITERAL}: bb_0 -> {{0}}.a\0A" {symbols = [@DUT]}
+
+// A non-local path that starts above the parent is fine when the instance is
+// not moved. Here one instance is outside the design and one is in a layer.
+
+firrtl.circuit "ExtractBlackBoxesNonLocalNotMoved" {
+  firrtl.layer @A bind {}
+  hw.hierpath private @nla_outside [@ExtractBlackBoxesNonLocalNotMoved::@p1, @P::@sym, @BB]
+  hw.hierpath private @nla_layer [@DUT::@q1, @Q::@sym, @BB]
+  firrtl.extmodule private @BB() attributes {
+    annotations = [
+      {
+        circt.nonlocal = @nla_outside,
+        class = "sifive.enterprise.firrtl.ExtractBlackBoxAnnotation",
+        filename = "BlackBoxes.txt",
+        prefix = "bb"
+      },
+      {
+        circt.nonlocal = @nla_layer,
+        class = "sifive.enterprise.firrtl.ExtractBlackBoxAnnotation",
+        filename = "BlackBoxes.txt",
+        prefix = "bb"
+      }
+    ],
+    defname = "BB"
+  }
+  firrtl.module private @P() {
+    firrtl.instance a sym @sym @BB()
+  }
+  firrtl.module private @Q() {
+    firrtl.layerblock @A {
+      firrtl.instance a sym @sym @BB()
+    }
+  }
+  firrtl.module private @DUT() attributes {annotations = [{class = "sifive.enterprise.firrtl.MarkDUTAnnotation"}]} {
+    firrtl.instance q1 sym @q1 @Q()
+    firrtl.instance q2 @Q()
+  }
+  firrtl.module @ExtractBlackBoxesNonLocalNotMoved() {
+    firrtl.instance dut @DUT()
+    firrtl.instance p1 sym @p1 @P()
+    firrtl.instance p2 @P()
+  }
+}
+
+// CHECK-LABEL: firrtl.circuit "ExtractBlackBoxesNonLocalNotMoved"
+// CHECK:       firrtl.module private @P()
+// CHECK-NEXT:    firrtl.instance a sym @sym @BB()
+// CHECK:       firrtl.module private @Q()
+// CHECK-NEXT:    firrtl.layerblock @A
+// CHECK-NEXT:      firrtl.instance a sym @sym @BB()

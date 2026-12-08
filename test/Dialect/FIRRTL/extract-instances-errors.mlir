@@ -59,3 +59,23 @@ firrtl.circuit "ExtractBlackBoxesNonLocalAbove" {
     firrtl.instance dut @DUT()
   }
 }
+
+// -----
+
+// The same applies to a non-local extraction annotation on an instance. Dedup
+// creates one when only some of the merged parents had the annotation.
+firrtl.circuit "ExtractBlackBoxesNonLocalInstance" {
+  hw.hierpath private @nla [@DUT::@p1, @P]
+  firrtl.extmodule private @BB() attributes {defname = "BB"}
+  firrtl.module private @P() {
+    // expected-error @below {{cannot extract instance `bb`: its extraction annotation only applies along the non-local path @nla, which starts above module `P`}}
+    firrtl.instance bb {annotations = [{circt.nonlocal = @nla, class = "sifive.enterprise.firrtl.ExtractBlackBoxAnnotation", filename = "BlackBoxes.txt", prefix = "bb"}]} @BB()
+  }
+  firrtl.module private @DUT() attributes {annotations = [{class = "sifive.enterprise.firrtl.MarkDUTAnnotation"}]} {
+    firrtl.instance p1 sym @p1 @P()
+    firrtl.instance p2 @P()
+  }
+  firrtl.module @ExtractBlackBoxesNonLocalInstance() {
+    firrtl.instance dut @DUT()
+  }
+}
