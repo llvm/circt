@@ -36,29 +36,6 @@ using namespace verif;
 //===----------------------------------------------------------------------===//
 
 namespace {
-struct PrintOpConversionPattern : public OpConversionPattern<PrintOp> {
-  using OpConversionPattern<PrintOp>::OpConversionPattern;
-
-  LogicalResult
-  matchAndRewrite(PrintOp op, OpAdaptor operands,
-                  ConversionPatternRewriter &rewriter) const override {
-
-    // Printf's will be emitted to stdout (32'h8000_0001 in IEEE Std 1800-2012).
-    Value fdStdout =
-        hw::ConstantOp::create(rewriter, op.getLoc(), APInt(32, 0x80000001));
-
-    auto fstrOp =
-        dyn_cast_or_null<FormatVerilogStringOp>(op.getString().getDefiningOp());
-    if (!fstrOp)
-      return op->emitOpError() << "expected FormatVerilogStringOp as the "
-                                  "source of the formatted string";
-
-    rewriter.replaceOpWithNewOp<sv::FWriteOp>(
-        op, fdStdout, fstrOp.getFormatString(), fstrOp.getSubstitutions());
-    return success();
-  }
-};
-
 struct HasBeenResetConversion : public OpConversionPattern<HasBeenResetOp> {
   using OpConversionPattern<HasBeenResetOp>::OpConversionPattern;
 
@@ -219,12 +196,12 @@ void VerifToSVPass::runOnOperation() {
   ConversionTarget target(context);
   RewritePatternSet patterns(&context);
 
-  target.addIllegalOp<PrintOp, HasBeenResetOp, verif::AssertOp, verif::AssumeOp,
+  target.addIllegalOp<HasBeenResetOp, verif::AssertOp, verif::AssumeOp,
                       verif::CoverOp, ClockedAssertOp, ClockedAssumeOp,
                       ClockedCoverOp>();
   target.addLegalDialect<sv::SVDialect, hw::HWDialect, comb::CombDialect>();
   patterns.add<
-      PrintOpConversionPattern, HasBeenResetConversion,
+      HasBeenResetConversion,
       VerifAssertLikeConversion<verif::AssertOp, AssertPropertyOp>,
       VerifAssertLikeConversion<verif::AssumeOp, AssumePropertyOp>,
       VerifAssertLikeConversion<verif::CoverOp, CoverPropertyOp>,
