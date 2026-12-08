@@ -20,6 +20,7 @@ include "circt/Dialect/SystemC/SystemCOpInterfaces.td"
 
 def SystemCDialect : Dialect {
   let useDefaultOperationRegistration = 1;
+  let hasInitializer = 1;
   let name = "systemc";
   let cppNamespace = "::circt::systemc";
 
