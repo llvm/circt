@@ -6290,7 +6290,7 @@ static AssignTy getSingleAssignAndCheckUsers(Operation *op) {
           return false;
 
         if (auto assign = dyn_cast<AssignTy>(user)) {
-          if (singleAssign)
+          if (singleAssign || assign->getBlock() != op->getBlock())
             return false;
           singleAssign = assign;
           return true;
