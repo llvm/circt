@@ -391,7 +391,7 @@ sv.macro.def @MACRO "{{0}}" ([@Nonexistent])
 
 hw.module @ConcatStrNoOperands(out o: i1) {
   // expected-error @+1 {{sv.concat_str requires at least one operand}}
-  %cat = sv.concat_str () : !hw.string
-  %0 = sv.system "test$plusargs"(%cat) : (!hw.string) -> i1
+  %cat = sv.concat_str () : !sv.string
+  %0 = sv.system "test$plusargs"(%cat) : (!sv.string) -> i1
   hw.output %0 : i1
 }

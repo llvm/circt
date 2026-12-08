@@ -51,15 +51,11 @@ func.func @netTypeAlias(%arg0: !sv.net<!hw.typealias<@types::@word, !hw.uarray<8
 
 }
 
-// CHECK-LABEL: func @varString(%arg0: !sv.var<!hw.string>)
-func.func @varString(%arg0: !sv.var<!hw.string>) {
+// CHECK-LABEL: func @varString(%arg0: !sv.var<!sv.string>)
+func.func @varString(%arg0: !sv.var<!sv.string>) {
   return 
 }
 
-// CHECK-LABEL: func @varSVString(%arg0: !sv.var<!sv.string>)
-func.func @varSVString(%arg0: !sv.var<!sv.string>) {
-  return
-}
 
 // CHECK-LABEL: func @varUnpackedArray(%arg0: !sv.var<!hw.uarray<4xi32>>)
 func.func @varUnpackedArray(%arg0: !sv.var<!hw.uarray<4xi32>>) {

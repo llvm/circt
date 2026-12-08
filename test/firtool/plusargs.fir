@@ -17,7 +17,7 @@ circuit PlusArgTest:
     ; CHECK:      [[FORMAT_FOO:%.+]] = sv.constantStr "foo"
     ; CHECK-NEXT: [[FOUND_FOO_REG:%.+]] = sv.var : !sv.var<i1>
     ; CHECK-NEXT: sv.initial {
-    ; CHECK-NEXT:   [[FOUND_FOO_VAL:%.+]] = sv.system "test$plusargs"([[FORMAT_FOO]]) : (!hw.string) -> i1
+    ; CHECK-NEXT:   [[FOUND_FOO_VAL:%.+]] = sv.system "test$plusargs"([[FORMAT_FOO]]) : (!sv.string) -> i1
     ; CHECK-NEXT:   sv.bpassign [[FOUND_FOO_REG]], [[FOUND_FOO_VAL]] : !sv.var<i1>, i1
     ; CHECK-NEXT: }
     ; CHECK-NEXT: [[FOUND_FOO:%.+]] = sv.read_inout [[FOUND_FOO_REG]] : !sv.var<i1>
@@ -33,7 +33,7 @@ circuit PlusArgTest:
     ; CHECK-NEXT:   [[VALUE_REG:%.*]] = sv.var : !sv.var<i32>
     ; CHECK-NEXT:   sv.initial {
     ; CHECK-NEXT:     [[FORMAT_BAR:%.+]] = sv.constantStr "foo=%d"
-    ; CHECK-NEXT:     [[PLUSARG_FOUND:%.+]] = sv.system "value$plusargs"([[FORMAT_BAR]], [[VALUE_REG]]) : (!hw.string, !sv.var<i32>) -> i32
+    ; CHECK-NEXT:     [[PLUSARG_FOUND:%.+]] = sv.system "value$plusargs"([[FORMAT_BAR]], [[VALUE_REG]]) : (!sv.string, !sv.var<i32>) -> i32
     ; CHECK-NEXT:     sv.bpassign [[FOUND_REG]], [[PLUSARG_FOUND]]
     ; CHECK-NEXT:   }
     ; CHECK-NEXT:   [[FOUND_READ:%.*]] = sv.read_inout [[FOUND_REG]] : !sv.var<i32>
