@@ -13,13 +13,28 @@ circuit Foo:
   domain ClockDomain:
     name: String
     source: Option<AnyRef>
+    clockGates: Registry<Path>
     relationship: String
+
+  module ClockGate:
+    input A: Domain of ClockDomain
+    registry_insert A.clockGates, path("OMInstanceTarget:~Foo|ClockGate")
+
+  module Child:
+    input A: Domain of ClockDomain
+    inst gate of ClockGate
+    domain_define gate.A = A
 
   public module Foo:
     input A: Domain of ClockDomain
     input B: Domain of ClockDomain
     input a: UInt<1> domains [A]
     input b: UInt<1> domains [B]
+
+    inst gate of ClockGate
+    domain_define gate.A = A
+    inst child of Child
+    domain_define child.A = A
 
     wire w: Domain of ClockDomain
     wire ref: AnyRef
@@ -44,6 +59,18 @@ circuit Foo:
 ; CHECK-NEXT:           "relationship": "sync"
 ; CHECK-NEXT:         }
 ; CHECK-NEXT:       ]
+; CHECK-NEXT:     }
+; CHECK-NEXT:   ],
+; CHECK-NEXT:   "clock_gates": [
+; CHECK-NEXT:     {
+; CHECK-NEXT:       "path_pattern": "\\.gate$",
+; CHECK-NEXT:       "clock": "A",
+; CHECK-NEXT:       "enforce_numbering": false
+; CHECK-NEXT:     },
+; CHECK-NEXT:     {
+; CHECK-NEXT:       "path_pattern": "\\.child\\.gate$",
+; CHECK-NEXT:       "clock": "A",
+; CHECK-NEXT:       "enforce_numbering": false
 ; CHECK-NEXT:     }
 ; CHECK-NEXT:   ],
 ; CHECK-NEXT:   "static_ports": [],
@@ -77,9 +104,11 @@ circuit Wrapper:
   extclass ClockDomain:
     input name_in: String
     input source_in: Option<AnyRef>
+    input clockGates_in: Registry<Path>
     input relationship_in: String
     output name_out: String
     output source_out: Option<AnyRef>
+    output clockGates_out: Registry<Path>
     output relationship_out: String
 
   extclass ClockDomain_out:
@@ -100,14 +129,18 @@ circuit Wrapper:
     output A_out: Inst<ClockDomain_out>
     output B_out: Inst<ClockDomain_out>
 
+    registry gatesA: Registry<Path>
+    registry gatesB: Registry<Path>
     object a of ClockDomain
     propassign a.name_in, String("A")
     propassign a.source_in, Option<AnyRef>()
+    propassign a.clockGates_in, gatesA
     propassign a.relationship_in, String("synchronous")
 
     object b of ClockDomain
     propassign b.name_in, String("B")
     propassign b.source_in, Option<AnyRef>(option_get_or_else(alternate_source, a))
+    propassign b.clockGates_in, gatesB
     propassign b.relationship_in, relationship
 
     object foo of Foo_Class
@@ -138,9 +171,11 @@ circuit Wrapper:
   public module BadSourceWrapper:
     output A_out: Inst<ClockDomain_out>
     output B_out: Inst<ClockDomain_out>
+    registry gates: Registry<Path>
     object duplicate of ClockDomain
     propassign duplicate.name_in, String("A")
     propassign duplicate.source_in, Option<AnyRef>()
+    propassign duplicate.clockGates_in, gates
     propassign duplicate.relationship_in, String("synchronous")
     object config of ConfigureFoo
     propassign config.relationship, String("synchronous")

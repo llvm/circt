@@ -14,6 +14,7 @@
 #include "llvm/ADT/EquivalenceClasses.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/Regex.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include "Handler.h"
@@ -64,6 +65,7 @@ struct Relationship {
 struct Clock {
   StringAttr namePattern;
   SmallVector<Relationship> relationships;
+  SmallVector<std::string> clockGates;
 };
 
 struct SynchronousData {
@@ -203,6 +205,42 @@ getAssociationRef(om::evaluator::EvaluatorValue *association) {
   return path->getRef();
 }
 
+/// Collect instance path patterns from the optional clockGates field.
+static LogicalResult collectClockGates(om::evaluator::ObjectValue *domain,
+                                       SmallVectorImpl<std::string> &gates) {
+  auto value = domain->getFields().lookup(
+      StringAttr::get(domain->getContext(), "clockGates_out"));
+  if (!value)
+    return success();
+
+  auto *list = dyn_cast<om::evaluator::ListValue>(value.get());
+  if (!list || list->isUnknown() ||
+      !isa<om::FrozenPathType>(list->getListType().getElementType()))
+    return emitError(domain->getLoc(),
+                     "expected a known clockGates list of paths");
+
+  for (const auto &element : list->getElements()) {
+    auto *path = dyn_cast<om::evaluator::PathValue>(element.get());
+    auto kind = path ? path->getTargetKind() : om::TargetKindAttr{};
+    if (!kind || path->isUnknown() ||
+        (kind.getValue() != om::TargetKind::Instance &&
+         kind.getValue() != om::TargetKind::MemberInstance) ||
+        path->getPath().getPath().empty())
+      return emitError(element->getLoc(),
+                       "expected clock gate path to target an instance");
+
+    // Match the instance path as a suffix, without the DUT module name.
+    std::string pattern;
+    for (auto elem : path->getPath()) {
+      pattern += "\\.";
+      pattern += Regex::escape(elem.instance.getValue());
+    }
+    pattern += '$';
+    gates.push_back(std::move(pattern));
+  }
+  return success();
+}
+
 /// A handler that generates Clock Spec JSON output from Clock Domain
 /// information.  This is an internal format that is an input to further tooling
 /// that generates Synopsys Design Constraint (SDC) files.
@@ -300,8 +338,10 @@ public:
 
       // Otherwise, this is a normal clock association.  Add the clock and
       // populate the associations.
-      clocks.push_back({/*namePattern=*/name,
-                        /*relationships=*/{}});
+      Clock clock{name, {}, {}};
+      if (mlir::failed(collectClockGates(objectValue, clock.clockGates)))
+        return failure();
+      clocks.push_back(std::move(clock));
 
       for (auto &association : associations) {
         if (auto ref = getAssociationRef(association.get()))
@@ -344,6 +384,15 @@ public:
             });
           });
         }
+      });
+      json.attributeArray("clock_gates", [&] {
+        for (auto &clock : clocks)
+          for (auto &path : clock.clockGates)
+            json.object([&] {
+              json.attribute("path_pattern", path);
+              json.attribute("clock", clock.namePattern.getValue());
+              json.attribute("enforce_numbering", false);
+            });
       });
       json.attributeArray("static_ports", [&] {
         for (auto port : staticPorts)

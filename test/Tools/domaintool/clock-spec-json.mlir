@@ -157,6 +157,11 @@ om.class @Rational_Class(
 // RATIONAL-NEXT:    }
 // RATIONAL-NEXT:  ],
 //
+// DEFAULT-NEXT:   "clock_gates": [],
+// ASYNC-NEXT:     "clock_gates": [],
+// STATIC-NEXT:    "clock_gates": [],
+// RATIONAL-NEXT:  "clock_gates": [],
+//
 // DEFAULT-NEXT:   "static_ports": [],
 // ASYNC-NEXT:     "static_ports": [],
 // STATIC-NEXT:    "static_ports": [
