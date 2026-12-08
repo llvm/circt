@@ -59,4 +59,21 @@ firrtl.circuit "TopLevel" {
   // PRESERVE_NONE:   @ScalarizedModule3(in %port_field: !firrtl.uint<1>)
   firrtl.module @ScalarizedModule3(in %port: !firrtl.bundle<field: uint<1>>)
     attributes {convention = #firrtl<convention scalarized>} {}
+
+  // Aggregates with a type alias of a ground type. The alias has a known width,
+  // so the aggregate is kept like any other.
+
+  // PRESERVE_ALL:    @InternalModule4(in %port: !firrtl.bundle<field: alias<U, uint<1>>>)
+  // PRESERVE_VEC:    @InternalModule4(in %port_field: !firrtl.alias<U, uint<1>>)
+  // PRESERVE_1D_VEC: @InternalModule4(in %port_field: !firrtl.alias<U, uint<1>>)
+  // PRESERVE_NONE:   @InternalModule4(in %port_field: !firrtl.alias<U, uint<1>>)
+  firrtl.module @InternalModule4(in %port: !firrtl.bundle<field: alias<U, uint<1>>>)
+    attributes {convention = #firrtl<convention internal>} {}
+
+  // PRESERVE_ALL:    @InternalModule5(in %port: !firrtl.vector<alias<U, uint<1>>, 2>)
+  // PRESERVE_VEC:    @InternalModule5(in %port: !firrtl.vector<alias<U, uint<1>>, 2>)
+  // PRESERVE_1D_VEC: @InternalModule5(in %port: !firrtl.vector<alias<U, uint<1>>, 2>)
+  // PRESERVE_NONE:   @InternalModule5(in %port_0: !firrtl.alias<U, uint<1>>, in %port_1: !firrtl.alias<U, uint<1>>)
+  firrtl.module @InternalModule5(in %port: !firrtl.vector<alias<U, uint<1>>, 2>)
+    attributes {convention = #firrtl<convention internal>} {}
 }
