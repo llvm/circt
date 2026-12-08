@@ -1117,12 +1117,15 @@ void Promoter::findPromotableSlots() {
     if (!isPromotableSlotType(getStoredType(slotVal)))
       continue;
 
-    // Check if promoting this slot would fold in a projection whose parent
-    // value is captured across a wait boundary. Capturing rewrites uses of
-    // the parent value beyond the wait to a new block argument, which would
-    // sever the operand(0) chain the projection stacks are built from.
-    if (llvm::any_of(node->foldedProjections, [&](Operation *proj) {
-          return liveOutWait.contains(proj->getOperand(0));
+    // Check if promoting this slot would capture the slot itself, a folded
+    // projection, or a folded projection's parent across a wait boundary.
+    // Capturing rewrites post-wait uses of those reference values to new block
+    // arguments, which either hides post-wait accesses from `promotable` or
+    // severs the `operand(0)` chain from which projection stacks are built.
+    if (liveOutWait.contains(slotVal) ||
+        llvm::any_of(node->foldedProjections, [&](Operation *proj) {
+          return liveOutWait.contains(proj->getOperand(0)) ||
+                 liveOutWait.contains(proj->getResult(0));
         }))
       continue;
 
