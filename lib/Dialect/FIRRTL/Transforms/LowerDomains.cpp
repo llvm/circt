@@ -923,7 +923,7 @@ LogicalResult LowerCircuit::lowerDomain(DomainOp op) {
   connectPairWise(classIn);
   connectPairWise(classOut);
 
-  // Mark `link_onceodr` to link same domains in separate artifacts.
+  // Mark `linkonce_odr` to link same domains in separate artifacts.
   classIn.setLinkonceOdr(true);
   classOut.setLinkonceOdr(true);
 
