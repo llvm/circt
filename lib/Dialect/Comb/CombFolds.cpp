@@ -19,6 +19,7 @@
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/KnownBits.h"
+#include <optional>
 
 using namespace mlir;
 using namespace circt;
@@ -540,6 +541,18 @@ OpFoldResult ExtractOp::fold(FoldAdaptor adaptor) {
   return {};
 }
 
+// Returns true when every operand of `concat` has a bit width of 1. Comparing
+// total bit width against the operand count alone is insufficient because `i0`
+// operands can balance wider operands (for example, `comb.concat %a, %z : i2,
+// i0`).
+static bool areAllOperandsOneBit(ConcatOp concat) {
+  Operation::operand_range inputs = concat.getInputs();
+  return concat.getType().getIntOrFloatBitWidth() == inputs.size() &&
+         llvm::all_of(inputs, [](Value v) {
+           return v.getType().getIntOrFloatBitWidth() == 1;
+         });
+}
+
 // Transforms extract(lo, cat(a, b, c, d, e)) into
 // cat(extract(lo1, b), c, extract(lo2, d)).
 // innerCat must be the argument of the provided ExtractOp.
@@ -548,18 +561,34 @@ OpFoldResult ExtractOp::fold(FoldAdaptor adaptor) {
 // of the first relevant concat operand instead of the default O(N) linear scan.
 // The array must contain cumulative bit widths in LSB-first (reversed) order:
 //   prefixWidths[i] = sum of bitwidths of concat operands [N-1, N-2, ..., N-i]
-static LogicalResult
-extractConcatToConcatExtract(ExtractOp op, ConcatOp innerCat,
-                             PatternRewriter &rewriter,
-                             ArrayRef<size_t> prefixWidths = {}) {
-  auto concatInputs = innerCat.getInputs();
+static LogicalResult extractConcatToConcatExtract(
+    ExtractOp op, ConcatOp innerCat, PatternRewriter &rewriter,
+    ArrayRef<size_t> prefixWidths = {},
+    std::optional<bool> allOperandsOneBit = std::nullopt) {
+  PatternRewriter::InsertionGuard guard(rewriter);
+  rewriter.setInsertionPoint(op);
+
+  size_t widthRemaining = op.getType().getIntOrFloatBitWidth();
+  if (widthRemaining == 0) {
+    replaceOpWithNewOpAndCopyNamehint<hw::ConstantOp>(rewriter, op,
+                                                      APInt::getZero(0));
+    return success();
+  }
+
+  Operation::operand_range concatInputs = innerCat.getInputs();
   size_t numOperands = concatInputs.size();
   size_t lowBit = op.getLowBit();
+  bool allOneBit =
+      allOperandsOneBit ? *allOperandsOneBit : areAllOperandsOneBit(innerCat);
 
   // Find the first operand (in LSB-first order) that contains lowBit.
   size_t firstIdx;
   size_t beginOfFirst;
-  if (!prefixWidths.empty()) {
+  if (allOneBit) {
+    // O(1) fast path when all concat operands are single-bit (i1).
+    firstIdx = lowBit;
+    beginOfFirst = lowBit;
+  } else if (!prefixWidths.empty()) {
     // O(log N) binary search path.
     const auto *it = llvm::upper_bound(prefixWidths, lowBit);
     assert(it != prefixWidths.end());
@@ -581,7 +610,6 @@ extractConcatToConcatExtract(ExtractOp op, ConcatOp innerCat,
   }
 
   SmallVector<Value> reverseConcatArgs;
-  size_t widthRemaining = op.getType().getIntOrFloatBitWidth();
   size_t extractLo = lowBit - beginOfFirst;
 
   // Walk forward from firstIdx in LSB-first order, building
@@ -590,6 +618,8 @@ extractConcatToConcatExtract(ExtractOp op, ConcatOp innerCat,
   for (size_t i = firstIdx; widthRemaining != 0 && i < numOperands; ++i) {
     Value concatArg = concatInputs[numOperands - 1 - i];
     size_t operandWidth = concatArg.getType().getIntOrFloatBitWidth();
+    if (operandWidth == 0)
+      continue;
     size_t widthToConsume = std::min(widthRemaining, operandWidth - extractLo);
 
     if (widthToConsume == operandWidth && extractLo == 0) {
@@ -612,6 +642,41 @@ extractConcatToConcatExtract(ExtractOp op, ConcatOp innerCat,
         rewriter, op, SmallVector<Value>(llvm::reverse(reverseConcatArgs)));
   }
   return success();
+}
+
+// Batch-rewrite all `comb.extract` users of `concat` when there are enough
+// extract users to amortize prefix-width computation (or take the O(1) fast
+// path when all concat operands are 1-bit).
+static bool batchExtractConcatUsers(ConcatOp concat,
+                                    PatternRewriter &rewriter) {
+  constexpr size_t kBatchExtractThreshold = 16;
+  SmallVector<ExtractOp, 8> extractUsers;
+  for (Operation *user : concat->getUsers()) {
+    auto extract = dyn_cast<ExtractOp>(user);
+    if (extract && !isOpTriviallyRecursive(extract) &&
+        extract.getType() != concat.getType())
+      extractUsers.push_back(extract);
+  }
+  if (extractUsers.size() < kBatchExtractThreshold)
+    return false;
+
+  bool allOneBit = areAllOperandsOneBit(concat);
+  SmallVector<size_t> prefixWidths;
+  if (!allOneBit) {
+    Operation::operand_range concatInputs = concat.getInputs();
+    prefixWidths.resize_for_overwrite(concatInputs.size());
+    size_t cumWidth = 0;
+    for (auto [i, input] : llvm::enumerate(llvm::reverse(concatInputs))) {
+      cumWidth += input.getType().getIntOrFloatBitWidth();
+      prefixWidths[i] = cumWidth;
+    }
+  }
+
+  bool anyChanged = false;
+  for (ExtractOp extract : extractUsers)
+    anyChanged |= succeeded(extractConcatToConcatExtract(
+        extract, concat, rewriter, prefixWidths, allOneBit));
+  return anyChanged;
 }
 
 // Transforms extract(lo, replicate(a, N)) into replicate(a, N-c).
@@ -713,8 +778,13 @@ LogicalResult ExtractOp::canonicalize(ExtractOp op, PatternRewriter &rewriter) {
   }
 
   // extract(lo, cat(a, b, c, d, e)) = cat(extract(lo1, b), c, extract(lo2, d))
-  if (auto innerCat = dyn_cast_or_null<ConcatOp>(inputOp))
+  if (auto innerCat = dyn_cast_or_null<ConcatOp>(inputOp);
+      innerCat && op.getType() != innerCat.getType()) {
+    if (innerCat.getNumOperands() >= 16 && !innerCat->hasOneUse() &&
+        batchExtractConcatUsers(innerCat, rewriter))
+      return success();
     return extractConcatToConcatExtract(op, innerCat, rewriter);
+  }
 
   // extract(lo, replicate(a))
   if (auto replicate = dyn_cast_or_null<ReplicateOp>(inputOp))
@@ -2111,38 +2181,9 @@ LogicalResult ConcatOp::canonicalize(ConcatOp op, PatternRewriter &rewriter) {
   //    concat below and the extract users will be re-enqueued naturally)
   //  - there are enough extract users to justify batching (for small counts,
   //    the per-ExtractOp canonicalization is fine and preserves output order)
-  constexpr size_t kBatchExtractThreshold = 16;
   bool anyExtractsResolved = false;
-  if (!anyOperandChanged && processedOperands.size() > 1) {
-    SmallVector<ExtractOp, 8> extractUsers;
-    for (auto *user : op->getUsers()) {
-      if (auto extract = dyn_cast<ExtractOp>(user))
-        extractUsers.push_back(extract);
-    }
-
-    if (extractUsers.size() >= kBatchExtractThreshold) {
-      // Build prefix-sum of bit widths in LSB-first (reversed) order.
-      auto concatInputs = op.getInputs();
-      size_t numConcatOperands = concatInputs.size();
-      SmallVector<size_t> prefixWidths(numConcatOperands);
-      size_t cumWidth = 0;
-      for (size_t i = 0; i < numConcatOperands; ++i) {
-        // Note: we can just query bitwidth here as is as the ExtractOp above's
-        // type constraints means this is valid in valid IR.
-        cumWidth += concatInputs[numConcatOperands - 1 - i]
-                        .getType()
-                        .getIntOrFloatBitWidth();
-        prefixWidths[i] = cumWidth;
-      }
-
-      // Resolve each extract user.
-      for (auto extract : extractUsers) {
-        if (succeeded(extractConcatToConcatExtract(extract, op, rewriter,
-                                                   prefixWidths)))
-          anyExtractsResolved = true;
-      }
-    }
-  }
+  if (!anyOperandChanged && processedOperands.size() > 1)
+    anyExtractsResolved = batchExtractConcatUsers(op, rewriter);
 
   if (processedOperands.size() == 1) {
     // If the operands were all the same, we'll reach here with a single

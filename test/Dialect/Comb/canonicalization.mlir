@@ -2567,3 +2567,172 @@ hw.module @narrowShlSingleBitExtractToICmp(in %s: i4, out o: i1) {
   %res = comb.extract %shl from 0 : (i8) -> i1
   hw.output %res : i1
 }
+
+// CHECK-LABEL: hw.module @multiUseWideConcatExtracts(
+// CHECK-NOT: comb.concat
+// CHECK-NOT: comb.extract
+// CHECK: hw.output %x0, %x1, %x2, %x3, %x4, %x5, %x6, %x7, %x8, %x9, %x10, %x11, %x12, %x13, %x14, %x15
+hw.module @multiUseWideConcatExtracts(
+    in %x0: i2, in %x1: i2, in %x2: i2, in %x3: i2,
+    in %x4: i2, in %x5: i2, in %x6: i2, in %x7: i2,
+    in %x8: i2, in %x9: i2, in %x10: i2, in %x11: i2,
+    in %x12: i2, in %x13: i2, in %x14: i2, in %x15: i2,
+    out o0: i2, out o1: i2, out o2: i2, out o3: i2,
+    out o4: i2, out o5: i2, out o6: i2, out o7: i2,
+    out o8: i2, out o9: i2, out o10: i2, out o11: i2,
+    out o12: i2, out o13: i2, out o14: i2, out o15: i2) {
+  %cat = comb.concat %x15, %x14, %x13, %x12, %x11, %x10, %x9, %x8, %x7, %x6, %x5, %x4, %x3, %x2, %x1, %x0 : i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2
+  %e0 = comb.extract %cat from 0 : (i32) -> i2
+  %e1 = comb.extract %cat from 2 : (i32) -> i2
+  %e2 = comb.extract %cat from 4 : (i32) -> i2
+  %e3 = comb.extract %cat from 6 : (i32) -> i2
+  %e4 = comb.extract %cat from 8 : (i32) -> i2
+  %e5 = comb.extract %cat from 10 : (i32) -> i2
+  %e6 = comb.extract %cat from 12 : (i32) -> i2
+  %e7 = comb.extract %cat from 14 : (i32) -> i2
+  %e8 = comb.extract %cat from 16 : (i32) -> i2
+  %e9 = comb.extract %cat from 18 : (i32) -> i2
+  %e10 = comb.extract %cat from 20 : (i32) -> i2
+  %e11 = comb.extract %cat from 22 : (i32) -> i2
+  %e12 = comb.extract %cat from 24 : (i32) -> i2
+  %e13 = comb.extract %cat from 26 : (i32) -> i2
+  %e14 = comb.extract %cat from 28 : (i32) -> i2
+  %e15 = comb.extract %cat from 30 : (i32) -> i2
+  hw.output %e0, %e1, %e2, %e3, %e4, %e5, %e6, %e7, %e8, %e9, %e10, %e11, %e12, %e13, %e14, %e15 : i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2
+}
+
+// CHECK-LABEL: hw.module @multiUseWideConcatExtractsAllOneBit(
+// CHECK-NOT: comb.concat
+// CHECK-NOT: comb.extract
+// CHECK: hw.output %x0, %x1, %x2, %x3, %x4, %x5, %x6, %x7, %x8, %x9, %x10, %x11, %x12, %x13, %x14, %x15
+hw.module @multiUseWideConcatExtractsAllOneBit(
+    in %x0: i1, in %x1: i1, in %x2: i1, in %x3: i1,
+    in %x4: i1, in %x5: i1, in %x6: i1, in %x7: i1,
+    in %x8: i1, in %x9: i1, in %x10: i1, in %x11: i1,
+    in %x12: i1, in %x13: i1, in %x14: i1, in %x15: i1,
+    out o0: i1, out o1: i1, out o2: i1, out o3: i1,
+    out o4: i1, out o5: i1, out o6: i1, out o7: i1,
+    out o8: i1, out o9: i1, out o10: i1, out o11: i1,
+    out o12: i1, out o13: i1, out o14: i1, out o15: i1) {
+  %cat = comb.concat %x15, %x14, %x13, %x12, %x11, %x10, %x9, %x8, %x7, %x6, %x5, %x4, %x3, %x2, %x1, %x0 : i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1
+  %e0 = comb.extract %cat from 0 : (i16) -> i1
+  %e1 = comb.extract %cat from 1 : (i16) -> i1
+  %e2 = comb.extract %cat from 2 : (i16) -> i1
+  %e3 = comb.extract %cat from 3 : (i16) -> i1
+  %e4 = comb.extract %cat from 4 : (i16) -> i1
+  %e5 = comb.extract %cat from 5 : (i16) -> i1
+  %e6 = comb.extract %cat from 6 : (i16) -> i1
+  %e7 = comb.extract %cat from 7 : (i16) -> i1
+  %e8 = comb.extract %cat from 8 : (i16) -> i1
+  %e9 = comb.extract %cat from 9 : (i16) -> i1
+  %e10 = comb.extract %cat from 10 : (i16) -> i1
+  %e11 = comb.extract %cat from 11 : (i16) -> i1
+  %e12 = comb.extract %cat from 12 : (i16) -> i1
+  %e13 = comb.extract %cat from 13 : (i16) -> i1
+  %e14 = comb.extract %cat from 14 : (i16) -> i1
+  %e15 = comb.extract %cat from 15 : (i16) -> i1
+  hw.output %e0, %e1, %e2, %e3, %e4, %e5, %e6, %e7, %e8, %e9, %e10, %e11, %e12, %e13, %e14, %e15 : i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1
+}
+
+// CHECK-LABEL: hw.module @extractConcatWithZeroWidthOperands(
+// CHECK-NEXT: %[[ZERO:.+]] = hw.constant 0 : i0
+// CHECK-NEXT: %[[E0:.+]] = comb.extract %a from 0 : (i2) -> i1
+// CHECK-NEXT: %[[E1:.+]] = comb.extract %a from 1 : (i2) -> i1
+// CHECK-NEXT: %[[E2:.+]] = comb.extract %a from 0 : (i2) -> i1
+// CHECK-NEXT: %[[B1:.+]] = comb.extract %b from 1 : (i2) -> i1
+// CHECK-NEXT: %[[A0:.+]] = comb.extract %a from 0 : (i2) -> i1
+// CHECK-NEXT: %[[SPAN:.+]] = comb.concat %[[A0]], %[[B1]] : i1, i1
+// CHECK-NEXT: hw.output %[[E0]], %[[E1]], %[[E2]], %[[SPAN]], %[[ZERO]] : i1, i1, i1, i2, i0
+hw.module @extractConcatWithZeroWidthOperands(
+    in %a: i2, in %b: i2, in %z: i0,
+    out o0: i1, out o1: i1, out o2: i1, out o3: i2, out o4: i0) {
+  %cat_lsb_i0 = comb.concat %a, %z : i2, i0
+  %e0 = comb.extract %cat_lsb_i0 from 0 : (i2) -> i1
+  %e1 = comb.extract %cat_lsb_i0 from 1 : (i2) -> i1
+
+  %cat_msb_i0 = comb.concat %z, %a : i0, i2
+  %e2 = comb.extract %cat_msb_i0 from 0 : (i2) -> i1
+
+  %cat_mid_i0 = comb.concat %a, %z, %b : i2, i0, i2
+  %e3 = comb.extract %cat_mid_i0 from 1 : (i4) -> i2
+
+  %e4 = comb.extract %cat_lsb_i0 from 2 : (i2) -> i0
+  hw.output %e0, %e1, %e2, %e3, %e4 : i1, i1, i1, i2, i0
+}
+
+// CHECK-LABEL: hw.module @multiUseWideConcatExtractsWithZeroWidth(
+// CHECK-NOT: comb.concat
+// CHECK-DAG: %[[X0_0:.+]] = comb.extract %x0 from 0 : (i2) -> i1
+// CHECK-DAG: %[[X0_1:.+]] = comb.extract %x0 from 1 : (i2) -> i1
+// CHECK-DAG: %[[X7_0:.+]] = comb.extract %x7 from 0 : (i2) -> i1
+// CHECK-DAG: %[[X7_1:.+]] = comb.extract %x7 from 1 : (i2) -> i1
+// CHECK: hw.output %[[X0_0]], %[[X0_1]], {{.+}}, %[[X7_0]], %[[X7_1]] :
+hw.module @multiUseWideConcatExtractsWithZeroWidth(
+    in %x0: i2, in %x1: i2, in %x2: i2, in %x3: i2,
+    in %x4: i2, in %x5: i2, in %x6: i2, in %x7: i2,
+    in %z: i0,
+    out o0: i1, out o1: i1, out o2: i1, out o3: i1,
+    out o4: i1, out o5: i1, out o6: i1, out o7: i1,
+    out o8: i1, out o9: i1, out o10: i1, out o11: i1,
+    out o12: i1, out o13: i1, out o14: i1, out o15: i1) {
+  %cat = comb.concat %x7, %z, %x6, %z, %x5, %z, %x4, %z, %x3, %z, %x2, %z, %x1, %z, %x0, %z : i2, i0, i2, i0, i2, i0, i2, i0, i2, i0, i2, i0, i2, i0, i2, i0
+  %e0 = comb.extract %cat from 0 : (i16) -> i1
+  %e1 = comb.extract %cat from 1 : (i16) -> i1
+  %e2 = comb.extract %cat from 2 : (i16) -> i1
+  %e3 = comb.extract %cat from 3 : (i16) -> i1
+  %e4 = comb.extract %cat from 4 : (i16) -> i1
+  %e5 = comb.extract %cat from 5 : (i16) -> i1
+  %e6 = comb.extract %cat from 6 : (i16) -> i1
+  %e7 = comb.extract %cat from 7 : (i16) -> i1
+  %e8 = comb.extract %cat from 8 : (i16) -> i1
+  %e9 = comb.extract %cat from 9 : (i16) -> i1
+  %e10 = comb.extract %cat from 10 : (i16) -> i1
+  %e11 = comb.extract %cat from 11 : (i16) -> i1
+  %e12 = comb.extract %cat from 12 : (i16) -> i1
+  %e13 = comb.extract %cat from 13 : (i16) -> i1
+  %e14 = comb.extract %cat from 14 : (i16) -> i1
+  %e15 = comb.extract %cat from 15 : (i16) -> i1
+  hw.output %e0, %e1, %e2, %e3, %e4, %e5, %e6, %e7, %e8, %e9, %e10, %e11, %e12, %e13, %e14, %e15 : i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1
+}
+
+// Verify batched wide-concat extract rewriting preserves SSA dominance when
+// extract users span multiple blocks and materialize new extract/concat ops.
+// CHECK-LABEL: func.func @multiUseWideConcatExtractsDominance(
+// CHECK-NEXT:    cf.cond_br %{{.+}}, ^bb1, ^bb2
+// CHECK-NEXT:  ^bb1:
+// CHECK:         comb.concat
+// CHECK:         return
+// CHECK-NEXT:  ^bb2:
+// CHECK:         comb.concat
+// CHECK:         return
+func.func @multiUseWideConcatExtractsDominance(
+    %cond: i1,
+    %x0: i2, %x1: i2, %x2: i2, %x3: i2,
+    %x4: i2, %x5: i2, %x6: i2, %x7: i2,
+    %x8: i2, %x9: i2, %x10: i2, %x11: i2,
+    %x12: i2, %x13: i2, %x14: i2, %x15: i2) -> i2 {
+  %cat = comb.concat %x15, %x14, %x13, %x12, %x11, %x10, %x9, %x8, %x7, %x6, %x5, %x4, %x3, %x2, %x1, %x0 : i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2, i2
+  cf.cond_br %cond, ^bb1, ^bb2
+^bb1:
+  %e0 = comb.extract %cat from 1 : (i32) -> i2
+  %e1 = comb.extract %cat from 3 : (i32) -> i2
+  %e2 = comb.extract %cat from 5 : (i32) -> i2
+  %e3 = comb.extract %cat from 7 : (i32) -> i2
+  %e4 = comb.extract %cat from 9 : (i32) -> i2
+  %e5 = comb.extract %cat from 11 : (i32) -> i2
+  %e6 = comb.extract %cat from 13 : (i32) -> i2
+  %e7 = comb.extract %cat from 15 : (i32) -> i2
+  %r1 = comb.xor %e0, %e1, %e2, %e3, %e4, %e5, %e6, %e7 : i2
+  return %r1 : i2
+^bb2:
+  %e8 = comb.extract %cat from 17 : (i32) -> i2
+  %e9 = comb.extract %cat from 19 : (i32) -> i2
+  %e10 = comb.extract %cat from 21 : (i32) -> i2
+  %e11 = comb.extract %cat from 23 : (i32) -> i2
+  %e12 = comb.extract %cat from 25 : (i32) -> i2
+  %e13 = comb.extract %cat from 27 : (i32) -> i2
+  %e14 = comb.extract %cat from 29 : (i32) -> i2
+  %e15 = comb.extract %cat from 1 : (i32) -> i2
+  %r2 = comb.xor %e8, %e9, %e10, %e11, %e12, %e13, %e14, %e15 : i2
+  return %r2 : i2
+}
