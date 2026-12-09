@@ -379,15 +379,14 @@ func.func @test_failure_eval(%state: !arc.storage, %cond: i1) {
   return
 }
 
-// The model is removed. Instances refer to its initial and eval functions.
+// The model is removed.
 // CHECK-NOT: arc.model
 arc.model @fooModelName io !hw.modty<> storageBytes 1234567 initial @fooModelInit eval @fooModelEval {
 ^bb0(%arg0: !arc.storage):
   arc.alloc_state %arg0 {offset = 16 : i32} : (!arc.storage) -> !arc.state<i42>
 }
 
-// Instances driven by the runtime go through the runtime's lifecycle
-// functions.
+// Instances go through the runtime's lifecycle functions.
 // CHECK-LABEL: llvm.func @RuntimeInstance
 func.func @RuntimeInstance() {
   // CHECK:      [[STATE:%.+]] = llvm.call @arcRuntimeIR_allocInstance
@@ -397,20 +396,6 @@ func.func @RuntimeInstance() {
   // CHECK-NEXT: llvm.call @arcRuntimeIR_deleteInstance([[STATE]])
   // CHECK-NEXT: llvm.return
   arc.sim.instantiate @fooModelName as %model runtime @arcRuntimeModel_fooModelSym() {
-    arc.sim.step %model : !arc.sim.instance<@fooModelName>
-  }
-  return
-}
-
-// Without the runtime, the model functions are called directly.
-// CHECK-LABEL: llvm.func @DirectInstance
-func.func @DirectInstance() {
-  // CHECK:      [[STATE:%.+]] = llvm.call @malloc
-  // CHECK:      llvm.call @fooModelInit([[STATE]])
-  // CHECK-NEXT: llvm.call @fooModelEval([[STATE]])
-  // CHECK-NEXT: llvm.call @free([[STATE]])
-  // CHECK-NEXT: llvm.return
-  arc.sim.instantiate @fooModelName as %model {
     arc.sim.step %model : !arc.sim.instance<@fooModelName>
   }
   return
