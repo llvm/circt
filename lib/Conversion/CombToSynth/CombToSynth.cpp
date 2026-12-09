@@ -156,12 +156,15 @@ static Value extractSingleBitPeelingConcat(OpBuilder &builder, Location loc,
 
 // Flattens nested `comb.concat` operations into `chunks` from MSB to LSB.
 static void flattenConcatChunks(Value val, SmallVectorImpl<Value> &chunks) {
-  if (auto concat = val.getDefiningOp<comb::ConcatOp>()) {
-    for (Value in : concat.getInputs())
-      flattenConcatChunks(in, chunks);
-    return;
+  SmallVector<Value, 8> worklist = {val};
+  while (!worklist.empty()) {
+    Value cur = worklist.pop_back_val();
+    if (auto concat = cur.getDefiningOp<comb::ConcatOp>()) {
+      llvm::append_range(worklist, llvm::reverse(concat.getInputs()));
+      continue;
+    }
+    chunks.push_back(cur);
   }
-  chunks.push_back(val);
 }
 
 // Emits an unsigned bounds check `shiftAmount <u maxShiftAmount`, peeling
