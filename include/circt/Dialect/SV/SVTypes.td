@@ -59,7 +59,7 @@ def NetType : SVType<"Net"> {
   let description = [{
     Represents a SystemVerilog net data object handle (e.g. a structural wire).
 
-    See SystemVerilog Spec 6.5, 6.6, and 6.7
+    See SystemVerilog Spec 6.5, 6.6, and 6.7.
 
   }];
   let mnemonic = "net";
@@ -100,7 +100,7 @@ def VarType : SVType<"Var"> {
   let description = [{
     Represents a SystemVerilog variable data object handle (e.g., an assignable storage location).
 
-    See SystemVerilog Spec 6.5 and 6.8
+    See SystemVerilog Spec 6.5 and 6.8.
   }];
   let mnemonic = "var";
   let parameters = (ins "::mlir::Type":$elementType);
@@ -146,6 +146,21 @@ def SVHandleElementType : AnyTypeOf<[InOutElementType, NetElementType,
 class SVHandleElementConstraint<string value, string handleElement>
  : TypesMatchWith<"type should be element of SV handle type",
                   handleElement, value, "sv::getHandleElementType($_self)">;
+
+//===----------------------------------------------------------------------===//
+// String type
+//===----------------------------------------------------------------------===//
+
+def SVStringType : SVType<"String"> {
+  let summary = "SystemVerilog string data type";
+  let description = [{
+    The string data type is an ordered collection of characters. Variables of
+    type string are dynamic as their length may vary during simulation.
+
+    See SystemVerilog Spec 6.16.
+  }];
+  let mnemonic = "string";
+}
 
 //===----------------------------------------------------------------------===//
 // UnpackedOpenArrayType type 

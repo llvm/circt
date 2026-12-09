@@ -49,6 +49,15 @@ using llvm::KnownBits;
 /// in neither set is unknown.
 KnownBits computeKnownBits(Value value, unsigned maxDepth = 5);
 
+/// Compute "known bits" information for a single operation defining `value`,
+/// delegating recursive operand queries to `computeChild`. When provided,
+/// `hasCachedKnownBits` indicates whether `computeChild` already has a cached
+/// result for a value, allowing the analysis to query it directly rather than
+/// looking through its defining operation.
+KnownBits
+computeKnownBits(Value value, llvm::function_ref<KnownBits(Value)> computeChild,
+                 llvm::function_ref<bool(Value)> hasCachedKnownBits = {});
+
 /// Return true when both operands are wider than the bitwidth threshold, have
 /// matching extension kinds (both zero-extended, both sign-extended, or
 /// neither), and should use Booth encoding.

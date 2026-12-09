@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Changed
+
+- **Faster generated accessors for byte-aligned array elements.** The
+  `BitAccess.h` `*Dyn` helpers now copy whole bytes, not single bits, at
+  byte-aligned offsets: reading a 64-byte element drops from ~180 ns to
+  ~30 ns. Existing generated headers benefit without regeneration.
+- **Faster serial list decoding.** `SerialListTypeDeserializer` copies whole
+  frames straight from each message and grows its frame vector
+  geometrically, roughly halving the cost per frame.
+- **Fewer context switches on polled reads.** `PollingBuffer` fulfils a
+  waiting reader's promise after releasing its lock, so the woken reader's
+  next `readAsync()` doesn't block on it.
+- **Generated whole-array accessors copy bytes where the layout allows.**
+  Byte-aligned arrays of 8-bit integers, of whole-byte structs and unions,
+  and (on little-endian hosts) of 16-, 32- and 64-bit integers are one byte
+  copy: ~1 ns for 64 bytes, down from ~30 ns. Regenerate headers to benefit.
+
+### Fixed
+
+- **Cosim's device-to-host memory writes no longer tear 64-bit words.**
+  `CosimHostMem` stored DMA write data a byte at a time, low byte first, so a
+  host thread polling a 64-bit value (such as a DMA engine's published ring
+  index) could read new low bytes with old high bytes. A real host's memory
+  system doesn't do that. A write is now stored as a sequence of naturally
+  aligned atomic stores, each as large as possible up to 64 bits, so a host
+  thread polling with atomic loads sees each aligned word change at once.
+- **Cosim no longer drops bits of host-to-device messages under Questa.**
+  `Cosim_Endpoint_FromHost` copied the last byte of a message whose width
+  isn't a multiple of 8 out of the DPI call's buffer with a continuous
+  assignment, which Questa didn't always update. Such messages lost their top
+  bits: a 4-bit argument arrived as 0, and MMIO writes became reads. The
+  endpoint now packs each message in the clocked block which receives it.
+- **`esi-cosim`'s Verilator build now enables C++ coroutines**, with
+  `-fcoroutines` (GCC) or `/await:strict` (MSVC). Verilator implements timing
+  constructs with C++20 coroutines. `esi-cosim` builds models as C++17, where
+  GCC and MSVC support coroutines only with those flags, so models with timing
+  failed to compile. Verilator 5.054 enables timing more often than earlier
+  versions: an unused class with a `mailbox` is enough.
+
 ## 0.9.0
 
 ### Breaking changes

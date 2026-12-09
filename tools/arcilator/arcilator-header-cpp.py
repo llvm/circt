@@ -19,9 +19,9 @@ header_cpp_template = """// Enable this option when linking against libCIRCTArcR
 {% for model in models %}
 extern "C" {
 {% if model.initialFnSym %}
-void {{ model.name }}_initial(void* state);
+void {{ model.initialFnSym }}(void* state);
 {% endif %}
-void {{ model.name }}_eval(void* state);
+void {{ model.evalFnSym }}(void* state);
 #ifdef ARC_USE_COMPILED_RUNTIME_LIB
 extern ArcRuntimeModelInfo arcRuntimeModel_{{ model.name }};
 #endif
@@ -106,7 +106,7 @@ public:
 #ifdef ARC_USE_COMPILED_RUNTIME_LIB
     arcRuntimeOnEval(runtimeInstance);
 #endif
-    {{ model.name }}_eval(&storage[0]);
+    {{ model.evalFnSym }}(&storage[0]);
   }
 
   ValueChangeDump<{{ model.name }}Layout> vcd(std::basic_ostream<char> &os) {
@@ -171,13 +171,15 @@ class ModelInfo:
   name: str
   numStateBytes: int
   initialFnSym: str
+  evalFnSym: str
   states: List[StateInfo]
   io: List[StateInfo]
   hierarchy: List[StateHierarchy]
 
   def decode(d: dict) -> "ModelInfo":
     return ModelInfo(d["name"], d["numStateBytes"], d.get("initialFnSym", ""),
-                     [StateInfo.decode(d) for d in d["states"]], list(), list())
+                     d["evalFnSym"], [StateInfo.decode(d) for d in d["states"]],
+                     list(), list())
 
 
 # Organize the state by hierarchy.

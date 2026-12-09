@@ -1502,8 +1502,6 @@ LogicalResult BuildOpGroups::buildOp(PatternRewriter &rewriter,
   }
 
   if (auto ifOp = dyn_cast<scf::IfOp>(yieldOp->getParentOp())) {
-    auto resultRegs = getState<ComponentLoweringState>().getResultRegs(ifOp);
-
     if (yieldOp->getParentRegion() == &ifOp.getThenRegion()) {
       auto thenGroup = getState<ComponentLoweringState>().getThenGroup(ifOp);
       for (auto op : enumerate(yieldOp.getOperands())) {
@@ -1898,14 +1896,6 @@ struct FuncOpConversion : public calyx::FuncOpPartialLoweringPattern {
     /// Maintain a mapping between funcOp output indexes and the component
     /// output port index which the return value will eventually map to.
     DenseMap<unsigned, unsigned> funcOpResultMapping;
-
-    /// Maintain a mapping between an external memory argument (identified by a
-    /// memref) and eventual component input- and output port indices that will
-    /// map to the memory ports. The pair denotes the start index of the memory
-    /// ports in the in- and output ports of the component. Ports are expected
-    /// to be ordered in the same manner as they are added by
-    /// calyx::appendPortsForExternalMemref.
-    DenseMap<Value, std::pair<unsigned, unsigned>> extMemoryCompPortIndices;
 
     /// Create I/O ports. Maintain separate in/out port vectors to determine
     /// which port index each function argument will eventually map to.
@@ -2725,7 +2715,6 @@ public:
 
     RewritePatternSet legalizePatterns(&getContext());
     legalizePatterns.add<DummyPattern>(&getContext());
-    DenseSet<Operation *> legalizedOps;
     if (applyPartialConversion(getOperation(), target,
                                std::move(legalizePatterns))
             .failed())

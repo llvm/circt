@@ -8,8 +8,8 @@
 
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/HW/HWOpInterfaces.h"
+#include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/HWTypes.h"
-#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/OpImplementation.h"
 #include "mlir/IR/PatternMatch.h"
@@ -324,18 +324,26 @@ LogicalResult ModelOp::verify() {
 }
 
 LogicalResult ModelOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
-  auto fnAttrs = std::array{getInitialFnAttr(), getFinalFnAttr()};
-  auto nouns = std::array{"initializer", "finalizer"};
+  auto fnAttrs =
+      std::array{getInitialFnAttr(), getEvalFnAttr(), getFinalFnAttr()};
+  auto nouns = std::array{"initializer", "eval function", "finalizer"};
   for (auto [fnAttr, noun] : llvm::zip(fnAttrs, nouns)) {
     if (!fnAttr)
       continue;
-    auto fn = symbolTable.lookupNearestSymbolFrom<func::FuncOp>(*this, fnAttr);
+    auto fn =
+        symbolTable.lookupNearestSymbolFrom<FunctionOpInterface>(*this, fnAttr);
     if (!fn)
       return emitOpError() << noun << " '" << fnAttr.getValue()
                            << "' does not reference a valid function";
     if (!llvm::equal(fn.getArgumentTypes(), getBody().getArgumentTypes())) {
-      auto diag = emitError() << noun << " '" << fnAttr.getValue()
-                              << "' arguments must match arguments of model";
+      auto diag = emitOpError() << noun << " '" << fnAttr.getValue()
+                                << "' arguments must match arguments of model";
+      diag.attachNote(fn.getLoc()) << noun << " declared here:";
+      return diag;
+    }
+    if (fn.getNumResults() != 0) {
+      auto diag = emitOpError() << noun << " '" << fnAttr.getValue()
+                                << "' must return nothing";
       diag.attachNote(fn.getLoc()) << noun << " declared here:";
       return diag;
     }

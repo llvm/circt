@@ -676,6 +676,7 @@ static LogicalResult processBuffer(
                        << type << "'\n";
           return failure();
         }
+        apVal = apVal.zextOrTrunc(width);
 
         std::vector<uint64_t> argData;
         unsigned numWords = apVal.getNumWords();

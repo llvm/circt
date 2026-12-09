@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <thread>
 #include <vector>
 
 using namespace esi;
@@ -1596,6 +1597,119 @@ TEST(TypedPortsTest, TypedFunctionPipelinedCallsGetOutOfOrder) {
   EXPECT_EQ(r1.coords[0].x, 22u);
 
   delete func;
+}
+
+// A serial list of 32-bit elements, shaped like an esiaccel-generated
+// serial-window list type: one or more bursts, each a header frame carrying
+// its element count followed by that many data frames, ended by a header
+// with count 0.
+struct SerialU32List {
+  struct header_frame {
+    std::array<uint8_t, 4> bytes{};
+  };
+  struct data_frame {
+    std::array<uint8_t, 4> bytes{};
+  };
+  using count_type = uint16_t;
+  using TypeDeserializer = SerialListTypeDeserializer<SerialU32List>;
+
+  std::vector<data_frame> frames;
+
+  static count_type _headerCount(const header_frame &h) {
+    return static_cast<count_type>(h.bytes[0] | (h.bytes[1] << 8));
+  }
+  static std::unique_ptr<SerialU32List>
+  _fromFrames(const header_frame &, std::vector<data_frame> &&frames) {
+    auto list = std::make_unique<SerialU32List>();
+    list->frames = std::move(frames);
+    return list;
+  }
+};
+
+// Append `values` to `wire` as a serial list of bursts of `burst` elements.
+void appendSerialList(std::vector<uint8_t> &wire,
+                      const std::vector<uint32_t> &values, size_t burst) {
+  auto appendWord = [&](uint32_t w) {
+    for (int b = 0; b < 4; ++b)
+      wire.push_back(static_cast<uint8_t>(w >> (8 * b)));
+  };
+  for (size_t i = 0; i < values.size(); i += burst) {
+    size_t n = std::min(burst, values.size() - i);
+    appendWord(static_cast<uint32_t>(n));
+    for (size_t j = 0; j < n; ++j)
+      appendWord(values[i + j]);
+  }
+  appendWord(0);
+}
+
+std::vector<uint32_t> serialListValues(const SerialU32List &list) {
+  std::vector<uint32_t> out;
+  for (const auto &f : list.frames) {
+    uint32_t w = 0;
+    for (int b = 0; b < 4; ++b)
+      w |= static_cast<uint32_t>(f.bytes[b]) << (8 * b);
+    out.push_back(w);
+  }
+  return out;
+}
+
+TEST(TypedPortsTest, SerialListDeserializerAnyMessageSplit) {
+  std::vector<uint32_t> first, second;
+  for (uint32_t i = 0; i < 37; ++i)
+    first.push_back(0x1000 + i);
+  for (uint32_t i = 0; i < 5; ++i)
+    second.push_back(0x2000 + i);
+  std::vector<uint8_t> wire;
+  appendSerialList(wire, first, 8);
+  appendSerialList(wire, second, 3);
+
+  // Messages of every size, from one byte (every frame staged across
+  // messages) to the whole wire (whole frames copied straight out).
+  for (size_t chunk = 1; chunk <= wire.size(); ++chunk) {
+    std::vector<std::unique_ptr<SerialU32List>> lists;
+    SerialU32List::TypeDeserializer des(
+        [&](std::unique_ptr<SerialU32List> &list) {
+          lists.push_back(std::move(list));
+          return true;
+        });
+    for (size_t off = 0; off < wire.size(); off += chunk) {
+      size_t n = std::min(chunk, wire.size() - off);
+      std::unique_ptr<SegmentedMessageData> msg = std::make_unique<MessageData>(
+          std::vector<uint8_t>(wire.begin() + off, wire.begin() + off + n));
+      ASSERT_TRUE(des.push(msg));
+    }
+    ASSERT_EQ(lists.size(), 2u) << "chunk " << chunk;
+    EXPECT_EQ(serialListValues(*lists[0]), first) << "chunk " << chunk;
+    EXPECT_EQ(serialListValues(*lists[1]), second) << "chunk " << chunk;
+  }
+}
+
+// A reader thread and a producer thread race on a PollingBuffer: values
+// must reach the reader in order whether its readAsync() comes before the
+// value (a waiting promise, fulfilled outside the lock) or after it (a
+// buffered value).
+TEST(TypedPortsTest, PollingBufferConcurrentProducerKeepsOrder) {
+  constexpr int kValues = 20000;
+  detail::PollingBuffer<int> buffer(/*maxQueued=*/0);
+  std::thread producer([&] {
+    for (int i = 0; i < kValues; ++i) {
+      int v = i;
+      EXPECT_TRUE(buffer.enqueue(v));
+      if (i % 64 == 0)
+        std::this_thread::yield();
+    }
+  });
+  // Issue reads in batches so some wait on promises and some find buffered
+  // values.
+  int next = 0;
+  while (next < kValues) {
+    std::vector<std::future<int>> batch;
+    for (int j = 0; j < 16 && next + j < kValues; ++j)
+      batch.push_back(buffer.readAsync());
+    for (std::future<int> &f : batch)
+      EXPECT_EQ(f.get(), next++);
+  }
+  producer.join();
 }
 
 } // namespace

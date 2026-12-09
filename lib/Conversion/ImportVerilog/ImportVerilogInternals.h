@@ -405,6 +405,9 @@ struct Context {
   FailureOr<moore::SVModuleOp>
   convertUserDefinedPrimitiveDef(const slang::ast::PrimitiveSymbol &primitive);
 
+  FailureOr<moore::SVModuleOp> convertCombinationalUserDefinedPrimitiveDef(
+      moore::SVModuleOp moduleOp, const slang::ast::PrimitiveSymbol &primitive);
+
   FailureOr<moore::SVModuleOp> convertSequentialUserDefinedPrimitiveDef(
       moore::SVModuleOp moduleOp, const slang::ast::PrimitiveSymbol &primitive);
 
@@ -502,6 +505,13 @@ struct Context {
   convertSampledValueCallArity1(const slang::ast::SystemSubroutine &subroutine,
                                 Location loc, Value value, Type originalType,
                                 Value clockVal);
+
+  /// Convert sampled value system function calls with two arguments.
+  FailureOr<Value>
+  convertSampledValueCallArity2(const slang::ast::SystemSubroutine &subroutine,
+                                Location loc, Value firstArgVal,
+                                Type originalType, Value clockVal,
+                                const slang::ast::Expression &secondArgExpr);
 
   /// Evaluate the constant value of an expression.
   slang::ConstantValue evaluateConstant(const slang::ast::Expression &expr);
@@ -720,6 +730,11 @@ private:
 /// `slang::ConstantRange::translateIndex`.
 Value getSelectIndex(Context &context, Location loc, Value index,
                      const slang::ConstantRange &range);
+
+/// Return a net type around `type` if `storage` is a net, and a ref type
+/// otherwise.
+moore::WrapperType getStorageType(const slang::ast::Symbol *storage,
+                                  moore::UnpackedType type);
 
 } // namespace ImportVerilog
 } // namespace circt

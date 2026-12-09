@@ -13,6 +13,7 @@
 #include "circt/Dialect/SV/SVTypes.h"
 #include "circt/Dialect/HW/HWTypes.h"
 #include "circt/Dialect/SV/SVDialect.h"
+#include "circt/Dialect/SV/SVOps.h"
 #include "circt/Support/LLVM.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/Diagnostics.h"
@@ -155,7 +156,7 @@ mlir::Type circt::sv::getVarElementType(mlir::Type type) {
 }
 
 static bool isValidVarElementTypeImpl(Type type) {
-  if (isPackedType(type) || isa<hw::StringType>(type))
+  if (isPackedType(type) || isa<sv::StringType>(type))
     return true;
 
   if (auto uarray = dyn_cast<hw::UnpackedArrayType>(type))

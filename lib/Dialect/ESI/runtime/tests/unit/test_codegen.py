@@ -16,6 +16,7 @@ structs.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -157,6 +158,46 @@ def _build_harness_manifest():
       "@U24Arr::inner",
       [("vals", types.ArrayType("!hw.array<2xui24>", _uint24, 2))])
   u24_arr = types.TypeAlias("@U24Arr", "U24Arr", u24_arr_inner)
+
+  # `4 x si8` after an 8-bit tag: a byte-aligned array of 8-bit integers at
+  # byte offset 1, whose whole-array accessors are one byte copy.
+  s8_arr_inner = types.StructType(
+      "@S8Arr::inner",
+      [("vals", types.ArrayType("!hw.array<4xsi8>", _sint8, 4)),
+       ("tag", _uint8)])
+  s8_arr = types.TypeAlias("@S8Arr", "S8Arr", s8_arr_inner)
+
+  # `4 x ui8` after a 3-bit tag: 8-bit elements off byte boundaries, which
+  # must take the per-element path.
+  u8_arr_mis_inner = types.StructType(
+      "@U8ArrMis::inner",
+      [("vals", types.ArrayType("!hw.array<4xui8>", _uint8, 4)),
+       ("tag", _uint3)])
+  u8_arr_mis = types.TypeAlias("@U8ArrMis", "U8ArrMis", u8_arr_mis_inner)
+
+  # Byte-aligned arrays at byte offset 1 whose whole-array accessors copy
+  # bytes: `3 x ui16` (on little-endian hosts), `2 x Pair` (a 3-byte struct)
+  # and the nested `2 x 3 x ui8`.
+  u16_arr_inner = types.StructType(
+      "@U16Arr::inner",
+      [("vals", types.ArrayType("!hw.array<3xui16>", _uint16, 3)),
+       ("tag", _uint8)])
+  u16_arr = types.TypeAlias("@U16Arr", "U16Arr", u16_arr_inner)
+  pair = types.TypeAlias(
+      "@Pair", "Pair",
+      types.StructType("@Pair::inner", [("a", _uint8), ("b", _uint16)]))
+  pair_arr_inner = types.StructType(
+      "@PairArr::inner",
+      [("pairs", types.ArrayType("!hw.array<2xPair>", pair, 2)),
+       ("tag", _uint8)])
+  pair_arr = types.TypeAlias("@PairArr", "PairArr", pair_arr_inner)
+  nested8_inner = types.StructType(
+      "@Nested8::inner",
+      [("m",
+        types.ArrayType("!hw.array<2x!hw.array<3xui8>>",
+                        types.ArrayType("!hw.array<3xui8>", _uint8, 3), 2)),
+       ("tag", _uint8)])
+  nested8 = types.TypeAlias("@Nested8", "Nested8", nested8_inner)
 
   # Array of sub-byte STRUCT elements. Each `{ui3 hi, ui2 lo}` cell is 5
   # wire bits, so successive cells pack at a 5-bit stride on the wire but a
@@ -379,8 +420,9 @@ def _build_harness_manifest():
 
   return [
       std_u, std_s, odd_u, odd_s, sub_u, sub_s, bool_field, outer, misaligned,
-      arr4, u3_arr, bits1_arr, s5_arr, u24_arr, sb_cell, sb_cell_arr, nested3,
-      nested_cell, union_two, union_subbyte, list_window, small_list_window,
+      arr4, u3_arr, bits1_arr, s5_arr, u24_arr, s8_arr, u8_arr_mis, u16_arr,
+      pair, pair_arr, nested8, sb_cell, sb_cell_arr, nested3, nested_cell,
+      union_two, union_subbyte, list_window, small_list_window,
       narrow_data_window, wide_u, wide_s, bits_field, wide_mis, arr_views,
       arr_views_mis
   ]
@@ -495,6 +537,31 @@ def _emit(type_table, system_name: str = "test_ns") -> str:
   with tempfile.TemporaryDirectory() as tmpdir:
     emitter.write_header(Path(tmpdir), system_name)
     return (Path(tmpdir) / "types.h").read_text()
+
+
+def test_whole_array_accessors_copy_bytes():
+  """Whole-array accessors copy bytes where the C++ array holds exactly its
+  wire bytes (behind a little-endian check for multi-byte integers), and go
+  element by element otherwise. `test_codegen_round_trip` checks that both
+  are correct; this checks which one each array gets."""
+  header = _emit(_build_harness_manifest())
+
+  def getter(alias: str, field: str) -> str:
+    struct = re.search(rf"using {alias} = (\w+);", header).group(1)
+    body = header[header.index(f"struct {struct} {{"):]
+    start = re.search(rf"  std::array<.*> {field}\(\) const {{\n", body)
+    return body[start.start():body.index("\n  }\n", start.start())]
+
+  copy = "reinterpret_cast<uint8_t *>(out.data())"
+  little = "std::endian::native == std::endian::little"
+  for alias, field in [("S8Arr", "vals"), ("PairArr", "pairs"),
+                       ("Nested8", "m"), ("Arr4", "r")]:
+    body = getter(alias, field)
+    assert copy in body and little not in body, body
+  body = getter("U16Arr", "vals")
+  assert copy in body and little in body, body
+  for alias in ["U8ArrMis", "U24Arr", "U3Arr", "S5Arr"]:
+    assert copy not in getter(alias, "vals"), alias
 
 
 def test_unbounded_field_skips_struct_with_comment():
