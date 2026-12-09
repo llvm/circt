@@ -421,6 +421,49 @@ lowerSignedDivRem(OpBuilder &builder, Location loc, Value lhs, Value rhs) {
 }
 
 //===----------------------------------------------------------------------===//
+// Adder Architecture Selection
+//===----------------------------------------------------------------------===//
+
+using synth::AdderArchitecture;
+
+static AdderArchitecture determineAdderArch(Operation *op, int64_t width,
+                                            AdderArchitecture defaultArch) {
+  if (auto strAttr = op->getAttrOfType<StringAttr>("synth.test.arch")) {
+    if (std::optional<AdderArchitecture> arch =
+            llvm::StringSwitch<std::optional<AdderArchitecture>>(
+                strAttr.getValue())
+                .Case("SKLANSKEY", AdderArchitecture::Sklanskey)
+                .Case("KOGGE-STONE", AdderArchitecture::KoggeStone)
+                .Case("BRENT-KUNG", AdderArchitecture::BrentKung)
+                .Case("RIPPLE-CARRY", AdderArchitecture::RippleCarry)
+                .Default(std::nullopt))
+      return *arch;
+  }
+
+  if (defaultArch != AdderArchitecture::Default)
+    return defaultArch;
+
+  // Determine using width as a heuristic.
+  // TODO: Perform a more thorough analysis to motivate the choices or
+  // implement an adder synthesis algorithm to construct an optimal adder
+  // under the given timing constraints - see the work of Zimmermann
+
+  // For very small adders, overhead of a parallel prefix adder is likely not
+  // worth it.
+  if (width < 8)
+    return AdderArchitecture::RippleCarry;
+
+  // Sklanskey is a good compromise for high-performance, but has high fanout
+  // which may lead to wiring congestion for very large adders.
+  if (width <= 32)
+    return AdderArchitecture::Sklanskey;
+
+  // Kogge-Stone uses greater area than Sklanskey but has lower fanout thus
+  // may be preferable for larger adders.
+  return AdderArchitecture::KoggeStone;
+}
+
+//===----------------------------------------------------------------------===//
 // Conversion patterns
 //===----------------------------------------------------------------------===//
 
@@ -597,49 +640,6 @@ struct CombLowerVariadicOp : OpConversionPattern<OpTy> {
     }
   }
 };
-
-//===----------------------------------------------------------------------===//
-// Adder Architecture Selection
-//===----------------------------------------------------------------------===//
-
-using synth::AdderArchitecture;
-
-static AdderArchitecture determineAdderArch(Operation *op, int64_t width,
-                                            AdderArchitecture defaultArch) {
-  if (auto strAttr = op->getAttrOfType<StringAttr>("synth.test.arch")) {
-    if (std::optional<AdderArchitecture> arch =
-            llvm::StringSwitch<std::optional<AdderArchitecture>>(
-                strAttr.getValue())
-                .Case("SKLANSKEY", AdderArchitecture::Sklanskey)
-                .Case("KOGGE-STONE", AdderArchitecture::KoggeStone)
-                .Case("BRENT-KUNG", AdderArchitecture::BrentKung)
-                .Case("RIPPLE-CARRY", AdderArchitecture::RippleCarry)
-                .Default(std::nullopt))
-      return *arch;
-  }
-
-  if (defaultArch != AdderArchitecture::Default)
-    return defaultArch;
-
-  // Determine using width as a heuristic.
-  // TODO: Perform a more thorough analysis to motivate the choices or
-  // implement an adder synthesis algorithm to construct an optimal adder
-  // under the given timing constraints - see the work of Zimmermann
-
-  // For very small adders, overhead of a parallel prefix adder is likely not
-  // worth it.
-  if (width < 8)
-    return AdderArchitecture::RippleCarry;
-
-  // Sklanskey is a good compromise for high-performance, but has high fanout
-  // which may lead to wiring congestion for very large adders.
-  if (width <= 32)
-    return AdderArchitecture::Sklanskey;
-
-  // Kogge-Stone uses greater area than Sklanskey but has lower fanout thus
-  // may be preferable for larger adders.
-  return AdderArchitecture::KoggeStone;
-}
 
 //===----------------------------------------------------------------------===//
 // Parallel Prefix Tree
