@@ -1,30 +1,29 @@
 // RUN: circt-opt %s -pass-pipeline='builtin.module(firrtl.circuit(firrtl.module(firrtl-promote-objects)))' | FileCheck %s
 
-!pair = !firrtl.class<@Pair(in first: !firrtl.string, out result: !firrtl.string, in second: !firrtl.integer)>
-!obj = !firrtl.class<@Obj(in value: !firrtl.string, out result: !firrtl.string)>
+!pair = !firrtl.class<@Pair(in a: !firrtl.string, out out: !firrtl.string, in b: !firrtl.integer)>
+!obj = !firrtl.class<@Obj(in in: !firrtl.string, out out: !firrtl.string)>
 
 firrtl.circuit "Objects" {
-  firrtl.extclass @Pair(in first: !firrtl.string, out result: !firrtl.string, in second: !firrtl.integer)
-  firrtl.extclass @Obj(in value: !firrtl.string, out result: !firrtl.string)
-  firrtl.extclass @Empty()
+  firrtl.extclass @Pair(in a: !firrtl.string, out out: !firrtl.string, in b: !firrtl.integer)
+  firrtl.extclass @Obj(in in: !firrtl.string, out out: !firrtl.string)
 
   // CHECK-LABEL: firrtl.module @Objects
   firrtl.module @Objects(in %arg: !firrtl.string, out %out: !firrtl.string, out %ref: !firrtl.anyref) {
     // CHECK-NEXT: %[[I:.*]] = firrtl.integer 42
     // CHECK-NEXT: %pair = firrtl.object.create(%arg, %[[I]])
-    // CHECK-NEXT: %[[RESULT:.*]] = firrtl.object.subfield %pair[result]
-    // CHECK-NEXT: firrtl.propassign %out, %[[RESULT]]
+    // CHECK-NEXT: %[[OUT:.*]] = firrtl.object.subfield %pair[out]
+    // CHECK-NEXT: firrtl.propassign %out, %[[OUT]]
     // CHECK-NEXT: %[[REF:.*]] = firrtl.object.anyref_cast %pair
     // CHECK-NEXT: firrtl.propassign %ref, %[[REF]]
     // CHECK-NEXT: }
-    %pair = firrtl.object @Pair(in first: !firrtl.string, out result: !firrtl.string, in second: !firrtl.integer)
-    %first = firrtl.object.subfield %pair[first] : !pair
-    %result = firrtl.object.subfield %pair[result] : !pair
-    %second = firrtl.object.subfield %pair[second] : !pair
+    %pair = firrtl.object @Pair(in a: !firrtl.string, out out: !firrtl.string, in b: !firrtl.integer)
+    %a = firrtl.object.subfield %pair[a] : !pair
+    %o = firrtl.object.subfield %pair[out] : !pair
+    %b = firrtl.object.subfield %pair[b] : !pair
     %int = firrtl.integer 42
-    firrtl.propassign %second, %int : !firrtl.integer
-    firrtl.propassign %first, %arg : !firrtl.string
-    firrtl.propassign %out, %result : !firrtl.string
+    firrtl.propassign %b, %int : !firrtl.integer
+    firrtl.propassign %a, %arg : !firrtl.string
+    firrtl.propassign %out, %o : !firrtl.string
     %cast = firrtl.object.anyref_cast %pair : !pair
     firrtl.propassign %ref, %cast : !firrtl.anyref
   }
@@ -33,48 +32,50 @@ firrtl.circuit "Objects" {
   // CHECK-LABEL: firrtl.module @Dependencies
   firrtl.module @Dependencies(in %arg: !firrtl.string) {
     // CHECK-NEXT: %[[SRC:.*]] = firrtl.object.create(%arg)
-    // CHECK-NEXT: %[[RESULT:.*]] = firrtl.object.subfield %[[SRC]][result]
-    // CHECK-NEXT: firrtl.object.create(%[[RESULT]])
-    // CHECK-NEXT: firrtl.object.create(%[[RESULT]])
+    // CHECK-NEXT: %[[OUT:.*]] = firrtl.object.subfield %[[SRC]][out]
+    // CHECK-NEXT: firrtl.object.create(%[[OUT]])
+    // CHECK-NEXT: firrtl.object.create(%[[OUT]])
     // CHECK-NEXT: }
-    %first = firrtl.object @Obj(in value: !firrtl.string, out result: !firrtl.string)
-    %src = firrtl.object @Obj(in value: !firrtl.string, out result: !firrtl.string)
-    %third = firrtl.object @Obj(in value: !firrtl.string, out result: !firrtl.string)
-    %input = firrtl.object.subfield %src[value] : !obj
-    %result = firrtl.object.subfield %src[result] : !obj
-    %firstInput = firrtl.object.subfield %first[value] : !obj
-    %thirdInput = firrtl.object.subfield %third[value] : !obj
-    firrtl.propassign %input, %arg : !firrtl.string
-    firrtl.propassign %firstInput, %result : !firrtl.string
-    firrtl.propassign %thirdInput, %result : !firrtl.string
+    %first = firrtl.object @Obj(in in: !firrtl.string, out out: !firrtl.string)
+    %src = firrtl.object @Obj(in in: !firrtl.string, out out: !firrtl.string)
+    %third = firrtl.object @Obj(in in: !firrtl.string, out out: !firrtl.string)
+    %srcIn = firrtl.object.subfield %src[in] : !obj
+    %srcOut = firrtl.object.subfield %src[out] : !obj
+    %firstIn = firrtl.object.subfield %first[in] : !obj
+    %thirdIn = firrtl.object.subfield %third[in] : !obj
+    firrtl.propassign %srcIn, %arg : !firrtl.string
+    firrtl.propassign %firstIn, %srcOut : !firrtl.string
+    firrtl.propassign %thirdIn, %srcOut : !firrtl.string
   }
 
   // CHECK-LABEL: firrtl.module @Unpromoted
   firrtl.module @Unpromoted(in %arg: !firrtl.string) {
     // Input read prevents promotion.
     // CHECK: %read = firrtl.object @Obj
-    %read = firrtl.object @Obj(in value: !firrtl.string, out result: !firrtl.string)
-    %field = firrtl.object.subfield %read[value] : !obj
+    %read = firrtl.object @Obj(in in: !firrtl.string, out out: !firrtl.string)
+    %field = firrtl.object.subfield %read[in] : !obj
     %use = firrtl.string.concat %field, %arg : !firrtl.string
     firrtl.propassign %field, %arg : !firrtl.string
 
     // Multiple drivers prevent promotion.
     // CHECK: %multi = firrtl.object @Obj
-    %multi = firrtl.object @Obj(in value: !firrtl.string, out result: !firrtl.string)
-    %first = firrtl.object.subfield %multi[value] : !obj
-    %second = firrtl.object.subfield %multi[value] : !obj
-    firrtl.propassign %first, %arg : !firrtl.string
-    firrtl.propassign %second, %arg : !firrtl.string
+    %multi = firrtl.object @Obj(in in: !firrtl.string, out out: !firrtl.string)
+    %f1 = firrtl.object.subfield %multi[in] : !obj
+    %f2 = firrtl.object.subfield %multi[in] : !obj
+    firrtl.propassign %f1, %arg : !firrtl.string
+    firrtl.propassign %f2, %arg : !firrtl.string
 
     // Missing driver prevents promotion of both objects, but not unrelated ones.
     // CHECK: %sink = firrtl.object @Obj
     // CHECK-NEXT: %src = firrtl.object @Obj
-    // CHECK: firrtl.object.create() : () -> !firrtl.class<@Empty()>
-    %sink = firrtl.object @Obj(in value: !firrtl.string, out result: !firrtl.string)
-    %src = firrtl.object @Obj(in value: !firrtl.string, out result: !firrtl.string)
-    %result = firrtl.object.subfield %src[result] : !obj
-    %value = firrtl.object.subfield %sink[value] : !obj
-    firrtl.propassign %value, %result : !firrtl.string
-    %other = firrtl.object @Empty()
+    // CHECK: %ok = firrtl.object.create(%arg)
+    %sink = firrtl.object @Obj(in in: !firrtl.string, out out: !firrtl.string)
+    %src = firrtl.object @Obj(in in: !firrtl.string, out out: !firrtl.string)
+    %srcOut = firrtl.object.subfield %src[out] : !obj
+    %sinkIn = firrtl.object.subfield %sink[in] : !obj
+    firrtl.propassign %sinkIn, %srcOut : !firrtl.string
+    %ok = firrtl.object @Obj(in in: !firrtl.string, out out: !firrtl.string)
+    %okIn = firrtl.object.subfield %ok[in] : !obj
+    firrtl.propassign %okIn, %arg : !firrtl.string
   }
 }
