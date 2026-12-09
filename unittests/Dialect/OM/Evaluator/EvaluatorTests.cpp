@@ -587,6 +587,45 @@ om.class @Option() -> (
   EXPECT_EQ(cycle->getValue().get(), cycle);
 }
 
+TEST_F(EvaluatorTests, NestedOptionRegistryRuntimeType) {
+  auto mod = parseModule(R"MLIR(
+    !items = !om.registry<!om.integer>
+    !inner = !om.option<!om.list<!items>>
+    !outer = !om.option<!inner>
+    om.class @Create() -> (value: !outer) {
+      %one = om.constant #om.integer<1 : si8> : !om.integer
+      %items = om.registry_create %one : !items
+      %list = om.list_create %items : !items
+      %inner = om.option_create %list : !inner
+      %outer = om.option_create %inner : !outer
+      om.class.fields %outer : !outer
+    }
+    om.class @Use(%value: !outer) -> (value: !outer) {
+      om.class.fields %value : !outer
+    }
+  )MLIR");
+  ASSERT_TRUE(mod);
+  Evaluator evaluator(*mod);
+  auto created = evaluator.instantiate(StringAttr::get(&context, "Create"), {});
+  ASSERT_TRUE(succeeded(created));
+  auto input = getField(*created, "value");
+  auto runtimeType = OptionType::get(OptionType::get(
+      ListType::get(ListType::get(OMIntegerType::get(&context)))));
+  EXPECT_EQ(input->getType(), runtimeType);
+
+  auto result =
+      evaluator.instantiate(StringAttr::get(&context, "Use"), {input});
+  ASSERT_TRUE(succeeded(result));
+  auto *outer = cast<evaluator::OptionValue>(getField(*result, "value").get());
+  EXPECT_EQ(outer->getType(), runtimeType);
+  ASSERT_TRUE(outer->hasValue());
+  auto *inner = cast<evaluator::OptionValue>(outer->getValue().get());
+  ASSERT_TRUE(inner->hasValue());
+  auto elements = getListElements(inner->getValue());
+  ASSERT_EQ(elements.size(), 1u);
+  EXPECT_EQ(getRegistryIntegers(elements[0]), (SmallVector<int64_t>{1}));
+}
+
 TEST_F(EvaluatorTests, InstantiateGraphRegion) {
   StringRef mod = R"MLIR(
 !ty = !om.class.type<@LinkedList>
