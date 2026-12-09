@@ -294,9 +294,17 @@ MacroRefExprSEOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
   return verifyMacroIdentSymbolUses(*this, getMacroNameAttr(), symbolTable);
 }
 
-/// Ensure that the symbol being instantiated exists and is a MacroDefOp.
+/// Ensure that the macro is declared and that every symbol in the body exists.
 LogicalResult MacroDefOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
-  return verifyMacroIdentSymbolUses(*this, getMacroNameAttr(), symbolTable);
+  if (failed(
+          verifyMacroIdentSymbolUses(*this, getMacroNameAttr(), symbolTable)))
+    return failure();
+  return verifyVerbatimFlatSymbolRefs(getOperation(), getSymbols(),
+                                      symbolTable);
+}
+
+LogicalResult MacroDefOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
+  return verifyVerbatimSymbols(getOperation(), getSymbols(), ns);
 }
 
 /// Ensure that the symbol being instantiated exists and is a MacroDefOp.

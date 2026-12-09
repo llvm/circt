@@ -382,7 +382,6 @@ static bool isConstantOrConstantTree(Value value) {
 /// This simplification helps expose constant comparisons that can be folded
 /// during FSM extraction, making transition guards easier to analyze.
 LogicalResult pushIcmp(ICmpOp op, PatternRewriter &rewriter) {
-  APInt lhs, rhs;
   if (op.getPredicate() == ICmpPredicate::eq &&
       op.getLhs().getDefiningOp<MuxOp>() &&
       (isConstantOrConstantTree(op.getLhs()) ||

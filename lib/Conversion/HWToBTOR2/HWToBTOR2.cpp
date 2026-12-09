@@ -865,8 +865,10 @@ public:
     // predicate)
     StringRef pred = stringifyICmpPredicate(op.getPredicate());
 
-    // Check for special cases where hw doesn't align with btor syntax
-    if (pred == "ne")
+    // Check for special cases where hw doesn't align with btor syntax.
+    if (pred == "ceq" || pred == "weq")
+      pred = "eq";
+    else if (pred == "ne" || pred == "cne" || pred == "wne")
       pred = "neq";
     else if (pred == "ule")
       pred = "ulte";
@@ -1177,9 +1179,11 @@ public:
 
   void visit(seq::FromClockOp op) {
     for (auto *user : op->getResult(0).getUsers()) {
-      if (!isa<sv::AlwaysOp, verif::ClockedAssertOp>(user)) {
+      if (!isa<sv::AlwaysOp, verif::ClockedAssertOp, verif::ClockedAssumeOp>(
+              user)) {
         op->emitError("This pass only supports seq.from_clock results being "
-                      "used by sv.always and verif.clocked_assert operations.");
+                      "used by sv.always, verif.clocked_assert and "
+                      "verif.clocked_assume operations.");
         signalPassFailure();
       }
     }
@@ -1212,11 +1216,7 @@ public:
               sv::VerbatimExprOp, sv::VerbatimExprSEOp, sv::IfOp, sv::IfDefOp,
               sv::IfDefProceduralOp, sv::AlwaysCombOp, seq::InitialOp,
               sv::AlwaysFFOp, seq::InitialOp, seq::YieldOp, hw::OutputOp,
-              hw::HWModuleOp, verif::FormalOp,
-              // Specifically ignore printfs, as we can't do anything with them
-              // in btor2
-              verif::FormatVerilogStringOp, verif::PrintOp>(
-            [&](auto expr) { ignore(op); })
+              hw::HWModuleOp, verif::FormalOp>([&](auto expr) { ignore(op); })
 
         // Anything else is considered unsupported and might cause a wrong
         // behavior if ignored, so an error is thrown

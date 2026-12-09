@@ -1,7 +1,7 @@
 // RUN: circt-opt --pass-pipeline='builtin.module(synth-tech-mapper{strategy=area test=true max-cuts-per-root=8})' %s | FileCheck %s --check-prefixes CHECK,AREA
 // RUN: circt-opt --pass-pipeline='builtin.module(synth-tech-mapper{strategy=timing test=true max-cuts-per-root=8})' %s | FileCheck %s --check-prefixes CHECK,TIMING
 
-hw.module @and_inv(in %a : i1, in %b : i1, out result : i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 1.0 : f64, arcs = [#synth.linear_timing_arc<1, 0, #synth.polarity<positive>>, #synth.linear_timing_arc<1, 0, #synth.polarity<positive>>], input_caps = {}>} {
+hw.module @and_inv(in %a : i1, in %b : i1, out result : i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 1.0 : f64, arcs = [#synth.linear_timing_arc<1, 0, #synth.polarity<positive>>, #synth.linear_timing_arc<1, 0, #synth.polarity<positive>>], input_caps = {a = 0.47 : f64, b = 0.33 : f64}>} {
     %false = hw.constant false
     %true = hw.constant true
     %0 = synth.aig.and_inv %a, %b, not %false, %true : i1
@@ -19,8 +19,9 @@ hw.module @and_inv_nn(in %a : i1, in %b : i1, out result : i1) attributes {synth
 }
 
 // Delay is shorter than @and_inv + @and_inv_n_n. Area is (significantly) larger than @and_inv_n + @and_inv_n_n.
+// @and_inv_3 uses intrinsic 0 and sensitivity 1, so the unit-load delay is 1.
 // Check that we use @and_inv_3 if strategy = timing, and @and_inv_n + @and_inv_n_n if strategy = area.
-hw.module @and_inv_3(in %a : i1, in %b : i1, in %c : i1, out result : i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 10.0 : f64, arcs = [#synth.linear_timing_arc<1, 0, #synth.polarity<positive>>, #synth.linear_timing_arc<1, 0, #synth.polarity<positive>>, #synth.linear_timing_arc<1, 0, #synth.polarity<positive>>], input_caps = {}>} {
+hw.module @and_inv_3(in %a : i1, in %b : i1, in %c : i1, out result : i1) attributes {synth.mapping_cost = #synth.mapping_cost<area = 10.0 : f64, arcs = [#synth.linear_timing_arc<0, 1, #synth.polarity<positive>>, #synth.linear_timing_arc<0, 1, #synth.polarity<positive>>, #synth.linear_timing_arc<0, 1, #synth.polarity<positive>>], input_caps = {}>} {
     %0 = synth.aig.and_inv %a, %b : i1
     %1 = synth.aig.and_inv not %0, %c : i1
     hw.output %1 : i1
@@ -86,16 +87,46 @@ hw.module @area_flow(in %a : i1, in %b : i1, in %c: i1, out result : i1) attribu
 // This is a test that needs area-flow to get an optimal result.
 // Area-flow is an optimization technique that considers the area impact
 // of a gate choice on its end point, not just the gate itself.
-// It produces sub-optimal mappings since currently area-flow is not implemented.
 // See "Heuristics for Area Minimization in LUT-Based FPGA Technology Mapping" for more details. 
 // CHECK-LABEL: @area_flow_test
 hw.module @area_flow_test(in %a : i1, in %b : i1, in %c: i1, out result : i1) {
-    // FIXME: If area-flow is implemented, this should be mapped to @area_flow with area strategy.
-    // CHECK:       hw.instance {{.*}} @and_inv_nn(
-    // CHECK-NEXT:  hw.instance {{.*}} @and_inv_n(
+    // AREA-NEXT:   %[[af:.+]] = hw.instance "{{[a-zA-Z0-9_]+}}" @area_flow(a: %a: i1, b: %b: i1, c: %c: i1) -> (result: i1) {test.arrival_times = [10]}
+    // AREA-NEXT:   hw.output %[[af]] : i1
+    // TIMING-NEXT: hw.instance {{.*}} @and_inv_nn(
+    // TIMING-NEXT: hw.instance {{.*}} @and_inv_n(
     %0 = synth.aig.and_inv not %a, not %b : i1
     %1 = synth.aig.and_inv not %c, %0 : i1
     hw.output %1 : i1
+}
+
+// When %0 has fanout > 1 (shared across multiple consumers), its area flow is
+// divided by its fanout count (1.0 / 3 = 0.333), so mapping each consumer via
+// @and_inv_n (1.0 + 0.333 = 1.333) beats duplicating %0 inside @area_flow (1.5).
+// CHECK-LABEL: @area_flow_shared_fanout_test
+hw.module @area_flow_shared_fanout_test(in %a : i1, in %b : i1, in %c : i1, in %d : i1, in %e : i1, out r1 : i1, out r2 : i1, out r3 : i1) {
+    // CHECK-NEXT: %[[shared:.+]] = hw.instance "{{[a-zA-Z0-9_]+}}" @and_inv_nn(a: %a: i1, b: %b: i1) -> (result: i1) {test.arrival_times = [1]}
+    // CHECK-NEXT: %[[o1:.+]] = hw.instance "{{[a-zA-Z0-9_]+}}" @and_inv_n(a: %c: i1, b: %[[shared]]: i1) -> (result: i1) {test.arrival_times = [2]}
+    // CHECK-NEXT: %[[o2:.+]] = hw.instance "{{[a-zA-Z0-9_]+}}" @and_inv_n(a: %d: i1, b: %[[shared]]: i1) -> (result: i1) {test.arrival_times = [2]}
+    // CHECK-NEXT: %[[o3:.+]] = hw.instance "{{[a-zA-Z0-9_]+}}" @and_inv_n(a: %e: i1, b: %[[shared]]: i1) -> (result: i1) {test.arrival_times = [2]}
+    // CHECK-NEXT: hw.output %[[o1]], %[[o2]], %[[o3]] : i1, i1, i1
+    %0 = synth.aig.and_inv not %a, not %b : i1
+    %1 = synth.aig.and_inv not %c, %0 : i1
+    %2 = synth.aig.and_inv not %d, %0 : i1
+    %3 = synth.aig.and_inv not %e, %0 : i1
+    hw.output %1, %2, %3 : i1, i1, i1
+}
+
+// Primary output usage (hw.output) also contributes to fanout: here %0 has
+// fanout = 2 (%1 and hw.output), so @and_inv_n has area-flow 1.0 + 1.0/2 = 1.5
+// with delay 2, beating @area_flow (area 1.5, delay 10) on tie-break.
+// CHECK-LABEL: @area_flow_shared_output_test
+hw.module @area_flow_shared_output_test(in %a : i1, in %b : i1, in %c : i1, out r1 : i1, out r2 : i1) {
+    // CHECK-NEXT: %[[shared:.+]] = hw.instance "{{[a-zA-Z0-9_]+}}" @and_inv_nn(a: %a: i1, b: %b: i1) -> (result: i1) {test.arrival_times = [1]}
+    // CHECK-NEXT: %[[o1:.+]] = hw.instance "{{[a-zA-Z0-9_]+}}" @and_inv_n(a: %c: i1, b: %[[shared]]: i1) -> (result: i1) {test.arrival_times = [2]}
+    // CHECK-NEXT: hw.output %[[o1]], %[[shared]] : i1, i1
+    %0 = synth.aig.and_inv not %a, not %b : i1
+    %1 = synth.aig.and_inv not %c, %0 : i1
+    hw.output %1, %0 : i1, i1
 }
 
 // Test primary inputs handling

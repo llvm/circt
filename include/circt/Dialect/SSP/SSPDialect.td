@@ -13,6 +13,7 @@ include "mlir/IR/OpBase.td"
 
 def SSPDialect : Dialect {
   let useDefaultOperationRegistration = 1;
+  let hasInitializer = 1;
   // TODO: Migrate custom assembly formats to prop-dict.
   let useStrictPropertiesInAssemblyFormat = 0;
   let name = "ssp";

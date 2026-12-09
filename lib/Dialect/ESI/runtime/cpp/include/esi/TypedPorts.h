@@ -348,6 +348,18 @@ private:
 
     size_t offset = 0;
     while (offset < size) {
+      // Copy runs of whole data frames straight from the message, without
+      // staging them in partial_.
+      if (remaining_ != 0 && partial_.empty() && size - offset >= kFrameSize) {
+        size_t n = std::min<size_t>(remaining_, (size - offset) / kFrameSize);
+        size_t old = pending_frames_.size();
+        pending_frames_.resize(old + n);
+        std::memcpy(pending_frames_.data() + old, bytes + offset,
+                    n * kFrameSize);
+        offset += n * kFrameSize;
+        remaining_ -= static_cast<count_type>(n);
+        continue;
+      }
       size_t needed = kFrameSize - partial_.size();
       size_t chunk = std::min(needed, size - offset);
       partial_.insert(partial_.end(), bytes + offset, bytes + offset + chunk);
@@ -381,6 +393,12 @@ private:
         if (!pending_header_)
           pending_header_ = frame;
         remaining_ = batchCount;
+        // Lists arrive as many bursts, so grow geometrically: reserving each
+        // burst's exact count would reallocate (and copy) on every burst.
+        size_t want = pending_frames_.size() + batchCount;
+        if (pending_frames_.capacity() < want)
+          pending_frames_.reserve(
+              std::max(want, 2 * pending_frames_.capacity()));
         continue;
       }
 

@@ -56,7 +56,7 @@ public:
           return failure();
 
         for (auto [val, res] : llvm::zip(op.getResults(), results)) {
-          auto attr = res.dyn_cast<Attribute>();
+          auto attr = llvm::dyn_cast_if_present<Attribute>(res);
           if (!attr)
             return failure();
 

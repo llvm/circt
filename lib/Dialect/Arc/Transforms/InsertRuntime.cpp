@@ -349,7 +349,6 @@ LogicalResult GlobalRuntimeContext::buildTraceInstrumentation() {
     return success();
 
   swapTraceBufferFn.used = true;
-  SetVector<Type> tappedTypes;
 
   mlirModuleOp.getBody()->walk([&](StateWriteOp writeOp) {
     if (!writeOp.getTraceTapModel().has_value())

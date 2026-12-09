@@ -2750,7 +2750,8 @@ public:
       return false;
 
     for (auto [res, val] : llvm::zip(results, op->getResults())) {
-      auto attr = llvm::dyn_cast_or_null<TypedAttr>(res.dyn_cast<Attribute>());
+      auto attr = llvm::dyn_cast_if_present<TypedAttr>(
+          llvm::dyn_cast_if_present<Attribute>(res));
       if (!attr)
         return false;
 

@@ -77,6 +77,49 @@ export PATH=$CIRCT_BUILD/bin:$PWD/ext/bin:$PATH
 python3 -m pytest lib/Dialect/ESI/runtime/tests/ -v
 ```
 
+On Windows (PowerShell), use the same build-tree workflow and run pytest from
+the active virtual environment interpreter. The venv Python must match the
+built extension ABI (for example, `esiCppAccel.cp312-win_amd64.pyd` requires
+Python 3.12):
+
+```powershell
+cd <repo-root>
+& .\utils\find-vs.ps1
+
+$env:CIRCT_BUILD = "$PWD\build\default"
+$env:PYTHONPATH = "$env:CIRCT_BUILD\tools\circt\python_packages\pycde;$env:CIRCT_BUILD\tools\circt\lib\Dialect\ESI\runtime\python"
+$env:PATH = "$env:CIRCT_BUILD\bin;$env:CIRCT_BUILD\lib;$env:CIRCT_BUILD\tools\circt\lib\Dialect\ESI\runtime\python\esiaccel;" + $env:PATH
+
+# Ensure runtime DLLs/tools are present in the in-tree esiaccel package layout.
+cmake --install $env:CIRCT_BUILD --prefix "$env:CIRCT_BUILD\tools\circt\lib\Dialect\ESI\runtime\python\esiaccel" --component ESIRuntime
+
+# Confirm imports resolve from the build tree and check ABI compatibility.
+python -c "import sys, pycde, esiaccel, esiaccel.codegen; print(sys.executable); print(pycde.__file__); print(esiaccel.__file__); print(esiaccel.codegen.__file__)"
+
+# Install test deps in that interpreter if needed.
+python -m pip install --upgrade pip setuptools nanobind pytest numpy psutil executing
+
+python -m pytest lib\Dialect\ESI\runtime\tests\unit\test_types.py -q
+python -m pytest lib\Dialect\ESI\runtime\tests -v
+```
+
+If you are testing from the standalone ESI runtime build
+(`lib/Dialect/ESI/runtime/build`) without installing `esiaccel`, point
+`PYTHONPATH` directly at the build-tree package:
+
+```powershell
+cd <repo-root>
+& .\utils\find-vs.ps1
+
+$env:PYTHONPATH = "$PWD\lib\Dialect\ESI\runtime\build\python"
+$env:PATH = "$PWD\lib\Dialect\ESI\runtime\build\python;$PWD\lib\Dialect\ESI\runtime\build;" + $env:PATH
+
+# Use the active venv interpreter, and ensure it matches the built extension
+# tag in build/python/esiaccel.
+python -m pip install --upgrade pip pytest numpy psutil executing nanobind
+python -m pytest lib\Dialect\ESI\runtime\tests -v
+```
+
 If `build/default` does not exist, use whichever `build/<name>` contains `CMakeCache.txt` and the `tools/circt` tree. This keeps `pycde` and `esiaccel` coming from the same CIRCT build, which is the preferred setup when co-developing across both projects.
 
 Additionally, the verilator linker needs `libEsiCosimDpiServer.so`. The cosim pytest framework looks for it at `<esiaccel-package>/lib/`. If the build tree does not already provide that directory, create symlinks:
@@ -179,9 +222,8 @@ Cosim failures usually look like one of: a hang/timeout, a wrong-data assertion,
 
 ### Common cosim-specific pitfalls
 - **Read-queue overflow deadlocks bidirectional flows.** With raw `ReadChannelPort::connect()` (i.e. `translateMessage=false`) every backend frame consumes one slot in the polling queue (default `maxDataQueueMsgs = 32`). If the host writes a long burst before reading any results, the device output buffer fills, the device stops draining its input, and the in-flight host `write()` deadlocks. Pass `ConnectOptions(/*bufferSize=*/0, /*translateMessage=*/false)` for unlimited buffering when the SW pattern is "write everything, then read everything." `TypedReadPort<T>` with a custom `TypeDeserializer` hides this because the deserializer batches frames into a single queued message — switching from typed to raw reads can silently introduce the deadlock.
-- **Cosim backpressures end to end (protocol v4).** A to-host channel stalls the hardware once the host's read queue (`bufferSize`, default 32) plus the in-flight limit (also `bufferSize`, default 32) fill up. Host writes block or `tryWrite()` fails once 16 frames (or the write port's `bufferSize`) are unconsumed by the hardware. Write-everything-then-read patterns that used to pass under cosim may now deadlock exactly as they would on hardware; `bufferSize = 0` makes either side unbounded. A `WriteCosimChannelPort` which is never `connect()`ed keeps the default in-flight limit, so internal service ports which must not be flow controlled have to be connected explicitly.
 - **DMA channel engines (`OneItemBuffersToHost` / `OneItemBuffersFromHost`) are one-frame-at-a-time.** `OneItemBuffersToHostReadPort::pollImpl` only re-arms the device buffer when `invokeCallback()` returns true. A full polling queue therefore stops device progress entirely — same root cause as above, but the symptom is harder to spot because nothing on the wire looks broken.
-- **Use `asMessageData(scratch)` to read a `SegmentedMessageData` as flat bytes.** It returns the message itself if it is already a `MessageData`, and only flattens (copies) other messages, into `scratch`. `toMessageData()` always copies. `MessageData` is movable (noexcept), so moving one doesn't copy its payload.
+- **`MessageData` is effectively non-movable.** It has a user-declared destructor and no move ops, so `std::move(MessageData)` copies the underlying byte vector. Don't rely on move-only semantics in hot paths or queueing wrappers.
 - **`MessageData::from(T&)` uses `sizeof(T)`, not the wire width.** For non-byte-aligned ESI types (e.g., `si24`, `ui4`) this produces the wrong frame size. Compute wire bytes from the port's bit width (`(bitWidth + 7) / 8`) and memcpy the low bytes; sign-extend on read using the actual bit width, not `sizeof(T)*8`.
 - **Multi-segment / list types need a stateful `TypeDeserializer`.** Per-port deserializers (`PODTypeDeserializer<T>` or `T::TypeDeserializer`) collapse N raw frames into one `unique_ptr<T>` returned from `read()`/`readAsync()`. If you see "one segment per read" behavior in the host but the HW is generating header+body+footer frames, you probably need a deserializer rather than a queue-size knob.
 - **Channel handshake gating.** When unwrapping ValidReady, upstream `ready` should be gated by downstream `ready AND xact_valid`, otherwise messages get consumed without being forwarded. This is the standard idiom in `Channel.join` / `ChannelSignal.fork`; mirror it in any custom HW you build.

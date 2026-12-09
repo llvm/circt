@@ -52,7 +52,7 @@ hw.module @test(in %a : i4, in %b : i2, out result : i3) {
     // CHECK-NEXT: and1 2 cuts: {and1}@t2d0 {a2, b0}@t2d1
     // ROOT8-NEXT: and2 2 cuts: {and2}@t2d0 {a3, b1}@t8d1
     // ROOT8-NEXT: out0 3 cuts: {out0}@t2d0 {a0, a1, b0}@t128d1 {b0, and0}@t8d2
-    // ROOT8-NEXT: out1 5 cuts: {out1}@t2d0 {a0, a1, a2, b0}@t112d1 {and0, and1}@t4d2 {a0, a1, and1}@t112d2 {a2, b0, and0}@t2d2
+    // ROOT8-NEXT: out1 5 cuts: {out1}@t2d0 {a0, a1, a2, b0}@t112d1 {a2, b0, and0}@t2d2 {a0, a1, and1}@t112d2 {and0, and1}@t4d2
     // ROOT8-NEXT: out2 3 cuts: {out2}@t2d0 {a3, b1}@t8d1 {b1, and2}@t8d2
     // Check that the cuts are correctly limited when max-cuts-per-root is set to 2.
     // Currently (depth, input size) is used as the cut priority.

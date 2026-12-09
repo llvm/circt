@@ -14,6 +14,7 @@ include "mlir/IR/OpBase.td"
 
 def DebugDialect : Dialect {
   let useDefaultOperationRegistration = 1;
+  let hasInitializer = 1;
   let name = "dbg";
   let summary = "Facilities to represent debug information";
   let cppNamespace = "circt::debug";

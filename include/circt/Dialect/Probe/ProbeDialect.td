@@ -13,6 +13,7 @@ include "mlir/IR/DialectBase.td"
 
 def ProbeDialect : Dialect {
   let useDefaultOperationRegistration = 1;
+  let hasInitializer = 1;
   let name = "probe";
   let summary = "SSA-based hardware probe handles";
   let cppNamespace = "circt::probe";

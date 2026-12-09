@@ -1517,8 +1517,8 @@ firrtl.circuit "PropEqInvalidRhs" {
 }
 
 // -----
-// Different property types cannot be compared even when both types are
-// supported by prop.eq.
+// The IR requires matching types. Mixed Class/AnyRef comparisons in FIRRTL
+// source require an explicit Class-to-AnyRef cast in the IR.
 firrtl.circuit "PropEqMismatchedClassAnyRef" {
   firrtl.class @Foo() {}
   firrtl.module @PropEqMismatchedClassAnyRef(
@@ -3296,6 +3296,42 @@ firrtl.circuit "BindTargetMissingDoNotPrintFlag" {
 
 // -----
 
+firrtl.circuit "VerbatimExprInnerRef" {
+  firrtl.module @VerbatimExprInnerRef() {
+    // expected-error @below {{inner symbol reference #hw.innerNameRef<@VerbatimExprInnerRef::@nonexistent> could not be found}}
+    %0 = firrtl.verbatim.expr "MACRO" : () -> !firrtl.uint<1> {symbols = [#hw.innerNameRef<@VerbatimExprInnerRef::@nonexistent>]}
+  }
+}
+
+// -----
+
+firrtl.circuit "VerbatimWireInnerRef" {
+  firrtl.module @VerbatimWireInnerRef() {
+    // expected-error @below {{inner symbol reference #hw.innerNameRef<@Nonexistent::@w> could not be found}}
+    %0 = firrtl.verbatim.wire "MACRO" : () -> !firrtl.uint<1> {symbols = [#hw.innerNameRef<@Nonexistent::@w>]}
+  }
+}
+
+// -----
+
+firrtl.circuit "VerbatimExprSymbol" {
+  firrtl.module @VerbatimExprSymbol() {
+    // expected-error @below {{'firrtl.verbatim.expr' op references nonexistent symbol 'Nonexistent'}}
+    %0 = firrtl.verbatim.expr "{{0}}" : () -> !firrtl.uint<1> {symbols = [@Nonexistent]}
+  }
+}
+
+// -----
+
+firrtl.circuit "VerbatimWireSymbol" {
+  firrtl.module @VerbatimWireSymbol() {
+    // expected-error @below {{'firrtl.verbatim.wire' op references nonexistent symbol 'Nonexistent'}}
+    %0 = firrtl.verbatim.wire "{{0}}" : () -> !firrtl.uint<1> {symbols = [@Nonexistent]}
+  }
+}
+
+// -----
+
 firrtl.circuit "InvalidCatOperands" {
   firrtl.module @InvalidCatOperands(in %in: !firrtl.vector<uint<4>, 4>) {
     %a = firrtl.wire : !firrtl.uint<4>
@@ -3906,6 +3942,16 @@ firrtl.circuit "RegistryCustomMismatch" {
                                          in %value: !firrtl.string) {
     // expected-error @+1 {{use of value '%value' expects different type than prior uses: '!firrtl.integer' vs '!firrtl.string'}}
     firrtl.registry.insert %items, %value : !firrtl.registry<integer>
+  }
+}
+
+// -----
+
+firrtl.circuit "RegistryOutputPort" {
+  firrtl.module @RegistryOutputPort(out %items: !firrtl.registry<integer>) {
+    %one = firrtl.integer 1
+    // expected-error @+1 {{registry has sink flow, expected source or duplex flow}}
+    firrtl.registry.insert %items, %one : !firrtl.registry<integer>
   }
 }
 

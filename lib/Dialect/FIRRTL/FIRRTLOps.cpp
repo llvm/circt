@@ -5046,6 +5046,14 @@ void ListCreateOp::print(OpAsmPrinter &p) {
   p << " : " << getType();
 }
 
+LogicalResult RegistryInsertOp::verify() {
+  auto flow = foldFlow(getRegistry());
+  if (!isValidSrc(flow))
+    return emitOpError("registry has ")
+           << toString(flow) << ", expected source or duplex flow";
+  return success();
+}
+
 LogicalResult ListCreateOp::verify() {
   if (getElements().empty())
     return success();
@@ -6271,6 +6279,39 @@ FIRRTLType TailPrimOp::inferReturnType(FIRRTLType input, int64_t amount,
 // VerbatimExprOp
 //===----------------------------------------------------------------------===//
 
+/// Verify that every inner reference in a verbatim op's symbols resolves.
+static LogicalResult verifyVerbatimSymbols(Operation *op, ArrayAttr symbols,
+                                           hw::InnerRefNamespace &ns) {
+  for (auto symbol : symbols)
+    if (auto innerRef = dyn_cast<hw::InnerRefAttr>(symbol))
+      if (!ns.lookup(innerRef))
+        return op->emitError() << "inner symbol reference " << innerRef
+                               << " could not be found";
+  return success();
+}
+
+/// Verify that every symbol reference in a verbatim op's symbols resolves.
+static LogicalResult
+verifyVerbatimFlatSymbolRefs(Operation *op, ArrayAttr symbols,
+                             SymbolTableCollection &symbolTable) {
+  for (auto symbol : symbols)
+    if (auto flatRef = dyn_cast<FlatSymbolRefAttr>(symbol))
+      if (!symbolTable.lookupNearestSymbolFrom(op, flatRef))
+        return op->emitOpError("references nonexistent symbol '")
+               << flatRef.getValue() << "'";
+  return success();
+}
+
+LogicalResult VerbatimExprOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
+  return verifyVerbatimSymbols(getOperation(), getSymbols(), ns);
+}
+
+LogicalResult
+VerbatimExprOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  return verifyVerbatimFlatSymbolRefs(getOperation(), getSymbols(),
+                                      symbolTable);
+}
+
 void VerbatimExprOp::getAsmResultNames(
     function_ref<void(Value, StringRef)> setNameFn) {
   // If the text is macro like, then use a pretty name.  We only take the
@@ -6289,6 +6330,16 @@ void VerbatimExprOp::getAsmResultNames(
 //===----------------------------------------------------------------------===//
 // VerbatimWireOp
 //===----------------------------------------------------------------------===//
+
+LogicalResult VerbatimWireOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
+  return verifyVerbatimSymbols(getOperation(), getSymbols(), ns);
+}
+
+LogicalResult
+VerbatimWireOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  return verifyVerbatimFlatSymbolRefs(getOperation(), getSymbols(),
+                                      symbolTable);
+}
 
 void VerbatimWireOp::getAsmResultNames(
     function_ref<void(Value, StringRef)> setNameFn) {

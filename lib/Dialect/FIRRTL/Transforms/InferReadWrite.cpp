@@ -264,7 +264,7 @@ private:
   bool sameDriver(Value rClock, Value wClock) {
     if (rClock == wClock)
       return true;
-    DenseSet<Value> rClocks, wClocks;
+    DenseSet<Value> rClocks;
     while (rClock) {
       // Record all the values which are indirectly connected to the clock
       // port.

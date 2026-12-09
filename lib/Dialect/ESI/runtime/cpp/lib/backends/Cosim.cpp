@@ -22,7 +22,9 @@
 #include "esi/backends/RpcClient.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -632,14 +634,64 @@ public:
 
   uint64_t address() const { return getBits(bytes, addrOff, 64); }
   uint8_t tag() const { return getBits(bytes, tagOff, 8); }
-  uint8_t dataByte(size_t i) const {
-    return getBits(bytes, dataOff + 8 * i, 8);
-  }
   // Number of valid data bytes in this beat (data_size holds valid_bytes - 1).
   size_t validBytes() const { return getBits(bytes, 1, sizeWidth) + 1; }
   bool last() const { return getBits(bytes, 0, 1) != 0; }
 
+  // Store the valid data bytes at `dst` the way a DMA write lands in a real
+  // host's memory: as a sequence of naturally aligned stores, each as large as
+  // possible (up to 64 bits) and each atomic. A write to an unaligned address
+  // grows its stores until it reaches 8-byte alignment, continues with 64-bit
+  // stores, then shrinks them for the tail. For example, 3 bytes at an even
+  // address are a 16-bit store followed by an 8-bit store, while at an odd
+  // address they're an 8-bit store followed by a 16-bit store.
+  void storeTo(uint8_t *dst) const {
+    size_t n = validBytes();
+    for (size_t i = 0; i < n;) {
+      // Alignment (capped at maxStoreBytes) is the address's lowest set bit.
+      uintptr_t addr = reinterpret_cast<uintptr_t>(dst + i);
+      size_t align = size_t{1} << std::countr_zero(addr | maxStoreBytes);
+      size_t chunk = std::bit_floor(std::min(n - i, align));
+      uint64_t val = getBits(bytes, dataOff + 8 * i, 8 * chunk);
+      switch (chunk) {
+      case 8:
+        atomicStore<uint64_t>(dst + i, val);
+        break;
+      case 4:
+        atomicStore<uint32_t>(dst + i, val);
+        break;
+      case 2:
+        atomicStore<uint16_t>(dst + i, val);
+        break;
+      default:
+        dst[i] = static_cast<uint8_t>(val);
+        break;
+      }
+      i += chunk;
+    }
+  }
+
 private:
+  // A wide store is only usable if it's a single hardware store that puts the
+  // little-endian value from getBits() in memory unchanged: a little-endian
+  // host, a lock-free atomic_ref, and no alignment stricter than natural.
+  template <typename T>
+  static constexpr bool isSingleStore =
+      std::endian::native == std::endian::little &&
+      std::atomic_ref<T>::is_always_lock_free &&
+      std::atomic_ref<T>::required_alignment == sizeof(T);
+  // The largest store size usable along with every smaller one.
+  static constexpr size_t maxStoreBytes = !isSingleStore<uint16_t>   ? 1
+                                          : !isSingleStore<uint32_t> ? 2
+                                          : !isSingleStore<uint64_t> ? 4
+                                                                     : 8;
+
+  template <typename T>
+  static void atomicStore(uint8_t *dst, uint64_t val) {
+    std::atomic_ref<T>(*reinterpret_cast<T *>(dst))
+        .store(static_cast<T>(val), std::memory_order_release);
+  }
+
   const uint8_t *bytes;
   size_t sizeWidth, dataOff, tagOff, addrOff;
 };
@@ -815,10 +867,7 @@ public:
                 " tag=" + std::to_string(req.tag()) +
                 " last=" + std::to_string(req.last());
         });
-    uint8_t *dataPtr = reinterpret_cast<uint8_t *>(req.address());
-    size_t validBytes = req.validBytes();
-    for (size_t i = 0; i < validBytes; ++i)
-      dataPtr[i] = req.dataByte(i);
+    req.storeTo(reinterpret_cast<uint8_t *>(req.address()));
     HostMemWriteResp resp = req.tag();
     return MessageData::from(resp);
   }

@@ -17,6 +17,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/Compiler.h"
 #include "llvm/Support/raw_ostream.h"
 #include <array>
 #include <cstdint>
@@ -291,9 +292,9 @@ struct SOPForm {
   /// Compute the truth table represented by this SOP form
   llvm::APInt computeTruthTable() const;
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
   /// Debug dump method for SOP forms
-  void dump(llvm::raw_ostream &os = llvm::errs()) const;
+  LLVM_DUMP_METHOD void dump(llvm::raw_ostream &os = llvm::errs()) const;
 #endif
 };
 

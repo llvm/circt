@@ -181,9 +181,36 @@ def LowerArcsToFuncs : Pass<"arc-lower-arcs-to-funcs", "mlir::ModuleOp"> {
   let dependentDialects = ["mlir::func::FuncDialect", "mlir::LLVM::LLVMDialect"];
 }
 
-def LowerClocksToFuncs : Pass<"arc-lower-clocks-to-funcs", "mlir::ModuleOp"> {
-  let summary = "Lower clock trees into functions";
+def ExtractModelFunctions
+    : Pass<"arc-extract-model-functions", "mlir::ModuleOp"> {
+  let summary = "Extract the initial, eval, and final functions of models";
+  let description = [{
+    Move the bodies of the `arc.initial` and `arc.final` ops of each model into
+    separate functions and register them as the model's initializer and
+    finalizer. Pure operations outside of the regions are cloned into the
+    functions; all other values used by the regions must be arguments of the
+    model.
+
+    Afterwards, move all remaining operations of the model body into a separate
+    function and register it as the model's eval function. Only the operations
+    describing the model's storage layout, such as `arc.alloc_state` and
+    `arc.root_input`, remain in the model. These must not have any uses, which
+    is the case after state allocation.
+
+    All functions take the same arguments as the model.
+  }];
   let dependentDialects = ["mlir::func::FuncDialect", "mlir::scf::SCFDialect"];
+}
+
+def LowerContextOpsPass : Pass<"arc-lower-context-ops"> {
+  let summary = "Lower core dialect ops that operate on the model context";
+  let description = [{
+    Convert the ops of other dialects that require the model context, such as
+    `llhd.current_time`, into their Arc counterparts. This pass produces
+    `arc.inferred_context` ops that are expected to be resolved later by
+    `arc-infer-context`.
+  }];
+  let dependentDialects = ["arc::ArcDialect", "llhd::LLHDDialect"];
 }
 
 def LowerProcessesPass : Pass<"arc-lower-processes", "mlir::ModuleOp"> {

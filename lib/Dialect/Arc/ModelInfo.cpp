@@ -135,7 +135,8 @@ LogicalResult circt::arc::collectModels(mlir::ModuleOp module,
                       [](auto &a, auto &b) { return a.offset < b.offset; });
     models.emplace_back(std::string(modelOp.getName()),
                         *modelOp.getStorageBytes(), std::move(states),
-                        modelOp.getInitialFnAttr(), modelOp.getFinalFnAttr());
+                        modelOp.getInitialFnAttr(), modelOp.getEvalFnAttr(),
+                        modelOp.getFinalFnAttr());
   }
 
   return success();
@@ -153,6 +154,8 @@ void circt::arc::serializeModelInfoToJson(llvm::raw_ostream &outputStream,
         json.attribute("initialFnSym", !model.initialFnSym
                                            ? ""
                                            : model.initialFnSym.getValue());
+        json.attribute("evalFnSym",
+                       !model.evalFnSym ? "" : model.evalFnSym.getValue());
         json.attribute("finalFnSym",
                        !model.finalFnSym ? "" : model.finalFnSym.getValue());
         json.attributeArray("states", [&] {
@@ -209,6 +212,7 @@ circt::arc::ModelInfoAnalysis::ModelInfoAnalysis(Operation *container) {
            "Expected size of storage to be known");
     infoMap.try_emplace(modelOp, std::string(modelOp.getName()),
                         *modelOp.getStorageBytes(), std::move(states),
-                        modelOp.getInitialFnAttr(), modelOp.getFinalFnAttr());
+                        modelOp.getInitialFnAttr(), modelOp.getEvalFnAttr(),
+                        modelOp.getFinalFnAttr());
   }
 }
