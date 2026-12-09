@@ -312,6 +312,37 @@ static inline Value castToMoore(OpBuilder &builder, Location loc,
   return v;
 }
 
+/// Returns true if `type` is a fixed-size unpacked array whose elements are
+/// packed types or, recursively, such arrays.
+static bool isFlattenableUnpackedArray(Type type) {
+  auto arrayType = dyn_cast<moore::UnpackedArrayType>(type);
+  if (!arrayType || !arrayType.getBitSize())
+    return false;
+  Type elementType = arrayType.getElementType();
+  return isa<moore::PackedType>(elementType) ||
+         isFlattenableUnpackedArray(elementType);
+}
+
+/// Concatenates the elements of an unpacked array, as accepted by
+/// `isFlattenableUnpackedArray`, into a single simple bit vector.
+static Value flattenUnpackedArray(Context &context, Value array, Location loc) {
+  auto arrayType = cast<moore::UnpackedArrayType>(array.getType());
+  SmallVector<Value> elements;
+  for (unsigned i = 0, e = arrayType.getSize(); i < e; ++i) {
+    Value element = moore::ExtractOp::create(
+        context.builder, loc, arrayType.getElementType(), array, i);
+    if (isa<moore::UnpackedArrayType>(element.getType()))
+      element = flattenUnpackedArray(context, element, loc);
+    else
+      element = context.materializePackedToSBVConversion(element, loc,
+                                                         /*fallible=*/false);
+    if (!element)
+      return {};
+    elements.push_back(element);
+  }
+  return moore::ConcatOp::create(context.builder, loc, elements);
+}
+
 FailureOr<Value> Context::convertSampledValueCallArity1(
     const slang::ast::SystemSubroutine &subroutine, Location loc, Value value,
     Type originalType, Value clockVal) {
@@ -452,6 +483,19 @@ Value Context::convertSampledValueCallExpression(
 
   // Convert the first argument to int type.
   firstArgVal = this->convertRvalueExpression(*args[0]);
+  if (!firstArgVal)
+    return {};
+  // `$stable` and `$changed` only compare the sampled value with its past
+  // value, which for an unpacked array can be done on the concatenation of
+  // its elements.
+  using ksn = slang::parsing::KnownSystemName;
+  if ((subroutine.knownNameId == ksn::Stable ||
+       subroutine.knownNameId == ksn::Changed) &&
+      isFlattenableUnpackedArray(firstArgVal.getType())) {
+    firstArgVal = flattenUnpackedArray(*this, firstArgVal, loc);
+    if (!firstArgVal)
+      return {};
+  }
   if (isa<moore::PackedType>(firstArgVal.getType())) {
     firstArgVal = materializePackedToSBVConversion(firstArgVal, loc,
                                                    /*fallible=*/false);

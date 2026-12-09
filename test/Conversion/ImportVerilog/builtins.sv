@@ -1857,3 +1857,33 @@ module ReadMemBuiltins;
     $readmemh("mem.data", mem, startDyn, finishDyn);
   end
 endmodule
+
+// CHECK-LABEL: moore.module @SampledValueUnpackedArrays
+module SampledValueUnpackedArrays(
+  input logic clk,
+  input logic [7:0] a [2],
+  input bit [3:0] b [2][3]
+);
+  // CHECK: [[A_VAL:%.+]] = moore.read %a
+  // CHECK-NEXT: [[A0:%.+]] = moore.extract [[A_VAL]] from 0 : uarray<2 x l8> -> l8
+  // CHECK-NEXT: [[A1:%.+]] = moore.extract [[A_VAL]] from 1 : uarray<2 x l8> -> l8
+  // CHECK-NEXT: [[A:%.+]] = moore.concat [[A0]], [[A1]] : (!moore.l8, !moore.l8) -> l16
+  // CHECK: [[A_INT:%.+]] = moore.logic_to_int [[A]] : l16
+  // CHECK: [[A_I16:%.+]] = moore.to_builtin_int [[A_INT]] : i16
+  // CHECK: [[A_PAST:%.+]] = ltl.past [[A_I16]], 1 clk {{%.+}} : i16
+  // CHECK: comb.icmp eq [[A_PAST]], [[A_I16]] : i16
+  assert property (@(posedge clk) $stable(a));
+
+  // CHECK: [[B_VAL:%.+]] = moore.read %b
+  // CHECK-NEXT: [[B0:%.+]] = moore.extract [[B_VAL]] from 0 : uarray<2 x uarray<3 x i4>> -> uarray<3 x i4>
+  // CHECK-COUNT-3: moore.extract [[B0]] from {{[0-2]}} : uarray<3 x i4> -> i4
+  // CHECK-NEXT: [[B0_FLAT:%.+]] = moore.concat {{.*}} -> i12
+  // CHECK-NEXT: [[B1:%.+]] = moore.extract [[B_VAL]] from 1 : uarray<2 x uarray<3 x i4>> -> uarray<3 x i4>
+  // CHECK-COUNT-3: moore.extract [[B1]] from {{[0-2]}} : uarray<3 x i4> -> i4
+  // CHECK-NEXT: [[B1_FLAT:%.+]] = moore.concat {{.*}} -> i12
+  // CHECK: [[B:%.+]] = moore.concat [[B0_FLAT]], [[B1_FLAT]] : (!moore.i12, !moore.i12) -> i24
+  // CHECK: [[B_I24:%.+]] = moore.to_builtin_int [[B]] : i24
+  // CHECK: [[B_PAST:%.+]] = ltl.past [[B_I24]], 1 clk {{%.+}} : i24
+  // CHECK: comb.icmp ne [[B_PAST]], [[B_I24]] : i24
+  assert property (@(posedge clk) $changed(b));
+endmodule
