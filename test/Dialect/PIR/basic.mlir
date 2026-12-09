@@ -270,14 +270,25 @@ pir.cell @test {} {
   // CHECK: %cp1, %cp2, %cp3 = pir.input : !pir.clocked_property, !pir.clocked_property, !pir.clocked_property
   %cp1, %cp2, %cp3 = pir.input : !pir.clocked_property, !pir.clocked_property, !pir.clocked_property
 
+  // CHECK: {{%.+}} = pir.not %cp1 : !pir.clocked_property
+  %n_cp = pir.not %cp1 : !pir.clocked_property
+
   // CHECK: {{%.+}} = pir.or %cp1, %cp2, %cp3 : !pir.clocked_property
   %or_cp = pir.or %cp1, %cp2, %cp3 : !pir.clocked_property
 
   // CHECK: {{%.+}} = pir.and %cp1, %cp2, %cp3 : !pir.clocked_property
   %and_cp = pir.and %cp1, %cp2, %cp3 : !pir.clocked_property
 
-  // CHECK: {{%.+}} = pir.not %cp1 : !pir.clocked_property
-  %n_cp = pir.not %cp1 : !pir.clocked_property
+  // CHECK: {{%.+}} = pir.iff %cp1, %cp2
+  %cp_iff_cp = pir.iff %cp1, %cp2
+
+  // CHECK: {{%.+}} = pir.implies %cp1, %cp2
+  %cp_implies_cp = pir.implies %cp1, %cp2
+
+  // CHECK: {{%.+}} = pir.if %b then %cp1
+  // CHECK: {{%.+}} = pir.if %b then %cp2 else %cp1
+  %ifbthencp = pir.if %b then %cp1
+  %ifthenelse = pir.if %b then %cp2 else %cp1
 
   // CHECK: {{%.+}} = pir.nexttime[42] %cp1 : !pir.clocked_property
   // CHECK: {{%.+}} = pir.nexttime strong[42] %cp1 : !pir.clocked_property
@@ -289,17 +300,40 @@ pir.cell @test {} {
   %cs_clkoi_cp = pir.clk_overlapped_implication %cs1, %cp1
   %s_noi_p = pir.non_overlapped_implication %cs1, %cp1
 
+  // CHECK: {{%.+}} = pir.clk_overlapped_followed_by %cs1, %cp1
+  // CHECK: {{%.+}} = pir.non_overlapped_followed_by %cs1, %cp1
+  %cs_clkofb_cp = pir.clk_overlapped_followed_by %cs1, %cp1
+  %cs_nofb_cp = pir.non_overlapped_followed_by %cs1, %cp1
+
   // CHECK: {{%.+}} = pir.until %cp1, %cp2 : !pir.clocked_property
   %cp1_until_cp2 = pir.until %cp1, %cp2 : !pir.clocked_property
 
   // CHECK: {{%.+}} = pir.s_until %cp1, %cp2
   %cp1_suntil_cp2 = pir.s_until %cp1, %cp2 
 
+  // CHECK: {{%.+}} = pir.until_with %cp1, %cp2
+  %cp1_untilw_cp2 = pir.until_with %cp1, %cp2 
+
   // CHECK: {{%.+}} = pir.s_until_with %cp1, %cp2 : !pir.clocked_property
   %cp1_suntilw_cp2 = pir.s_until_with %cp1, %cp2 : !pir.clocked_property
 
-  // CHECK: {{%.+}} = pir.until_with %cp1, %cp2
-  %cp1_untilw_cp2 = pir.until_with %cp1, %cp2 
+  // CHECK: {{%.+}} = pir.always %cp1
+  // CHECK: {{%.+}} = pir.always_ranged[42] %cp1
+  // CHECK: {{%.+}} = pir.always_ranged[42 : + 27] %cp1
+  // CHECK: {{%.+}} = pir.s_always[42 : + 27] %cp1
+  %alwayscp1 = pir.always %cp1
+  %always_ranged42cp1 = pir.always_ranged[42] %cp1
+  %always_ranged4269cp1 = pir.always_ranged[42 :+ 27] %cp1
+  %salwayscp1 = pir.s_always[42 :+ 27] %cp1 
+
+  // CHECK: {{%.+}} = pir.eventually[42 : + 27] %cp1
+  // CHECK: {{%.+}} = pir.s_eventually %cp1
+  // CHECK: {{%.+}} = pir.s_eventually_ranged[42] %cp1
+  // CHECK: {{%.+}} = pir.s_eventually_ranged[42 : + 27] %cp1
+  %evcp1 = pir.eventually[42 :+ 27] %cp1
+  %sevcp1 = pir.s_eventually %cp1
+  %sevr42cp1 = pir.s_eventually_ranged[42] %cp1
+  %sevr4269cp1 = pir.s_eventually_ranged[42 :+ 27] %cp1 
 
   // CHECK: {{%.+}} = pir.accept %cp1 on %b : !pir.clocked_property
   %acc_cp = pir.accept %cp1 on %b : !pir.clocked_property
@@ -307,8 +341,10 @@ pir.cell @test {} {
   // CHECK: {{%.+}} = pir.reject %cp1 on %b : !pir.clocked_property
   %rej_cp = pir.reject %cp1 on %b : !pir.clocked_property
 
-  // CHECK: {{%.+}} = pir.clk_overlapped_followed_by %cs1, %cp1
-  // CHECK: {{%.+}} = pir.non_overlapped_followed_by %cs1, %cp1
-  %cs_clkofb_cp = pir.clk_overlapped_followed_by %cs1, %cp1
-  %cs_nofb_cp = pir.non_overlapped_followed_by %cs1, %cp1
+  // CHECK: {{%.+}} = pir.sync_accept %cp1 on %b
+  %sacc_cp = pir.sync_accept %cp1 on %b
+
+  // CHECK: {{%.+}} = pir.sync_reject %cp1 on %b
+  %srej_cp = pir.sync_reject %cp1 on %b
+
 }

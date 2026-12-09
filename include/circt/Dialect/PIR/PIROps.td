@@ -961,6 +961,67 @@ def RejectOnOp: SimpleAbortOp<"reject"> {
 // Clocked Properties Only
 //===----------------------------------------------------------------------===//
 
+class ImplicationLikeOp<string mnemonic, list<Trait> traits = []>
+  : PIRInnerOp<mnemonic, traits # [Pure]> {
+  let arguments = (ins
+    PIRClockedPropertyType:$antecedant,
+    PIRClockedPropertyType:$consequent
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $antecedant `,` $consequent attr-dict
+  }];
+}
+
+def IffOp: ImplicationLikeOp<"iff"> {
+  let summary = "Concurrent if and only if (<=>) logical operator.";
+  let description = [{
+    Concurrent logical operator that is true if and only if both argument 
+    properties have the same truth value at the same time-step.
+  }];
+}
+
+def ImpliesOp: ImplicationLikeOp<"implies"> {
+  let summary = "Concurrent implication (->) logical operator.";
+  let description = [{
+    Concurrent logical operator that is true ifthe first 
+    argument property is false or if the second argument 
+    property is true at the same time-step. 
+
+    Differs from the overlapping and non-overlapping implications 
+    which evaluate the operands sequentially.
+  }];
+}
+
+def IfOp: PIRInnerOp<"if", [Pure]> {
+  let summary = "If then else operator for clocked properties.";
+  let description = [{
+    If then else operator for clocked properties. the property is satisfied 
+    if <bool> does not hold, or if the condition holds and the first argument 
+    property holds (equivalent to overlapped implication). In the case of 
+    clk-prop-if-else, if the condition does not holds, additionally, the second 
+    argument property must hold in order for the property to be satisfied.
+  }];
+
+  let arguments = (ins
+    I1:$cond,
+    PIRClockedPropertyType:$if_prop,
+    Optional<PIRClockedPropertyType>:$else_prop
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $cond `then` $if_prop (`else` $else_prop^)? attr-dict
+  }];
+}
+
 def ClockedOverlappedImplicationOp: PIRInnerOp<"clk_overlapped_implication", [Pure]> {
   let summary = "Overlapped implication between a clocked sequence and clocked property.";
   let description = [{
@@ -1103,5 +1164,226 @@ def StrongUntilOp: PIRInnerOp<"s_until", [Pure]> {
     $lhs `,` $rhs attr-dict
   }];
 } 
+
+def AlwaysOp: PIRInnerOp<"always", [Pure]> {
+  let summary = "Weak check that a given property always holds.";
+  let description = [{
+    The input property is checked to hold at every current or future time step, 
+    if it exists. This check uses weak semantics.
+  }];
+
+  let arguments = (ins
+    PIRClockedPropertyType:$input
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $input attr-dict
+  }];
+}
+
+def AlwaysRangedOp: PIRInnerOp<"always_ranged", [Pure]> {
+  let summary = "Weak check that a given property always holds within a range.";
+  let description = [{
+    The input property is checked to hold at every current or future time step, 
+    if it exists. This is a weak check that the property must hold at each time step in 
+    the (possibly unbounded) range, if the time step exists.
+
+    The range is described using a base and the number of elements in the range (`more`),
+    e.g.,
+    ```
+    %cp = pir.input : !pir.clocked_property
+    
+    // Checks in the range 42 .. 69
+    %a = pir.always_ranged[42 :+ 27] %cp
+    ```
+  }];
+
+  let arguments = (ins
+    PIRClockedPropertyType:$input,
+    I64Attr:$base, 
+    OptionalAttr<I64Attr>:$more
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    `[` $base  (`:``+` $more^)? `]` $input attr-dict
+  }];
+}
+
+def StrongAlwaysOp: PIRInnerOp<"s_always", [Pure]> {
+  let summary = "Strong check that a given property always holds.";
+  let description = [{
+    The input property must hold at each time step of the provided bounded range, 
+    and each of these time steps has to exist. This uses strong semantics.
+
+    The range is described using a base and the number of elements in the range (`more`),
+    e.g.,
+    ```
+    %cp = pir.input : !pir.clocked_property
+    
+    // Checks in the range 42 .. 69
+    %a = pir.s_always[42 :+ 27] %cp
+    ```
+  }];
+
+  let arguments = (ins
+    PIRClockedPropertyType:$input,
+    I64Attr:$base, 
+    I64Attr:$more
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    `[` $base `:``+` $more `]` $input attr-dict
+  }];
+}
+
+def EventuallyOp: PIRInnerOp<"eventually", [Pure]> {
+  let summary = "Weak check that a property will eventually hold within a bounded range.";
+  let description = [{
+    Weak liveness check which expects a bounded range as a parameter and requires 
+    that somewhere in that range the input property holds. It evaluates to true if 
+    the trace ends before the bounded range has ended, even when the property has 
+    not been witnessed yet.
+
+    The range is described using a base and the number of elements in the range (`more`),
+    e.g.,
+    ```
+    %cp = pir.input : !pir.clocked_property
+    
+    // Checks in the range 42 .. 69
+    %a = pir.eventually[42 :+ 27] %cp
+    ```
+  }];
+
+  let arguments = (ins
+    PIRClockedPropertyType:$input,
+    I64Attr:$base, 
+    I64Attr:$more
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    `[` $base `:``+` $more `]` $input attr-dict
+  }];
+}
+
+def StrongEventuallyOp: PIRInnerOp<"s_eventually", [Pure]> {
+  let summary = "Strong check that a property will eventually hold.";
+  let description = [{
+    Strong liveness check in which there must exist a current or future time step 
+    where the input property holds. This only yields true if the property is 
+    observed to hold before the trace ends.
+  }];
+
+  let arguments = (ins
+    PIRClockedPropertyType:$input
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $input attr-dict
+  }];
+}
+
+def StrongEventuallyRangedOp : PIRInnerOp<"s_eventually_ranged", [Pure]> {
+  let summary = "Strong check that a property will eventually hold within a range.";
+  let description = [{
+    Strong liveness check which expects a, possibly unbounded, range as a parameter 
+    and requires that there must exist a current or future time step within the 
+    (possibly unbounded) range where the input property holds.
+
+    The range is described using a base and the number of elements in the range (`more`),
+    e.g.,
+    ```
+    %cp = pir.input : !pir.clocked_property
+    
+    // Checks in the range 42 .. 69
+    %a = pir.eventually[42 :+ 27] %cp
+    ```
+  }];
+
+  let arguments = (ins
+    PIRClockedPropertyType:$input,
+    I64Attr:$base, 
+    OptionalAttr<I64Attr>:$more
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    `[` $base (`:``+` $more^)? `]` $input attr-dict
+  }];
+}
+
+class SyncAbortOp<string mnemonic, list<Trait> traits = []> : 
+  PIRInnerOp<mnemonic, traits # [Pure]> {
+  let arguments = (ins
+    I1:$condition,
+    PIRClockedPropertyType:$input
+  );
+
+  let results = (outs
+    PIRClockedPropertyType:$result
+  );
+
+  let assemblyFormat = [{
+    $input `on` $condition attr-dict
+  }];
+}
+
+def SyncAcceptOnOp: SyncAbortOp<"sync_accept"> {
+  let summary = "Accepts all inputs when a given abort condition synchronously holds.";
+  let description = [{
+    Accepts all inputs when the given abort condition synchronously holds.
+    I.e., if the abort condition evaluates to true during a clocking event, the 
+    abort property evaluates to true as well, else, it evaluates to the evaluation result 
+    of the input.
+
+    Unlike `disable iff` statements, abort primitives like `accept ... on` can 
+    be nested and are evaluated from left to right. `Accept` operates on the level of properties, 
+    affecting the result of the evaluation, whereas `disable iff` operates on the level of 
+    assertions and deactivates the evaluation.
+
+    The use of sampled value functions is permitted in abort conditions, 
+    but local variables and triggered and matched are not.
+  }];
+}
+
+def SyncRejectOnOp: SyncAbortOp<"sync_reject"> {
+  let summary = "Rejects all inputs when a given abort condition synchronously holds.";
+  let description = [{
+    Rejects all inputs when the given abort condition synchronously holds.
+    I.e., if the abort condition evaluates to true during a clocking event, the 
+    abort property evaluates to false, else, it evaluates to the evaluation result 
+    of the input.
+
+    Unlike `disable iff` statements, abort primitives like `reject ... on` can 
+    be nested and are evaluated from left to right. `Reject` operates on the level of properties, 
+    affecting the result of the evaluation, whereas `disable iff` operates on the level of 
+    assertions and deactivates the evaluation.
+
+    The use of sampled value functions is permitted in abort conditions, 
+    but local variables and triggered and matched are not.
+  }];
+}
 
 #endif // CIRCT_DIALECT_PIR_PIROPS_TD
