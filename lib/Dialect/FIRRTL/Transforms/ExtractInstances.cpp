@@ -162,8 +162,6 @@ struct ExtractInstancesPass
   DenseMap<Operation *, hw::InnerSymbolNamespace> moduleNamespaces;
   /// The metadata class ops.
   ClassOp extractMetadataClass, schemaClass;
-  const unsigned prefixNameFieldId = 0, pathFieldId = 2, fileNameFieldId = 4,
-                 instNameFieldId = 6;
   /// Cache of the inner ref to the new instances created. Will be used to
   /// create a path to the instance
   DenseMap<InnerRefAttr, InstanceOp> innerRefToInstances;
@@ -1162,29 +1160,18 @@ void ExtractInstancesPass::createTraceFiles(ClassOp &sifiveMetadataClass) {
         auto builderOM = mlir::ImplicitLocOpBuilder::atBlockEnd(
             inst.getLoc(), extractMetadataClass.getBodyBlock());
         auto prefixName = StringConstantOp::create(builderOM, prefix);
-        auto object = ObjectOp::create(builderOM, schemaClass, prefix);
-        auto fPrefix =
-            ObjectSubfieldOp::create(builderOM, object, prefixNameFieldId);
-        PropAssignOp::create(builderOM, fPrefix, prefixName);
-
         auto targetInstance = innerRefToInstances[path.front()];
         SmallVector<Attribute> pathOpAttr(llvm::reverse(path));
         auto nla = pathCache.getOpFor(
             ArrayAttr::get(circuitOp->getContext(), pathOpAttr));
 
         auto pathOp = createPathRef(targetInstance, nla, builderOM);
-        auto fPath = ObjectSubfieldOp::create(builderOM, object, pathFieldId);
-        PropAssignOp::create(builderOM, fPath, pathOp);
-        auto fFile =
-            ObjectSubfieldOp::create(builderOM, object, fileNameFieldId);
         auto fileNameOp = StringConstantOp::create(
             builderOM, builder.getStringAttr(fileName));
-        PropAssignOp::create(builderOM, fFile, fileNameOp);
-
-        auto finstName =
-            ObjectSubfieldOp::create(builderOM, object, instNameFieldId);
         auto instNameOp = StringConstantOp::create(builderOM, origInstName);
-        PropAssignOp::create(builderOM, finstName, instNameOp);
+        auto object = ObjectCreateOp::create(
+            builderOM, schemaClass, prefix,
+            ValueRange{prefixName, pathOp, fileNameOp, instNameOp});
 
         // Now add this to the output field of the class.
         classFields.emplace_back(object, prefix + "_field");
@@ -1228,22 +1215,17 @@ void ExtractInstancesPass::createTraceFiles(ClassOp &sifiveMetadataClass) {
     auto builderOM = mlir::ImplicitLocOpBuilder::atBlockEnd(
         sifiveMetadataClass->getLoc(), sifiveMetadataClass.getBodyBlock());
     SmallVector<std::pair<Value, Twine>> classFields = {
-        {ObjectOp::create(
-             builderOM, extractMetadataClass,
-             builderOM.getStringAttr("extract_instances_metadata")),
+        {ObjectCreateOp::create(builderOM, extractMetadataClass,
+                                "extract_instances_metadata"),
          "extractedInstances_field"}};
 
     addPortsToClass(classFields, sifiveMetadataClass);
     auto *node = instanceGraph->lookup(sifiveMetadataClass);
     assert(node && node->hasOneUse());
-    ObjectOp metadataObj = (*node->usesBegin())->getInstance<ObjectOp>();
+    auto metadataObj = (*node->usesBegin())->getInstance<FObjectLike>();
     assert(metadataObj &&
            "expected the class to be instantiated by an object op");
-    builderOM.setInsertionPoint(metadataObj);
-    auto newObj =
-        ObjectOp::create(builderOM, sifiveMetadataClass, metadataObj.getName());
-    metadataObj->replaceAllUsesWith(newObj);
-    metadataObj->remove();
+    metadataObj->getResult(0).setType(sifiveMetadataClass.getInstanceType());
   }
 }
 

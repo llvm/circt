@@ -152,11 +152,9 @@ struct ObjectModelIR {
     // Create the path operation.
     auto modEntry =
         StringConstantOp::create(builderOM, module.getModuleNameAttr());
-    auto object = ObjectOp::create(builderOM, retimeModulesSchemaClass,
-                                   module.getModuleNameAttr());
-
-    auto inPort = ObjectSubfieldOp::create(builderOM, object, 0);
-    PropAssignOp::create(builderOM, inPort, modEntry);
+    auto object =
+        ObjectCreateOp::create(builderOM, retimeModulesSchemaClass,
+                               module.getModuleName(), ValueRange{modEntry});
     auto portIndex = retimeModulesMetadataClass.getNumPorts();
     SmallVector<std::pair<unsigned, PortInfo>> newPorts = {
         {portIndex,
@@ -214,17 +212,9 @@ struct ObjectModelIR {
             cast<PropertyType>(StringType::get(builderOM.getContext()))),
         libValues);
 
-    auto object = ObjectOp::create(builderOM, blackBoxModulesSchemaClass,
-                                   module.getModuleNameAttr());
-
-    auto inPortModuleName = ObjectSubfieldOp::create(builderOM, object, 0);
-    PropAssignOp::create(builderOM, inPortModuleName, modEntry);
-    auto inPortInDut = ObjectSubfieldOp::create(builderOM, object, 2);
-    PropAssignOp::create(builderOM, inPortInDut, inDutAttr);
-    auto inPortBlackBoxResources =
-        ObjectSubfieldOp::create(builderOM, object, 4);
-    PropAssignOp::create(builderOM, inPortBlackBoxResources,
-                         blackBoxResourcesList);
+    auto object = ObjectCreateOp::create(
+        builderOM, blackBoxModulesSchemaClass, module.getModuleName(),
+        ValueRange{modEntry, inDutAttr, blackBoxResourcesList});
     auto portIndex = blackBoxMetadataClass.getNumPorts();
     SmallVector<std::pair<unsigned, PortInfo>> newPorts = {
         {portIndex,
@@ -335,11 +325,7 @@ struct ObjectModelIR {
         builderOM,
         ListType::get(context, cast<PropertyType>(PathType::get(context))),
         memoryHierPaths);
-    SmallVector<Value> memFields;
-
-    auto object = ObjectOp::create(builderOM, memorySchemaClass, mem.getName());
     SmallVector<Value> extraPortsList;
-    ClassType extraPortsType;
     for (auto attr : mem.getExtraPortsAttr()) {
 
       auto port = cast<DictionaryAttr>(attr);
@@ -347,21 +333,16 @@ struct ObjectModelIR {
       auto direction = createConstField(port.getAs<StringAttr>("direction"));
       auto width = createConstField(port.getAs<IntegerAttr>("width"));
       auto extraPortsObj =
-          ObjectOp::create(builderOM, extraPortsClass, "extraPorts");
-      extraPortsType = extraPortsObj.getType();
-      auto inPort = ObjectSubfieldOp::create(builderOM, extraPortsObj, 0);
-      PropAssignOp::create(builderOM, inPort, portName);
-      inPort = ObjectSubfieldOp::create(builderOM, extraPortsObj, 2);
-      PropAssignOp::create(builderOM, inPort, direction);
-      inPort = ObjectSubfieldOp::create(builderOM, extraPortsObj, 4);
-      PropAssignOp::create(builderOM, inPort, width);
+          ObjectCreateOp::create(builderOM, extraPortsClass, "extraPorts",
+                                 ValueRange{portName, direction, width});
       extraPortsList.push_back(extraPortsObj);
     }
     auto extraPorts = ListCreateOp::create(
         builderOM, memorySchemaClass.getPortType(24), extraPortsList);
-    for (auto field : llvm::enumerate(memoryParamNames)) {
+    SmallVector<Value> memFields;
+    for (auto field : memoryParamNames) {
       auto propVal = createConstField(
-          llvm::StringSwitch<TypedAttr>(field.value())
+          llvm::StringSwitch<TypedAttr>(field)
               .Case("name", builderOM.getStringAttr(mem.getName()))
               .Case("depth", mem.getDepthAttr())
               .Case("width", mem.getDataWidthAttr())
@@ -378,23 +359,18 @@ struct ObjectModelIR {
               .Case("ruwBehavior", builderOM.getStringAttr(
                                        stringifyRUWBehavior(mem.getRuw()))));
       if (!propVal) {
-        if (field.value() == "hierarchy")
+        if (field == "hierarchy")
           propVal = hierpaths;
-        else if (field.value() == "preExtInstName")
+        else if (field == "preExtInstName")
           propVal = finalInstNamesList;
         else
           propVal = extraPorts;
       }
 
-      // The memory schema is a simple class, with input tied to output. The
-      // arguments are ordered such that, port index i is the input that is tied
-      // to i+1 which is the output.
-      // The following `2*index` translates the index to the memory schema input
-      // port number.
-      auto inPort =
-          ObjectSubfieldOp::create(builderOM, object, 2 * field.index());
-      PropAssignOp::create(builderOM, inPort, propVal);
+      memFields.push_back(propVal);
     }
+    auto object = ObjectCreateOp::create(builderOM, memorySchemaClass,
+                                         mem.getName(), memFields);
     auto portIndex = memoryMetadataClass.getNumPorts();
     SmallVector<std::pair<unsigned, PortInfo>> newPorts = {
         {portIndex, PortInfo(builderOM.getStringAttr(mem.getName() + "_field"),
@@ -405,7 +381,7 @@ struct ObjectModelIR {
     PropAssignOp::create(builderOM, blockarg, object);
   }
 
-  ObjectOp instantiateSifiveMetadata(FModuleOp topMod) {
+  ObjectCreateOp instantiateSifiveMetadata(FModuleOp topMod) {
     if (!blackBoxMetadataClass && !memoryMetadataClass &&
         !retimeModulesMetadataClass && !instanceInfo.hasDut())
       return {};
@@ -428,20 +404,19 @@ struct ObjectModelIR {
       PropAssignOp::create(builder, blockarg, obj);
     };
     if (blackBoxMetadataClass)
-      addPort(ObjectOp::create(builder, blackBoxMetadataClass,
-                               builder.getStringAttr("blackbox_metadata")),
+      addPort(ObjectCreateOp::create(builder, blackBoxMetadataClass,
+                                     "blackbox_metadata"),
               "blackbox");
 
     if (memoryMetadataClass)
-      addPort(ObjectOp::create(builder, memoryMetadataClass,
-                               builder.getStringAttr("memory_metadata")),
+      addPort(ObjectCreateOp::create(builder, memoryMetadataClass,
+                                     "memory_metadata"),
               "memory");
 
     if (retimeModulesMetadataClass)
-      addPort(
-          ObjectOp::create(builder, retimeModulesMetadataClass,
-                           builder.getStringAttr("retime_modules_metadata")),
-          "retime");
+      addPort(ObjectCreateOp::create(builder, retimeModulesMetadataClass,
+                                     "retime_modules_metadata"),
+              "retime");
 
     if (instanceInfo.hasDut()) {
       auto dutMod = instanceInfo.getDut();
@@ -479,8 +454,8 @@ struct ObjectModelIR {
     }
 
     builder.setInsertionPointToEnd(topMod.getBodyBlock());
-    return ObjectOp::create(builder, sifiveMetadataClass,
-                            builder.getStringAttr("sifive_metadata"));
+    return ObjectCreateOp::create(builder, sifiveMetadataClass,
+                                  "sifive_metadata");
   }
 
   /// Get the cached namespace for a module.
