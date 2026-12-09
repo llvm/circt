@@ -1638,9 +1638,13 @@ static StringRef getVerilogDeclWord(Operation *op,
     // definition (e.g. struct packed {logic foo;}), so don't emit it again.
     // A var carrying `sv.no_automatic` (i.e. one that used to be an `sv.reg`)
     // keeps the regular declaration style even in a procedural region.
-    if (isProcedural && !stripAutomatic && !var->hasAttr("sv.no_automatic"))
+    if (isProcedural && !stripAutomatic && !var->hasAttr("sv.no_automatic")) {
+      // "automatic" values aren't allowed in disallowLocalVariables mode.
+      assert(!emitter.state.options.disallowLocalVariables &&
+             "automatic variables not allowed");
       return hasStructType(var.getElementType()) ? "automatic"
                                                  : "automatic logic";
+    }
 
     // Strings are declared as `string x;`, without a `var` keyword.
     if (isa<sv::StringType>(stripUnpackedTypes(var.getElementType())))
@@ -1648,6 +1652,8 @@ static StringRef getVerilogDeclWord(Operation *op,
 
     switch (emitter.state.options.varOpDeclStyle) {
     case circt::LoweringOptions::VarOpDeclStyle::VarLogic:
+      if (emitter.state.options.disallowLocalVariables)
+        return hasExplicitType ? "" : "logic";
       return hasExplicitType ? "var" : "var logic";
     case circt::LoweringOptions::VarOpDeclStyle::Logic:
       return hasExplicitType ? "" : "logic";
