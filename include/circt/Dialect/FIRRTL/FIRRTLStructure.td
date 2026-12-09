@@ -344,12 +344,10 @@ def ClassOp : FIRRTLModuleLike<"class", [
     A class may only have property ports, and its body may only be ops that act
     on properties, such as propassign ops.
 
-    Classes marked `linkonce_odr` must be public. All same-named definitions
-    must also be marked and equivalent, including their referenced symbols.
-    When such a class is instantiated, one of its definitions is
-    non-deterministically chosen. Non-equivalent definitions violate the ODR
-    contract and may result in errors. The OM linker coalesces the definitions
-    without comparing them.
+    The `linkonce_odr` attribute marks public classes whose same-named
+    definitions must all be marked and equivalent, including referenced symbols.
+    This linking contract allows the OM linker to choose any definition without
+    checking equivalence. Violations may cause errors.
   }];
   let arguments = (ins SymbolNameAttr:$sym_name,
                        OptionalAttr<StrAttr>:$sym_visibility,
