@@ -1,6 +1,14 @@
 // RUN: split-file %s %t
+// RUN: circt-opt --verif-lower-symbolic-values=mode=extmodule --verify-diagnostics %t/extmodule.mlir
 // RUN: circt-opt --verif-lower-symbolic-values=mode=hw-input --verify-diagnostics %t/hw-input-instantiated.mlir
 // RUN: circt-opt --verif-lower-symbolic-values=mode=hw-input --verify-diagnostics %t/hw-input-formal.mlir
+
+//--- extmodule.mlir
+
+hw.module @Foo() {
+  // expected-error @below {{symbolic value bit width unknown}}
+  verif.symbolic_value : f32
+}
 
 //--- hw-input-instantiated.mlir
 
