@@ -22,7 +22,9 @@
 #include "esi/backends/RpcClient.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -30,7 +32,9 @@
 #include <initializer_list>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <new>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <vector>
@@ -52,6 +56,13 @@ namespace {
 /// end are held by the server, and count as in flight. The limit is
 /// `ConnectOptions::bufferSize` (0 = unbounded) if specified, else
 /// `defaultMaxInFlight`.
+///
+/// Implements callback mode with the RpcClient's equivalent
+/// (`connectServerSender()`): the data fetch callback is called on the
+/// RpcClient's transport thread whenever the channel is below its in-flight
+/// limit (e.g. as the simulation consumes frames) and the application may have
+/// data, and each message it returns is sent immediately. So, unlike the
+/// default implementation, this needs no polling and never holds a message.
 class WriteCosimChannelPort : public WriteChannelPort {
 public:
   WriteCosimChannelPort(
@@ -60,7 +71,61 @@ public:
       unsigned defaultMaxInFlight = RpcClient::DefaultToServerMaxInFlight)
       : WriteChannelPort(type), conn(conn), client(client), desc(desc),
         name(std::move(name)), defaultMaxInFlight(defaultMaxInFlight) {}
-  ~WriteCosimChannelPort() = default;
+  ~WriteCosimChannelPort() { disconnect(); }
+
+  using WriteChannelPort::connect;
+  void connect(DataFetchCallback fetch, WriteErrorCallback onError,
+               const ConnectOptions &options = {}) override {
+    if (!fetch)
+      throw std::invalid_argument(
+          "WriteChannelPort::connect: null data fetch callback");
+    if (!onError)
+      throw std::invalid_argument(
+          "WriteChannelPort::connect: null error callback");
+    connectCallbackMode(options);
+    // Held until `sender` is set, so a callback (which may run as soon as the
+    // sender is registered) can't see the port connected without it.
+    std::lock_guard<std::mutex> lock(callbackMutex);
+    try {
+      sender = client.connectServerSender(
+          name,
+          [this, fetch = std::move(
+                     fetch)]() -> std::optional<std::vector<MessageData>> {
+            std::unique_ptr<SegmentedMessageData> msg = fetch();
+            if (!msg)
+              return std::nullopt;
+            return toFrames(*msg);
+          },
+          std::move(onError));
+    } catch (...) {
+      WriteChannelPort::disconnect();
+      throw;
+    }
+    // Fetch the first message (if any) now.
+    sender->notify();
+  }
+
+  void notifyAsyncDataAvailable() override {
+    std::lock_guard<std::mutex> lock(callbackMutex);
+    if (!sender)
+      throw std::runtime_error(
+          "Cannot call `notifyAsyncDataAvailable()` on a write channel which "
+          "is not connected in callback mode.");
+    sender->notify();
+  }
+
+  void disconnect() override {
+    std::unique_ptr<RpcClient::WriteChannelConnection> oldSender;
+    {
+      std::lock_guard<std::mutex> lock(callbackMutex);
+      oldSender = std::move(sender);
+    }
+    // Waits for a callback in progress on the transport thread to return,
+    // unless it's calling this.
+    if (oldSender)
+      oldSender->disconnect();
+    WriteChannelPort::disconnect();
+  }
 
   void connectImpl(const ChannelPort::ConnectOptions &options) override {
     if (desc.dir != RpcClient::ChannelDirection::ToServer)
@@ -106,11 +171,42 @@ protected:
   }
 
 private:
+  /// Translate a message into the frames to send.
+  std::vector<MessageData> toFrames(const SegmentedMessageData &msg) {
+    MessageData scratch;
+    const MessageData &data = msg.asMessageData(scratch);
+    std::vector<MessageData> frames;
+    if (translateMessages) {
+      try {
+        translateOutgoing(data);
+      } catch (...) {
+        translationBuffer.clear();
+        throw;
+      }
+      std::vector<MessageData> translated;
+      translated.swap(translationBuffer);
+      for (const MessageData &frame : translated)
+        for (MessageData &wireFrame :
+             getMessageFrames(maybePadEmptyMessage(frame)))
+          frames.push_back(std::move(wireFrame));
+    } else {
+      frames = getMessageFrames(maybePadEmptyMessage(data));
+    }
+    for (size_t i = 0; i < frames.size(); ++i)
+      traceWrite(data);
+    return frames;
+  }
+
   AcceleratorConnection &conn;
   RpcClient &client;
   RpcClient::ChannelDesc desc;
   std::string name;
   unsigned defaultMaxInFlight;
+
+  /// Protects `sender`.
+  std::mutex callbackMutex;
+  /// The callback mode connection, if any.
+  std::unique_ptr<RpcClient::WriteChannelConnection> sender;
 };
 
 //===----------------------------------------------------------------------===//
@@ -538,14 +634,64 @@ public:
 
   uint64_t address() const { return getBits(bytes, addrOff, 64); }
   uint8_t tag() const { return getBits(bytes, tagOff, 8); }
-  uint8_t dataByte(size_t i) const {
-    return getBits(bytes, dataOff + 8 * i, 8);
-  }
   // Number of valid data bytes in this beat (data_size holds valid_bytes - 1).
   size_t validBytes() const { return getBits(bytes, 1, sizeWidth) + 1; }
   bool last() const { return getBits(bytes, 0, 1) != 0; }
 
+  // Store the valid data bytes at `dst` the way a DMA write lands in a real
+  // host's memory: as a sequence of naturally aligned stores, each as large as
+  // possible (up to 64 bits) and each atomic. A write to an unaligned address
+  // grows its stores until it reaches 8-byte alignment, continues with 64-bit
+  // stores, then shrinks them for the tail. For example, 3 bytes at an even
+  // address are a 16-bit store followed by an 8-bit store, while at an odd
+  // address they're an 8-bit store followed by a 16-bit store.
+  void storeTo(uint8_t *dst) const {
+    size_t n = validBytes();
+    for (size_t i = 0; i < n;) {
+      // Alignment (capped at maxStoreBytes) is the address's lowest set bit.
+      uintptr_t addr = reinterpret_cast<uintptr_t>(dst + i);
+      size_t align = size_t{1} << std::countr_zero(addr | maxStoreBytes);
+      size_t chunk = std::bit_floor(std::min(n - i, align));
+      uint64_t val = getBits(bytes, dataOff + 8 * i, 8 * chunk);
+      switch (chunk) {
+      case 8:
+        atomicStore<uint64_t>(dst + i, val);
+        break;
+      case 4:
+        atomicStore<uint32_t>(dst + i, val);
+        break;
+      case 2:
+        atomicStore<uint16_t>(dst + i, val);
+        break;
+      default:
+        dst[i] = static_cast<uint8_t>(val);
+        break;
+      }
+      i += chunk;
+    }
+  }
+
 private:
+  // A wide store is only usable if it's a single hardware store that puts the
+  // little-endian value from getBits() in memory unchanged: a little-endian
+  // host, a lock-free atomic_ref, and no alignment stricter than natural.
+  template <typename T>
+  static constexpr bool isSingleStore =
+      std::endian::native == std::endian::little &&
+      std::atomic_ref<T>::is_always_lock_free &&
+      std::atomic_ref<T>::required_alignment == sizeof(T);
+  // The largest store size usable along with every smaller one.
+  static constexpr size_t maxStoreBytes = !isSingleStore<uint16_t>   ? 1
+                                          : !isSingleStore<uint32_t> ? 2
+                                          : !isSingleStore<uint64_t> ? 4
+                                                                     : 8;
+
+  template <typename T>
+  static void atomicStore(uint8_t *dst, uint64_t val) {
+    std::atomic_ref<T>(*reinterpret_cast<T *>(dst))
+        .store(static_cast<T>(val), std::memory_order_release);
+  }
+
   const uint8_t *bytes;
   size_t sizeWidth, dataOff, tagOff, addrOff;
 };
@@ -721,10 +867,7 @@ public:
                 " tag=" + std::to_string(req.tag()) +
                 " last=" + std::to_string(req.last());
         });
-    uint8_t *dataPtr = reinterpret_cast<uint8_t *>(req.address());
-    size_t validBytes = req.validBytes();
-    for (size_t i = 0; i < validBytes; ++i)
-      dataPtr[i] = req.dataByte(i);
+    req.storeTo(reinterpret_cast<uint8_t *>(req.address()));
     HostMemWriteResp resp = req.tag();
     return MessageData::from(resp);
   }

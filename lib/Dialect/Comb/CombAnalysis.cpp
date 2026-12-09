@@ -13,16 +13,18 @@
 using namespace circt;
 using namespace comb;
 
-/// Given an integer SSA value, check to see if we know anything about the
-/// result of the computation.  For example, we know that "and with a constant"
-/// always returns zeros for the zero bits in a constant.
-///
-/// Expression trees can be very large, so we need to make sure to cap our
-/// recursion, this is controlled by `maxDepth`.
-KnownBits comb::computeKnownBits(Value v, unsigned maxDepth) {
+/// Compute "known bits" information for a single operation defining `v`,
+/// delegating recursive operand queries to `computeChild`.
+KnownBits
+comb::computeKnownBits(Value v,
+                       llvm::function_ref<KnownBits(Value)> computeChild,
+                       llvm::function_ref<bool(Value)> hasCachedKnownBits) {
+  int64_t widthSigned = hw::getBitWidth(v.getType());
+  assert(widthSigned >= 0 && "expected a type with known bitwidth");
+  unsigned bitWidth = static_cast<unsigned>(widthSigned);
   Operation *op = v.getDefiningOp();
-  if (!op || maxDepth == 0)
-    return KnownBits(v.getType().getIntOrFloatBitWidth());
+  if (!op)
+    return KnownBits(bitWidth);
 
   // A constant has all bits known!
   if (auto constant = dyn_cast<hw::ConstantOp>(op))
@@ -30,15 +32,12 @@ KnownBits comb::computeKnownBits(Value v, unsigned maxDepth) {
 
   // `concat(x, y, z)` has whatever is known about the operands concat'd.
   if (auto concatOp = dyn_cast<ConcatOp>(op)) {
-    auto result = computeKnownBits(concatOp.getOperand(0), maxDepth - 1);
-    for (size_t i = 1, e = concatOp.getNumOperands(); i != e; ++i) {
-      auto otherBits = computeKnownBits(concatOp.getOperand(i), maxDepth - 1);
-      unsigned width = otherBits.getBitWidth();
-      unsigned newWidth = result.getBitWidth() + width;
-      result.Zero =
-          (result.Zero.zext(newWidth) << width) | otherBits.Zero.zext(newWidth);
-      result.One =
-          (result.One.zext(newWidth) << width) | otherBits.One.zext(newWidth);
+    KnownBits result(bitWidth);
+    unsigned bitPos = 0;
+    for (Value operand : llvm::reverse(concatOp.getOperands())) {
+      KnownBits otherBits = computeChild(operand);
+      result.insertBits(otherBits, bitPos);
+      bitPos += otherBits.getBitWidth();
     }
     return result;
   }
@@ -47,62 +46,101 @@ KnownBits comb::computeKnownBits(Value v, unsigned maxDepth) {
   // operand.
   if (auto extractOp = dyn_cast<ExtractOp>(op)) {
     unsigned lowBit = extractOp.getLowBit();
-    unsigned width = extractOp.getType().getIntOrFloatBitWidth();
-    // Compute known bits of the input
-    KnownBits inputBits = computeKnownBits(extractOp.getInput(), maxDepth - 1);
-    // Shift down to start at the extract position
-    APInt inputZero = inputBits.Zero.lshr(lowBit);
-    APInt inputOne = inputBits.One.lshr(lowBit);
+    unsigned width = bitWidth;
+    if (width == 0)
+      return KnownBits(0);
+    Value input = extractOp.getInput();
 
-    // Truncate to the width of the extract result
-    APInt knownZero = inputZero.trunc(width);
-    APInt knownOne = inputOne.trunc(width);
+    // When extracting from an uncached `comb.concat`, only query the concat
+    // operands that overlap the extracted bit range.
+    if (!hasCachedKnownBits || !hasCachedKnownBits(input)) {
+      if (auto concatOp = input.getDefiningOp<ConcatOp>()) {
+        KnownBits result(width);
+        unsigned curOffset = 0;
+        unsigned dstOffset = 0;
+        for (Value operand : llvm::reverse(concatOp.getOperands())) {
+          int64_t opWidthSigned = hw::getBitWidth(operand.getType());
+          assert(opWidthSigned >= 0 && "expected a type with known bitwidth");
+          unsigned opWidth = static_cast<unsigned>(opWidthSigned);
+          if (opWidth == 0)
+            continue;
+          if (curOffset + opWidth > lowBit && curOffset < lowBit + width) {
+            unsigned sliceLo = (lowBit > curOffset) ? (lowBit - curOffset) : 0;
+            unsigned sliceWidth =
+                std::min(opWidth - sliceLo, width - dstOffset);
+            KnownBits opKnown = computeChild(operand);
+            result.insertBits(opKnown.extractBits(sliceWidth, sliceLo),
+                              dstOffset);
+            dstOffset += sliceWidth;
+            if (dstOffset == width)
+              break;
+          }
+          curOffset += opWidth;
+        }
+        return result;
+      }
+    }
 
-    KnownBits result(width);
-    result.Zero = knownZero;
-    result.One = knownOne;
+    return computeChild(input).extractBits(width, lowBit);
+  }
+
+  // `replicate(x)` repeats the known bits of its input across the result width.
+  if (auto repOp = dyn_cast<ReplicateOp>(op)) {
+    KnownBits inputBits = computeChild(repOp.getInput());
+    unsigned elemWidth = inputBits.getBitWidth();
+    KnownBits result(bitWidth);
+    if (elemWidth == 0)
+      return result;
+    for (unsigned bitPos = 0; bitPos < bitWidth; bitPos += elemWidth)
+      result.insertBits(inputBits, bitPos);
     return result;
   }
 
   // `and(x, y, z)` has whatever is known about the operands intersected.
   if (auto andOp = dyn_cast<AndOp>(op)) {
-    auto result = computeKnownBits(andOp.getOperand(0), maxDepth - 1);
-    for (size_t i = 1, e = andOp.getNumOperands(); i != e; ++i)
-      result &= computeKnownBits(andOp.getOperand(i), maxDepth - 1);
+    if (andOp.getNumOperands() == 0)
+      return KnownBits(bitWidth);
+    KnownBits result = computeChild(andOp.getOperand(0));
+    for (Value operand : andOp.getOperands().drop_front())
+      result &= computeChild(operand);
     return result;
   }
 
   // `or(x, y, z)` has whatever is known about the operands unioned.
   if (auto orOp = dyn_cast<OrOp>(op)) {
-    auto result = computeKnownBits(orOp.getOperand(0), maxDepth - 1);
-    for (size_t i = 1, e = orOp.getNumOperands(); i != e; ++i)
-      result |= computeKnownBits(orOp.getOperand(i), maxDepth - 1);
+    if (orOp.getNumOperands() == 0)
+      return KnownBits(bitWidth);
+    KnownBits result = computeChild(orOp.getOperand(0));
+    for (Value operand : orOp.getOperands().drop_front())
+      result |= computeChild(operand);
     return result;
   }
 
   // `xor(x, cst)` inverts known bits and passes through unmodified ones.
   if (auto xorOp = dyn_cast<XorOp>(op)) {
-    auto result = computeKnownBits(xorOp.getOperand(0), maxDepth - 1);
-    for (size_t i = 1, e = xorOp.getNumOperands(); i != e; ++i) {
+    if (xorOp.getNumOperands() == 0)
+      return KnownBits(bitWidth);
+    KnownBits result = computeChild(xorOp.getOperand(0));
+    for (Value operand : xorOp.getOperands().drop_front()) {
       // If we don't know anything, we don't need to evaluate more subexprs.
       if (result.isUnknown())
         return result;
-      result ^= computeKnownBits(xorOp.getOperand(i), maxDepth - 1);
+      result ^= computeChild(operand);
     }
     return result;
   }
 
   // `mux(cond, x, y)` is the intersection of the known bits of `x` and `y`.
   if (auto muxOp = dyn_cast<MuxOp>(op)) {
-    auto lhs = computeKnownBits(muxOp.getTrueValue(), maxDepth - 1);
-    auto rhs = computeKnownBits(muxOp.getFalseValue(), maxDepth - 1);
+    KnownBits lhs = computeChild(muxOp.getTrueValue());
+    KnownBits rhs = computeChild(muxOp.getFalseValue());
     return lhs.intersectWith(rhs);
   }
 
   // `shl(x, y)` is the known bits of `x` << known bits of `y`.
   if (auto shlOp = dyn_cast<ShlOp>(op)) {
-    auto lhs = computeKnownBits(shlOp.getOperand(0), maxDepth - 1);
-    auto rhs = computeKnownBits(shlOp.getOperand(1), maxDepth - 1);
+    KnownBits lhs = computeChild(shlOp.getOperand(0));
+    KnownBits rhs = computeChild(shlOp.getOperand(1));
     unsigned width = lhs.getBitWidth();
     if (rhs.getMinValue().uge(width))
       return KnownBits::makeConstant(APInt::getZero(width));
@@ -117,8 +155,8 @@ KnownBits comb::computeKnownBits(Value v, unsigned maxDepth) {
 
   // `shr(x, y)` is the known bits of `x` >> known bits of `y`.
   if (auto shrOp = dyn_cast<ShrUOp>(op)) {
-    auto lhs = computeKnownBits(shrOp.getOperand(0), maxDepth - 1);
-    auto rhs = computeKnownBits(shrOp.getOperand(1), maxDepth - 1);
+    KnownBits lhs = computeChild(shrOp.getOperand(0));
+    KnownBits rhs = computeChild(shrOp.getOperand(1));
     unsigned width = lhs.getBitWidth();
     if (rhs.getMinValue().uge(width))
       return KnownBits::makeConstant(APInt::getZero(width));
@@ -131,5 +169,22 @@ KnownBits comb::computeKnownBits(Value v, unsigned maxDepth) {
     return res;
   }
 
-  return KnownBits(v.getType().getIntOrFloatBitWidth());
+  return KnownBits(bitWidth);
+}
+
+/// Given an integer SSA value, check to see if we know anything about the
+/// result of the computation.  For example, we know that "and with a constant"
+/// always returns zeros for the zero bits in a constant.
+///
+/// Expression trees can be very large, so we need to make sure to cap our
+/// recursion, this is controlled by `maxDepth`.
+KnownBits comb::computeKnownBits(Value v, unsigned maxDepth) {
+  if (!v.getDefiningOp() || maxDepth == 0) {
+    int64_t widthSigned = hw::getBitWidth(v.getType());
+    assert(widthSigned >= 0 && "expected a type with known bitwidth");
+    return KnownBits(static_cast<unsigned>(widthSigned));
+  }
+  return computeKnownBits(v, [&](Value operand) {
+    return computeKnownBits(operand, maxDepth - 1);
+  });
 }

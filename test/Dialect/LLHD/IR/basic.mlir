@@ -12,8 +12,10 @@ builtin.unrealized_conversion_cast to !llhd.ref<!llhd.time>
 // CHECK-LABEL: @basic
 // CHECK-SAME: (in [[IN0:%.+]] : i32, out out0 : i32)
 hw.module @basic(in %in0 : i32, out out0 : i32) {
-  // CHECK: %{{.*}} = llhd.delay [[IN0]] by <0ns, 1d> : i32
-  %0 = llhd.delay %in0 by <0ns, 1d> : i32
+  // CHECK: [[T:%.+]] = llhd.constant_time <0ns, 1d>
+  %t = llhd.constant_time <0ns, 1d>
+  // CHECK: %{{.*}} = llhd.delay [[IN0]] by [[T]] : i32
+  %0 = llhd.delay %in0 by %t : i32
   hw.output %0 : i32
 }
 
@@ -45,6 +47,28 @@ hw.module @sigUnionExtract(in %arg0 : !llhd.ref<!hw.union<foo: i1, bar: i2, baz:
   %0 = llhd.sig.struct_extract %arg0["foo"] : <!hw.union<foo: i1, bar: i2, baz: i3>>
   // CHECK-NEXT: %{{.*}} = llhd.sig.struct_extract %arg0["baz"] : <!hw.union<foo: i1, bar: i2, baz: i3>>
   %1 = llhd.sig.struct_extract %arg0["baz"] : <!hw.union<foo: i1, bar: i2, baz: i3>>
+}
+
+// CHECK-LABEL: @netExtract
+hw.module @netExtract(in %arg0 : !llhd.net<i32>, in %arg1 : i5) {
+  // CHECK: llhd.net.extract %arg0 from %arg1 : <i32> -> <i5>
+  %0 = llhd.net.extract %arg0 from %arg1 : <i32> -> <i5>
+}
+
+// CHECK-LABEL: @netArray
+hw.module @netArray(in %arg0 : !llhd.net<!hw.array<5xi1>>, in %arg1 : i3) {
+  // CHECK: llhd.net.array_slice %arg0 at %arg1 : <!hw.array<5xi1>> -> <!hw.array<3xi1>>
+  %0 = llhd.net.array_slice %arg0 at %arg1 : <!hw.array<5xi1>> -> <!hw.array<3xi1>>
+  // CHECK: llhd.net.array_get %arg0[%arg1] : <!hw.array<5xi1>>
+  %1 = llhd.net.array_get %arg0[%arg1] : <!hw.array<5xi1>>
+}
+
+// CHECK-LABEL: @netStructExtract
+hw.module @netStructExtract(in %arg0 : !llhd.net<!hw.struct<foo: i1, bar: i2, baz: i3>>, in %arg1 : !llhd.net<!hw.union<foo: i1, bar: i2>>) {
+  // CHECK: llhd.net.struct_extract %arg0["foo"] : <!hw.struct<foo: i1, bar: i2, baz: i3>>
+  %0 = llhd.net.struct_extract %arg0["foo"] : <!hw.struct<foo: i1, bar: i2, baz: i3>>
+  // CHECK: llhd.net.struct_extract %arg1["bar"] : <!hw.union<foo: i1, bar: i2>>
+  %1 = llhd.net.struct_extract %arg1["bar"] : <!hw.union<foo: i1, bar: i2>>
 }
 
 // CHECK-LABEL: @checkSigInst

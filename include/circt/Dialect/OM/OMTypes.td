@@ -52,6 +52,34 @@ def ListType : TypeDef<OMDialect, "List", []> {
   ];
 }
 
+def OptionType : TypeDef<OMDialect, "Option", []> {
+  let summary = "A type that represents an optional value.";
+  let description = [{
+    An option is either empty or contains one value. The element type is
+    unrestricted.
+  }];
+
+  let mnemonic = "option";
+  let parameters = (ins "mlir::Type":$elementType);
+  let assemblyFormat = "`<` $elementType `>`";
+
+  let builders = [
+    AttrBuilderWithInferredContext<(ins "::mlir::Type":$elementType), [{
+      return $_get(elementType.getContext(), elementType);
+    }]>
+  ];
+}
+
+def RegistryType : TypeDef<OMDialect, "Registry", []> {
+  let summary = "An unordered, append-only registry handle.";
+  let description = [{
+    A reference to an unordered, append-only collection of elements.
+  }];
+  let mnemonic = "registry";
+  let parameters = (ins "mlir::Type":$elementType);
+  let assemblyFormat = "`<` $elementType `>`";
+}
+
 def SymbolRefType : TypeDef<OMDialect, "SymbolRef", []> {
   let summary = "A type that represents a reference to a flat symbol reference.";
 
@@ -95,5 +123,8 @@ def OMAnyType : TypeDef<OMDialect, "Any", []> {
 
   let mnemonic = "any";
 }
+
+def PropEqualityType : AnyTypeOf<
+    [StringType, OMIntegerType, I1, ClassType, OMAnyType]>;
 
 #endif // CIRCT_DIALECT_OM_OMTYPES_TD

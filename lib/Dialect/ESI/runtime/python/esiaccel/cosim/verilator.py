@@ -460,9 +460,19 @@ if(MSVC)
   add_compile_options(/EHsc /bigobj)
   set(VL_OPT_SLOW /Od)
   set(VL_OPT_GLOBAL /O1)
+  set(VL_COROUTINES_FLAG /await:strict)
 else()
   set(VL_OPT_SLOW -O0)
   set(VL_OPT_GLOBAL -Os)
+  set(VL_COROUTINES_FLAG -fcoroutines)
+endif()
+
+# Models which use timing include Verilator's C++20 coroutines, which GCC and
+# MSVC compile at C++17 only with these flags.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(${{VL_COROUTINES_FLAG}} VL_HAVE_COROUTINES_FLAG)
+if(VL_HAVE_COROUTINES_FLAG)
+  add_compile_options(${{VL_COROUTINES_FLAG}})
 endif()
 
 find_package(Threads REQUIRED)

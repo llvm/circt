@@ -300,18 +300,18 @@ public:
   }
 
   ~StringOrOpToEmit() {
-    if (const void *ptr = pointerData.dyn_cast<const void *>())
+    if (const void *ptr = llvm::dyn_cast_if_present<const void *>(pointerData))
       free(const_cast<void *>(ptr));
   }
 
   /// If the value is an Operation*, return it.  Otherwise return null.
   Operation *getOperation() const {
-    return pointerData.dyn_cast<Operation *>();
+    return llvm::dyn_cast_if_present<Operation *>(pointerData);
   }
 
   /// If the value wraps a string, return it.  Otherwise return null.
   StringRef getStringData() const {
-    if (const void *ptr = pointerData.dyn_cast<const void *>())
+    if (const void *ptr = llvm::dyn_cast_if_present<const void *>(pointerData))
       return StringRef((const char *)ptr, length);
     return StringRef();
   }

@@ -236,7 +236,10 @@ private:
 /// namespace scope so that Common.h can forward declare it.
 struct HostMemRegion {
   virtual ~HostMemRegion() = default;
-  /// Get a pointer to the host memory.
+  /// Get a pointer to the host memory. The device may write this memory at any
+  /// time, so host code reading it while a device write may be in flight (for
+  /// example, polling a value the device publishes) must use atomic loads, such
+  /// as std::atomic_ref<uint64_t>::load(std::memory_order_acquire).
   virtual void *getPtr() const = 0;
   /// Sometimes the pointer the device sees is different from the pointer the
   /// host sees. Call this function to get the device pointer.

@@ -46,9 +46,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED YES)
 
 add_executable(ESIRuntimeCppTests
   ESIRuntimeTest.cpp
+  ESIRuntimeBitAccessTest.cpp
   ESIRuntimeValuesTest.cpp
   ESIRuntimeTypedPortsTest.cpp
   ESIRuntimeSegmentTest.cpp
+  ESIRuntimeServiceThreadTest.cpp
+  ESIRuntimeWriteAsyncTest.cpp
 )
 
 # Place the binary where the pytest wrapper expects it — under

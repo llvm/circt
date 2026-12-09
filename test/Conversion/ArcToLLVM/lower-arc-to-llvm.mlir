@@ -368,3 +368,21 @@ func.func @test_failure_eval(%state: !arc.storage, %cond: i1) {
   arc.terminate %ctx, false
   return
 }
+
+// The model is removed. Steps call the model's eval function.
+// CHECK-NOT: arc.model
+arc.model @fooModelName io !hw.modty<> storageBytes 1234567 eval @fooModelEval {
+^bb0(%arg0: !arc.storage):
+  arc.alloc_state %arg0 {offset = 16 : i32} : (!arc.storage) -> !arc.state<i42>
+}
+func.func private @fooModelEval(!arc.storage)
+
+// CHECK-LABEL: llvm.func @SimStep
+func.func @SimStep() {
+  // CHECK: [[STATE:%.+]] = llvm.call @malloc
+  // CHECK: llvm.call @fooModelEval([[STATE]]) : (!llvm.ptr) -> ()
+  arc.sim.instantiate @fooModelName as %model {
+    arc.sim.step %model : !arc.sim.instance<@fooModelName>
+  }
+  return
+}

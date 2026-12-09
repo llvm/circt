@@ -67,29 +67,16 @@ using namespace runtime;
 // Lowering Patterns
 //===----------------------------------------------------------------------===//
 
-static llvm::Twine evalSymbolFromModelName(StringRef modelName) {
-  return modelName + "_eval";
-}
-
 namespace {
 
+/// Removes `arc.model` ops. The model's behavior lives in its initial, eval,
+/// and final functions, and its storage layout has already been collected into
+/// the model info, so nothing in the model body is needed anymore.
 struct ModelOpLowering : public OpConversionPattern<arc::ModelOp> {
   using OpConversionPattern::OpConversionPattern;
   LogicalResult
   matchAndRewrite(arc::ModelOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    {
-      IRRewriter::InsertionGuard guard(rewriter);
-      rewriter.setInsertionPointToEnd(&op.getBodyBlock());
-      func::ReturnOp::create(rewriter, op.getLoc());
-    }
-    auto funcName =
-        rewriter.getStringAttr(evalSymbolFromModelName(op.getName()));
-    auto funcType =
-        rewriter.getFunctionType(op.getBody().getArgumentTypes(), {});
-    auto func =
-        mlir::func::FuncOp::create(rewriter, op.getLoc(), funcName, funcType);
-    rewriter.inlineRegionBefore(op.getRegion(), func.getBody(), func.end());
     rewriter.eraseOp(op);
     return success();
   }
@@ -447,6 +434,7 @@ struct ModelInfoMap {
   size_t numStateBytes;
   llvm::DenseMap<StringRef, StateInfo> states;
   mlir::FlatSymbolRefAttr initialFnSymbol;
+  mlir::FlatSymbolRefAttr evalFnSymbol;
   mlir::FlatSymbolRefAttr finalFnSymbol;
 };
 
@@ -458,6 +446,14 @@ struct ModelAwarePattern : public OpConversionPattern<OpTy> {
         modelInfo(modelInfo) {}
 
 protected:
+  /// Returns the info for the model behind an instance, or null if there is
+  /// none, for example because the instance refers to a non-Arc module.
+  const ModelInfoMap *lookupModel(Value instance) const {
+    auto it = modelInfo.find(
+        cast<SimModelInstanceType>(instance.getType()).getModel().getValue());
+    return it == modelInfo.end() ? nullptr : &it->second;
+  }
+
   Value createPtrToPortState(ConversionPatternRewriter &rewriter, Location loc,
                              Value state, const StateInfo &port) const {
     MLIRContext *ctx = rewriter.getContext();
@@ -478,11 +474,9 @@ struct SimInstantiateOpLowering
   LogicalResult
   matchAndRewrite(arc::SimInstantiateOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    auto modelIt = modelInfo.find(
-        cast<SimModelInstanceType>(op.getBody().getArgument(0).getType())
-            .getModel()
-            .getValue());
-    ModelInfoMap &model = modelIt->second;
+    auto *model = lookupModel(op.getBody().getArgument(0));
+    if (!model)
+      return rewriter.notifyMatchFailure(op, "model info not found");
 
     bool useRuntime = op.getRuntimeModel().has_value();
 
@@ -547,7 +541,7 @@ struct SimInstantiateOpLowering
         return mallocFunc;
 
       Value numStateBytes = LLVM::ConstantOp::create(
-          rewriter, loc, convertedIndex, model.numStateBytes);
+          rewriter, loc, convertedIndex, model->numStateBytes);
       allocated = LLVM::CallOp::create(rewriter, loc, mallocFunc.value(),
                                        ValueRange{numStateBytes})
                       .getResult();
@@ -558,11 +552,11 @@ struct SimInstantiateOpLowering
     }
 
     // Call the model's 'initial' function if present.
-    if (model.initialFnSymbol) {
+    if (model->initialFnSymbol) {
       auto initialFnType = LLVM::LLVMFunctionType::get(
           LLVM::LLVMVoidType::get(op.getContext()),
           {LLVM::LLVMPointerType::get(op.getContext())});
-      LLVM::CallOp::create(rewriter, loc, initialFnType, model.initialFnSymbol,
+      LLVM::CallOp::create(rewriter, loc, initialFnType, model->initialFnSymbol,
                            ValueRange{allocated});
     }
 
@@ -577,11 +571,11 @@ struct SimInstantiateOpLowering
                                {allocated});
 
     // Call the model's 'final' function if present.
-    if (model.finalFnSymbol) {
+    if (model->finalFnSymbol) {
       auto finalFnType = LLVM::LLVMFunctionType::get(
           LLVM::LLVMVoidType::get(op.getContext()),
           {LLVM::LLVMPointerType::get(op.getContext())});
-      LLVM::CallOp::create(rewriter, loc, finalFnType, model.finalFnSymbol,
+      LLVM::CallOp::create(rewriter, loc, finalFnType, model->finalFnSymbol,
                            ValueRange{allocated});
     }
 
@@ -610,21 +604,19 @@ struct SimSetInputOpLowering : public ModelAwarePattern<arc::SimSetInputOp> {
   LogicalResult
   matchAndRewrite(arc::SimSetInputOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    auto modelIt =
-        modelInfo.find(cast<SimModelInstanceType>(op.getInstance().getType())
-                           .getModel()
-                           .getValue());
-    ModelInfoMap &model = modelIt->second;
+    auto *model = lookupModel(op.getInstance());
+    if (!model)
+      return rewriter.notifyMatchFailure(op, "model info not found");
 
-    auto portIt = model.states.find(op.getInput());
-    if (portIt == model.states.end()) {
+    auto portIt = model->states.find(op.getInput());
+    if (portIt == model->states.end()) {
       // If the port is not found in the state, it means the model does not
       // actually use it. Thus this operation is a no-op.
       rewriter.eraseOp(op);
       return success();
     }
 
-    StateInfo &port = portIt->second;
+    const StateInfo &port = portIt->second;
     Value statePtr = createPtrToPortState(rewriter, op.getLoc(),
                                           adaptor.getInstance(), port);
     rewriter.replaceOpWithNewOp<LLVM::StoreOp>(op, adaptor.getValue(),
@@ -640,24 +632,22 @@ struct SimGetPortOpLowering : public ModelAwarePattern<arc::SimGetPortOp> {
   LogicalResult
   matchAndRewrite(arc::SimGetPortOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    auto modelIt =
-        modelInfo.find(cast<SimModelInstanceType>(op.getInstance().getType())
-                           .getModel()
-                           .getValue());
-    ModelInfoMap &model = modelIt->second;
+    auto *model = lookupModel(op.getInstance());
+    if (!model)
+      return rewriter.notifyMatchFailure(op, "model info not found");
 
     auto type = typeConverter->convertType(op.getValue().getType());
     if (!type)
       return failure();
-    auto portIt = model.states.find(op.getPort());
-    if (portIt == model.states.end()) {
+    auto portIt = model->states.find(op.getPort());
+    if (portIt == model->states.end()) {
       // If the port is not found in the state, it means the model does not
       // actually set it. Thus this operation returns 0.
       rewriter.replaceOpWithNewOp<LLVM::ConstantOp>(op, type, 0);
       return success();
     }
 
-    StateInfo &port = portIt->second;
+    const StateInfo &port = portIt->second;
     Value statePtr = createPtrToPortState(rewriter, op.getLoc(),
                                           adaptor.getInstance(), port);
     rewriter.replaceOpWithNewOp<LLVM::LoadOp>(op, type, statePtr);
@@ -666,15 +656,16 @@ struct SimGetPortOpLowering : public ModelAwarePattern<arc::SimGetPortOp> {
   }
 };
 
+/// Lowers `arc.sim.step` to a call of the model's eval function.
 struct SimStepOpLowering : public ModelAwarePattern<arc::SimStepOp> {
   using ModelAwarePattern::ModelAwarePattern;
 
   LogicalResult
   matchAndRewrite(arc::SimStepOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const final {
-    StringRef modelName = cast<SimModelInstanceType>(op.getInstance().getType())
-                              .getModel()
-                              .getValue();
+    auto *model = lookupModel(op.getInstance());
+    if (!model || !model->evalFnSymbol)
+      return rewriter.notifyMatchFailure(op, "model has no eval function");
 
     if (adaptor.getTimePostIncrement()) {
       // Increment time after step
@@ -690,9 +681,8 @@ struct SimStepOpLowering : public ModelAwarePattern<arc::SimStepOp> {
                                 newTime);
     }
 
-    StringAttr evalFunc =
-        rewriter.getStringAttr(evalSymbolFromModelName(modelName));
-    rewriter.replaceOpWithNewOp<LLVM::CallOp>(op, mlir::TypeRange(), evalFunc,
+    rewriter.replaceOpWithNewOp<LLVM::CallOp>(op, mlir::TypeRange(),
+                                              model->evalFnSymbol.getAttr(),
                                               adaptor.getInstance());
 
     return success();
@@ -1954,10 +1944,10 @@ void LowerArcToLLVMPass::runOnOperation() {
     llvm::DenseMap<StringRef, StateInfo> states(modelInfo.states.size());
     for (StateInfo &stateInfo : modelInfo.states)
       states.insert({stateInfo.name, stateInfo});
-    modelMap.insert(
-        {modelInfo.name,
-         ModelInfoMap{modelInfo.numStateBytes, std::move(states),
-                      modelInfo.initialFnSym, modelInfo.finalFnSym}});
+    modelMap.insert({modelInfo.name,
+                     ModelInfoMap{modelInfo.numStateBytes, std::move(states),
+                                  modelInfo.initialFnSym, modelInfo.evalFnSym,
+                                  modelInfo.finalFnSym}});
   }
 
   patterns.add<SimInstantiateOpLowering, SimSetInputOpLowering,

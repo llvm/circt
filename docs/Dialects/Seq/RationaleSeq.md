@@ -59,9 +59,9 @@ addressing, meaning that this operation sets / reads the entire value.
 - **initialValue**: An initial value for registers. This represents a system power-on value in FPGA.
 - **name**: A name for the register, defaults to `""`. Inferred from the textual
 SSA value name, or passed explicitly in builder APIs. The name will be passed to
-the `sv.reg` during lowering.
+the `sv.var` during lowering.
 - **innerSym**: An optional symbol to refer to the register. The symbol will be
-passed to the `sv.reg` during lowering if present.
+passed to the `sv.var` during lowering if present.
 
 ```mlir
 %q = seq.compreg %input, %clk [ reset %reset, %resetValue ] [initial %initial] : $type(input)
@@ -110,9 +110,9 @@ register and lower it to SystemVerilog.
 - **input**: Value to set the register to on the positive edge of the clock
 signal.
 - **clk**: Clock signal driving the register.
-- **name**: A name for the register, passed directly to the `sv.reg`.
+- **name**: A name for the register, passed directly to the `sv.var`.
 - **inner_sym**: A optional symbol for the register, passed directly to the
-`sv.reg`. Is a symbol is not specified and the register is randomised, one is
+`sv.var`. Is a symbol is not specified and the register is randomised, one is
 created during the lowering to SV. Registers without symbols can be removed
 from the design.
 - **reset**: Signal to trigger the reset.
@@ -329,6 +329,21 @@ The fifo operation is configurable with the following parameters:
 Like `seq.hlmem` there are no guarantees that all possible fifo configuration
 are able to be lowered. Available lowering passes will pattern match on the
 requested fifo configuration and attempt to provide a legal lowering.
+
+Reading an empty FIFO or writing a full one is a protocol violation with
+undefined behavior. The default lowering (`--lower-seq-fifo`) does not guard
+against these accesses; it emits assertions instead, which are disabled during
+reset. This keeps the read and write enables out of the comparison logic: every
+status flag is a register, and in the pointer and flag updates the enables only
+select between values computed from registers. The occupancy count register
+lags the actual occupancy by one cycle: it is updated from registered copies of
+its up and down conditions, so the enables do not feed its adder, whose carry
+chain would otherwise lengthen their paths.
+
+With a read latency above one, the default lowering (`--lower-seq-fifo`) reads
+the memory in the cycle `rdEn` is asserted and implements the remaining latency
+as registers on the read data. The slot that was read can therefore be written
+again in the next cycle.
 
 ## State Initialization
 

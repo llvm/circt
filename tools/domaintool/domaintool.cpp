@@ -170,6 +170,8 @@ private:
 
 LogicalResult DomainTool::processSourceMgr(llvm::SourceMgr &sourceMgr) {
   auto moduleOp = parseSourceFile<ModuleOp>(sourceMgr, &context);
+  if (!moduleOp)
+    return failure();
 
   auto evaluator = om::Evaluator(moduleOp.get());
 
@@ -191,7 +193,7 @@ LogicalResult DomainTool::processSourceMgr(llvm::SourceMgr &sourceMgr) {
       StringAttr::get(&context, Twine(options::moduleName) + "_Class");
 
   // Look up the class to get formal parameter types for creating unknown values
-  auto classOp = moduleOp->lookupSymbol<om::ClassLike>(className);
+  auto classOp = evaluator.getSymbolTable().lookup<om::ClassLike>(className);
   if (!classOp) {
     llvm::errs() << "unable to find class '" << className.getValue() << "'\n";
     return failure();

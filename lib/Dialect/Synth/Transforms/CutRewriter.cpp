@@ -711,7 +711,7 @@ MatchBinding MatchBinding::getIdentity(unsigned numInputs) {
 
 unsigned
 MatchBinding::getPatternInputForCutInput(unsigned cutInputIndex) const {
-  auto it = llvm::find(patternInputToCutInput, cutInputIndex);
+  const auto *it = llvm::find(patternInputToCutInput, cutInputIndex);
   assert(it != patternInputToCutInput.end() && "cut input not bound");
   return it - patternInputToCutInput.begin();
 }
@@ -1456,9 +1456,8 @@ std::optional<MatchedPattern> CutRewriter::patternMatchCut(const Cut &cut) {
         llvm::dbgs() << "Found better pattern: " << pattern->getPatternName();
         llvm::dbgs() << " with area: " << matchResult.area;
         llvm::dbgs() << " and input arrival times: ";
-        for (unsigned i = 0; i < inputArrivalTimes.size(); ++i) {
-          llvm::dbgs() << " " << inputArrivalTimes[i];
-        }
+        for (auto arrivalTime : inputArrivalTimes)
+          llvm::dbgs() << " " << arrivalTime;
         llvm::dbgs() << " and arrival times: ";
 
         for (auto arrivalTime : outputArrivalTimes) {

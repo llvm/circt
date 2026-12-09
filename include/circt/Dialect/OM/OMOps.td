@@ -311,6 +311,44 @@ def ConstantOp : OMOp<"constant",
   let hasFolder = true;
 }
 
+def RegistryCreateOp : OMOp<"registry_create", [HasParent<"ClassOp">,
+    SameTypeOperands,
+    TypesMatchWith<"element types must match the registry element type",
+      "result", "elements", "::llvm::cast<RegistryType>($_self).getElementType()",
+      [{
+        [](mlir::Type type, auto types) {
+          // SameTypeOperands checks the remaining operands.
+          return types.empty() || *types.begin() == type;
+        }
+      }]>]> {
+  let summary = "Create a registry with initial elements";
+  let description = [{
+    Creates a fresh registry for each object, initially containing the given
+    values. A registry is an unordered, append-only collection shared by
+    reference; it retains duplicate values.
+
+    ```
+    %items = om.registry_create %a, %b : !om.registry<!om.integer>
+    ```
+  }];
+  let arguments = (ins Variadic<AnyType>:$elements);
+  let results = (outs Res<RegistryType, "", [MemAlloc]>:$result);
+  let assemblyFormat = "($elements^)? attr-dict `:` qualified(type($result))";
+}
+
+def RegistryInsertOp : OMOp<"registry_insert", [MemoryEffects<[MemWrite]>,
+    HasParent<"ClassOp">,
+    TypesMatchWith<"element type must match the registry element type",
+      "registry", "element",
+      "::llvm::cast<RegistryType>($_self).getElementType()">]> {
+  let summary = "Add an element to a registry";
+  let arguments = (ins RegistryType:$registry, AnyType:$element);
+  let assemblyFormat = [{
+    $registry `,` $element attr-dict `:` qualified(type($registry))
+  }];
+  let hasCanonicalizeMethod = 1;
+}
+
 def ListCreateOp : OMOp<"list_create", [Pure, SameTypeOperands]> {
   let summary = "Create a list of values";
   let description = [{
@@ -346,6 +384,24 @@ def ListConcatOp : OMOp<"list_concat", [Pure, SameOperandsAndResultType]> {
 
   let assemblyFormat = "$subLists attr-dict `:` type($result)";
   let hasFolder = 1;
+  let hasCanonicalizer = 1;
+}
+
+def ListLengthOp : OMOp<"list_length", [Pure]> {
+  let summary = "Get the length of a list";
+  let description = [{
+    Returns the number of elements in the list as an `!om.integer`. The list
+    element type is unrestricted.
+
+    Example:
+    ```mlir
+    %length = om.list_length %list : !om.list<!om.string>
+    ```
+  }];
+  let arguments = (ins ListType:$list);
+  let results = (outs OMIntegerType:$result);
+  let assemblyFormat = "$list attr-dict `:` type($list)";
+  let hasFolder = 1;
 }
 
 def ListContainsOp : OMOp<"list_contains", [Pure,
@@ -353,10 +409,64 @@ def ListContainsOp : OMOp<"list_contains", [Pure,
                    "list", "element",
                    "cast<ListType>($_self).getElementType()">]> {
   let summary = "Check if a list contains a value";
-  let arguments = (ins ListType:$list,
-                       AnyTypeOf<[StringType, OMIntegerType, I1]>:$element);
+  let description = [{
+    Returns 1 if the list contains an element equal to the search value, and 0
+    otherwise, using the equality semantics of `om.prop.eq`.
+
+    The search value and list element must have exactly the same type.
+
+    Example:
+    ```mlir
+    %found = om.list_contains %objects, %obj : !om.list<!om.class.type<@Foo>>
+    %refFound = om.list_contains %refs, %ref : !om.list<!om.any>
+    ```
+  }];
+  let arguments = (ins ListType:$list, PropEqualityType:$element);
   let results = (outs I1:$result);
   let assemblyFormat = "$list `,` $element attr-dict `:` type($list)";
+  let hasFolder = 1;
+}
+
+def OptionCreateOp : OMOp<"option_create", [Pure,
+    OptionalTypesMatchWith<"value type must match the option element type",
+      "result", "value", "cast<OptionType>($_self).getElementType()">]> {
+  let summary = "Create an optional value";
+  let description = [{
+    Creates an empty option or an option containing the given value. The option
+    type is explicit, and the value type is inferred from its element type.  An
+    unknown value makes the entire option unknown.
+
+    Example:
+    ```mlir
+    %none = om.option_create : !om.option<!om.integer>
+    %some = om.option_create %value : !om.option<!om.integer>
+    ```
+  }];
+  let arguments = (ins Optional<AnyType>:$value);
+  let results = (outs OptionType:$result);
+  let assemblyFormat = "($value^)? attr-dict `:` type($result)";
+  let hasCanonicalizeMethod = 1;
+}
+
+def OptionGetOrElseOp : OMOp<"option_get_or_else", [Pure,
+    TypesMatchWith<"default value type must match the option element type",
+      "option", "defaultValue", "cast<OptionType>($_self).getElementType()">,
+    TypesMatchWith<"result type must match the option element type",
+      "option", "result", "cast<OptionType>($_self).getElementType()">]> {
+  let summary = "Get an optional value or a default";
+  let description = [{
+    Returns the value contained in the option if it is not empty, and the default
+    value otherwise. The default value and result types are inferred from the
+    option's element type.
+
+    Example:
+    ```mlir
+    %value = om.option_get_or_else %option, %default : !om.option<!om.integer>
+    ```
+  }];
+  let arguments = (ins OptionType:$option, AnyType:$defaultValue);
+  let results = (outs AnyType:$result);
+  let assemblyFormat = "$option `,` $defaultValue attr-dict `:` type($option)";
   let hasFolder = 1;
 }
 
@@ -667,10 +777,7 @@ class BinaryEqualityOpBase<string mnemonic, list<Trait> traits = []> :
       Pure,
       AllTypesMatch<["lhs", "rhs"]>
     ] # traits> {
-  let arguments = (ins AnyTypeOf<[StringType, OMIntegerType, I1,
-                                  ClassType, OMAnyType]>:$lhs,
-                       AnyTypeOf<[StringType, OMIntegerType, I1,
-                                  ClassType, OMAnyType]>:$rhs);
+  let arguments = (ins PropEqualityType:$lhs, PropEqualityType:$rhs);
   let assemblyFormat = "$lhs `,` $rhs attr-dict `:` type($lhs)";
 }
 

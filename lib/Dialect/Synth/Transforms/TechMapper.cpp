@@ -89,6 +89,7 @@ static llvm::FailureOr<NPNClass> getNPNClassFromModule(hw::HWModuleOp module) {
   return NPNClass::computeNPNCanonicalForm(*truthTable);
 }
 
+namespace {
 /// An inverter available for local input/output phase adjustments.
 struct Inverter {
   hw::HWModuleOp module;
@@ -110,10 +111,12 @@ struct TechMappingImplementation : public PatternImplementation {
 /// Simple technology library encoded as a HWModuleOp.
 struct TechLibraryPattern : public CutRewritePattern {
   TechLibraryPattern(hw::HWModuleOp module, double area,
-                     SmallVector<DelayType> delay, NPNClass npnClass,
+                     SmallVector<DelayType> delay,
+                     SmallVector<double> inputCaps, NPNClass npnClass,
                      const std::optional<Inverter> &fastestInverter)
       : CutRewritePattern(module->getContext()), area(area),
-        delay(std::move(delay)), module(module), npnClass(std::move(npnClass)),
+        delay(std::move(delay)), inputCaps(std::move(inputCaps)),
+        module(module), npnClass(std::move(npnClass)),
         fastestInverter(fastestInverter) {
 
     LLVM_DEBUG({
@@ -229,12 +232,12 @@ struct TechLibraryPattern : public CutRewritePattern {
 private:
   const double area;
   const SmallVector<DelayType> delay;
+  const SmallVector<double> inputCaps;
   hw::HWModuleOp module;
   NPNClass npnClass;
   const std::optional<Inverter> &fastestInverter;
 };
 
-namespace {
 struct TechMapperPass : public impl::TechMapperBase<TechMapperPass> {
   using TechMapperBase<TechMapperPass>::TechMapperBase;
 
@@ -307,11 +310,15 @@ struct TechMapperPass : public impl::TechMapperBase<TechMapperPass> {
       SmallVector<DelayType> delay;
       for (auto attr : arcs) {
         auto arc = cast<LinearTimingArcAttr>(attr);
+        delay.push_back(arc.getIntrinsic() + arc.getSensitivity());
+      }
 
-        // TechMapper currently preserves the old integer per-pin delay model.
-        // The sensitivity, polarity, and input capacitance fields are carried
-        // in the attribute for future load-aware mapping.
-        delay.push_back(static_cast<DelayType>(arc.getIntrinsic()));
+      SmallVector<double> inputCaps(inputPorts.size(), 0.0);
+      if (auto inputCapsAttr = mappingCost.getInputCaps()) {
+        for (auto [index, port] : llvm::enumerate(inputPorts)) {
+          if (auto capAttr = inputCapsAttr.get(port.name))
+            inputCaps[index] = cast<FloatAttr>(capAttr).getValueAsDouble();
+        }
       }
 
       // Compute NPN Class for the module.
@@ -329,9 +336,9 @@ struct TechMapperPass : public impl::TechMapperBase<TechMapperPass> {
 
       // Create a CutRewritePattern for the library module
       std::unique_ptr<TechLibraryPattern> pattern =
-          std::make_unique<TechLibraryPattern>(hwModule, area, std::move(delay),
-                                               std::move(*npnClass),
-                                               fastestInverter);
+          std::make_unique<TechLibraryPattern>(
+              hwModule, area, std::move(delay), std::move(inputCaps),
+              std::move(*npnClass), fastestInverter);
 
       // Update the maximum input size
       maxInputSize = std::max(maxInputSize, pattern->getNumInputs());

@@ -225,3 +225,29 @@ func.func private @uncalled() -> i64 {
   %t = arc.current_time %ctx
   return %t : i64
 }
+
+// The initial and final functions of a model derive the context from their
+// storage argument, and pass it on to callees that need one.
+// CHECK-LABEL: func.func @FnModel_final(%arg0: !arc.storage) {
+// CHECK-NEXT:    [[CTX:%.+]] = arc.as_context %arg0 : !arc.storage
+// CHECK-NEXT:    arc.terminate [[CTX]], true
+// CHECK-NEXT:    call @FnModelHelper([[CTX]]) : (!arc.context) -> ()
+// CHECK-NEXT:    return
+func.func @FnModel_final(%arg0: !arc.storage) {
+  %0 = arc.inferred_context
+  arc.terminate %0, true
+  func.call @FnModelHelper() : () -> ()
+  return
+}
+
+// CHECK-LABEL: func.func private @FnModelHelper(%arg0: !arc.context) {
+// CHECK-NEXT:    arc.terminate %arg0, false
+func.func private @FnModelHelper() {
+  %0 = arc.inferred_context
+  arc.terminate %0, false
+  return
+}
+
+arc.model @FnModel io !hw.modty<> final @FnModel_final {
+^bb0(%arg0: !arc.storage):
+}
