@@ -190,7 +190,10 @@ struct SOPBalancingPattern : public CutRewritePattern {
 
     const auto &tt = *cut.getTruthTable();
     const SOPForm &sop = sopCache.getOrCompute(tt.table, tt.numInputs);
-    if (sop.cubes.empty())
+    // A constant function has nothing to balance: constant false has no cubes,
+    // and constant true is a single cube without literals.
+    auto isEmptyCube = [](const auto &cube) { return cube.size() == 0; };
+    if (sop.cubes.empty() || llvm::any_of(sop.cubes, isEmptyCube))
       return std::nullopt;
 
     SmallVector<DelayType, expectedISOPInputs> arrivalTimes;
