@@ -651,7 +651,19 @@ uint64_t loadHostMem(const uint8_t *src, size_t bytes) {
   case 2:
     return atomicLoad<uint16_t>(src);
   default:
-    return *src;
+    return atomicLoad<uint8_t>(src);
+  }
+}
+// Load `n` bytes from `src` into `dst`, as hostMemAccessBytes() splits them.
+// The split covers the whole range, so a read response which spans several
+// bus beats still loads each aligned word whole.
+void loadFromHostMem(uint8_t *dst, const uint8_t *src, size_t n) {
+  for (size_t i = 0; i < n;) {
+    size_t chunk = hostMemAccessBytes(src + i, n - i);
+    uint64_t val = loadHostMem(src + i, chunk);
+    for (size_t b = 0; b < chunk; ++b)
+      dst[i + b] = static_cast<uint8_t>(val >> (8 * b));
+    i += chunk;
   }
 }
 
@@ -671,7 +683,7 @@ void storeHostMem(uint8_t *dst, size_t bytes, uint64_t val) {
   case 2:
     return atomicStore<uint16_t>(dst, val);
   default:
-    *dst = static_cast<uint8_t>(val);
+    return atomicStore<uint8_t>(dst, val);
   }
 }
 
@@ -683,11 +695,8 @@ public:
                        size_t wordBytes, bool last)
       : bytes(wordBytes + 2, 0) {
     putBits(bytes.data(), 0, 1, last);
-    for (size_t i = 0; i < validBytes;) {
-      size_t chunk = hostMemAccessBytes(data + i, validBytes - i);
-      putBits(bytes.data(), 1 + i * 8, 8 * chunk, loadHostMem(data + i, chunk));
-      i += chunk;
-    }
+    for (size_t i = 0; i < validBytes; ++i)
+      putBits(bytes.data(), 1 + i * 8, 8, data[i]);
     putBits(bytes.data(), 1 + wordBytes * 8, 8, tag);
   }
 
@@ -838,10 +847,15 @@ public:
                 " len=" + std::to_string(req->length) +
                 " tag=" + std::to_string(req->tag);
         });
+    // Load the whole request before splitting it into beats, so the beat
+    // boundaries don't split any aligned word's load.
+    std::vector<uint8_t> data(req->length);
+    loadFromHostMem(data.data(),
+                    reinterpret_cast<const uint8_t *>(req->address),
+                    data.size());
     // Send one response per bus word. Zero-length reads (e.g. void / zero-width
     // types) indicates a bug in the hardware and we log an error, but we still
     // send a single response.
-    const auto *dataPtr = reinterpret_cast<const uint8_t *>(req->address);
     size_t numDataResps =
         req->length == 0 ? 0 : 1 + (req->length - 1) / readDataBytes;
     if (numDataResps == 0)
@@ -868,7 +882,7 @@ public:
       size_t validBytes = std::min<size_t>(req->length - offset, readDataBytes);
       bool last = i + 1 == numResps;
       HostMemReadRespFrame frame(req->tag,
-                                 validBytes ? dataPtr + offset : nullptr,
+                                 validBytes ? data.data() + offset : nullptr,
                                  validBytes, readDataBytes, last);
       acc.getLogger().trace(
           [&](std::string &subsystem, std::string &msg,
