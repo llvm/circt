@@ -37,14 +37,14 @@ jobs:
               "config": [
                 {"os":"ubuntu-22.04","cibw_build":"cp313-manylinux_x86_64"},
                 {"os":"ubuntu-22.04","cibw_build":"cp314-manylinux_x86_64"},
-                {"os":"macos-14","cibw_build":"cp313-macosx_arm64"},
-                {"os":"macos-14","cibw_build":"cp314-macosx_arm64"}
+                {"os":"macos-15","cibw_build":"cp313-macosx_arm64"},
+                {"os":"macos-15","cibw_build":"cp314-macosx_arm64"}
               ]
             }'
           else
             cibw_build="${{ inputs.cibw-build }}"
             if [[ "$cibw_build" == *"macosx_arm64" ]]; then
-              os="macos-14"
+              os="macos-15"
             else
               os="ubuntu-22.04"
             fi
