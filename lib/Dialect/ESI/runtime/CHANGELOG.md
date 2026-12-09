@@ -28,6 +28,12 @@
   system doesn't do that. A write is now stored as a sequence of naturally
   aligned atomic stores, each as large as possible up to 64 bits, so a host
   thread polling with atomic loads sees each aligned word change at once.
+- **Cosim's device reads of host memory no longer tear 64-bit words.**
+  `CosimHostMem` read DMA read data a byte at a time, so a device reading a
+  64-bit value a host thread was updating (such as a ring index the host
+  publishes) could get a mix of old and new bytes. Reads now load host memory
+  with the same naturally aligned atomic accesses as writes, so a host thread
+  updating with atomic stores never has its aligned word read half-written.
 - **Cosim no longer drops bits of host-to-device messages under Questa.**
   `Cosim_Endpoint_FromHost` copied the last byte of a message whose width
   isn't a multiple of 8 out of the DPI call's buffer with a continuous
