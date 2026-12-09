@@ -118,18 +118,25 @@ getIntegerSubelementIndexMap(Type type, Value value) {
   // Calculate the intervals of bits demanded by users. If a user's interval
   // is unknown, we return nullopt.
   SmallVector<bool> startIndices(width, false);
+  auto markExtractBounds = [&](Value lowBitVal, unsigned resultWidth) -> bool {
+    APInt lowBit;
+    if (!matchPattern(lowBitVal, m_ConstantInt(&lowBit)) || lowBit.uge(width))
+      return false;
+    startIndices[lowBit.getZExtValue()] = true;
+    int64_t highBit = lowBit.getZExtValue() + resultWidth;
+    if (highBit < width)
+      startIndices[highBit] = true;
+    return true;
+  };
   for (Operation *user : value.getUsers()) {
     if (auto extract = dyn_cast<SigExtractOp>(user)) {
-      APInt lowBit;
-      if (matchPattern(extract.getLowBit(), m_ConstantInt(&lowBit))) {
-        startIndices[lowBit.getZExtValue()] = true;
-        int64_t highBit = lowBit.getZExtValue() + extract.getResultWidth();
-        if (highBit < width)
-          startIndices[highBit] = true;
+      if (markExtractBounds(extract.getLowBit(), extract.getResultWidth()))
         continue;
-      }
+    } else if (auto extract = dyn_cast<NetExtractOp>(user)) {
+      if (markExtractBounds(extract.getLowBit(), extract.getResultWidth()))
+        continue;
     }
-    if (isa<ProbeOp, DriveLikeOp>(user)) {
+    if (isa<ProbeLikeOp, DriveLikeOp>(user)) {
       // Probe, drive, and assign require the entire interval but don't need to
       // be bit-blasted.
       continue;
@@ -232,9 +239,89 @@ SignalOp::handleDestructuringComplete(const DestructurableMemorySlot &slot,
 // NetOp
 //===----------------------------------------------------------------------===//
 
+static bool isDestructurableNetKind(NetKind kind) {
+  switch (kind) {
+  case NetKind::Supply0:
+  case NetKind::Supply1:
+  case NetKind::Tri:
+  case NetKind::TriAnd:
+  case NetKind::TriOr:
+  case NetKind::TriReg:
+  case NetKind::Tri0:
+  case NetKind::Tri1:
+  case NetKind::UWire:
+  case NetKind::Wire:
+  case NetKind::WAnd:
+  case NetKind::WOr:
+    return true;
+  case NetKind::Interconnect:
+  case NetKind::UserDefined:
+  case NetKind::Unknown:
+    return false;
+  }
+  llvm_unreachable("unhandled NetKind");
+}
+
 void NetOp::getAsmResultNames(OpAsmSetValueNameFn setNameFn) {
   if (getName() && !getName()->empty())
     setNameFn(getResult(), *getName());
+}
+
+SmallVector<DestructurableMemorySlot> NetOp::getDestructurableSlots() {
+  if (!isDestructurableNetKind(getKind()))
+    return {};
+
+  auto type = getType().getNestedType();
+
+  // It only makes sense to destructure a NetOp if it has one or more users
+  // that access the destructured elements.
+  if (!hasUserOfKind<NetExtractOp, NetArrayGetOp, NetStructExtractOp,
+                     NetArraySliceOp>(*this))
+    return {};
+
+  auto destructuredType = getSubelementIndexMap(type, getResult());
+  if (!destructuredType)
+    return {};
+  return {DestructurableMemorySlot{{getResult(), type}, *destructuredType}};
+}
+
+DenseMap<Attribute, MemorySlot> NetOp::destructure(
+    const DestructurableMemorySlot &slot,
+    const SmallPtrSetImpl<Attribute> &usedIndices, OpBuilder &builder,
+    SmallVectorImpl<DestructurableAllocationOpInterface> &newAllocators) {
+  assert(slot.ptr == getResult());
+  builder.setInsertionPointAfter(*this);
+
+  DenseMap<Attribute, Type> subelementTypes = slot.subelementTypes;
+  DenseMap<Attribute, MemorySlot> slotMap;
+  SmallVector<std::pair<unsigned, Type>> indices;
+  for (auto attr : usedIndices) {
+    assert(isa<IntegerAttr>(attr));
+    auto elemType = subelementTypes.at(attr);
+    assert(elemType && "used index must exist");
+    indices.push_back({cast<IntegerAttr>(attr).getInt(), elemType});
+  }
+
+  llvm::sort(indices, [](auto a, auto b) { return a.first < b.first; });
+
+  for (auto [index, type] : indices) {
+    auto netOp = NetOp::create(builder, getLoc(), NetType::get(type),
+                               getNameAttr(), getKind());
+    newAllocators.push_back(netOp);
+    slotMap.try_emplace<MemorySlot>(
+        IntegerAttr::get(IndexType::get(getContext()), index),
+        {netOp.getResult(), type});
+  }
+
+  return slotMap;
+}
+
+std::optional<DestructurableAllocationOpInterface>
+NetOp::handleDestructuringComplete(const DestructurableMemorySlot &slot,
+                                   OpBuilder &builder) {
+  assert(slot.ptr == getResult());
+  this->erase();
+  return std::nullopt;
 }
 
 //===----------------------------------------------------------------------===//
@@ -284,24 +371,26 @@ static void getSortedPtrs(const DenseMap<Attribute, Type> &subslots,
   llvm::sort(sorted, [](auto a, auto b) { return a.first < b.first; });
 }
 
-bool SigExtractOp::canRewire(const DestructurableMemorySlot &slot,
-                             SmallPtrSetImpl<Attribute> &usedIndices,
-                             SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
-                             const DataLayout &dataLayout) {
-  if (slot.ptr != getInput())
+template <typename ExtractOp>
+static bool canRewireExtractOp(ExtractOp op,
+                               const DestructurableMemorySlot &slot,
+                               SmallPtrSetImpl<Attribute> &usedIndices,
+                               SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+                               const DataLayout &dataLayout) {
+  if (slot.ptr != op.getInput())
     return false;
   APInt idx;
-  Type type = getLLHDElementType(getResult().getType());
+  Type type = getLLHDElementType(op.getResult().getType());
   if (!type.isSignlessInteger())
     return false;
-  if (!matchPattern(getLowBit(), m_ConstantInt(&idx)))
+  if (!matchPattern(op.getLowBit(), m_ConstantInt(&idx)))
     return false;
 
   // We rewire by pushing subslot values down to users, so we only support
-  // ProbeOp, DriveOp, and AssignOp users as these can deal with the naked
-  // (non-ref) types produced by SROA.
-  for (Operation *user : getResult().getUsers()) {
-    if (!isa<ProbeOp, DriveLikeOp>(user))
+  // ProbeLikeOp and DriveLikeOp users as these can deal with the naked
+  // (non-ref/net) types produced by SROA.
+  for (Operation *user : op.getResult().getUsers()) {
+    if (!isa<ProbeLikeOp, DriveLikeOp>(user))
       return false;
   }
 
@@ -311,50 +400,54 @@ bool SigExtractOp::canRewire(const DestructurableMemorySlot &slot,
   int64_t index = idx.getZExtValue();
   int64_t width = getLLHDTypeWidth(type);
   int64_t coveredBits = 0;
-  for (auto [start, type] : elements) {
-    int64_t subslotWidth = type.getIntOrFloatBitWidth();
+  for (auto [start, elemType] : elements) {
+    int64_t subslotWidth = elemType.getIntOrFloatBitWidth();
     int64_t overlap =
         intervalOverlap(index, index + width, start, start + subslotWidth);
     if (overlap == 0)
       continue;
-    usedIndices.insert(IntegerAttr::get(IndexType::get(getContext()), start));
+    usedIndices.insert(
+        IntegerAttr::get(IndexType::get(op.getContext()), start));
     coveredBits += overlap;
   }
 
   if (coveredBits != width)
     return false;
 
-  mustBeSafelyUsed.emplace_back<MemorySlot>({getResult(), type});
+  mustBeSafelyUsed.emplace_back<MemorySlot>({op.getResult(), type});
   return true;
 }
 
-DeletionKind SigExtractOp::rewire(const DestructurableMemorySlot &slot,
-                                  DenseMap<Attribute, MemorySlot> &subslots,
-                                  OpBuilder &builder,
-                                  const DataLayout &dataLayout) {
+template <typename ExtractOp, typename ProbeTy>
+static DeletionKind
+rewireExtractOp(ExtractOp op, const DestructurableMemorySlot &slot,
+                DenseMap<Attribute, MemorySlot> &subslots, OpBuilder &builder,
+                const DataLayout &dataLayout) {
   APInt idx;
-  [[maybe_unused]] bool result = matchPattern(getLowBit(), m_ConstantInt(&idx));
+  [[maybe_unused]] bool result =
+      matchPattern(op.getLowBit(), m_ConstantInt(&idx));
   assert(result);
-  int64_t width = getLLHDTypeWidth(getResult().getType());
+  int64_t width = getLLHDTypeWidth(op.getResult().getType());
   int64_t idxVal = idx.getZExtValue();
 
   SmallVector<std::pair<unsigned, Value>> elements;
   getSortedPtrs(subslots, elements);
 
-  for (Operation *user : llvm::make_early_inc_range(getResult().getUsers())) {
+  for (Operation *user :
+       llvm::make_early_inc_range(op.getResult().getUsers())) {
     builder.setInsertionPoint(user);
-    // Decompose a ProbeOp into a concatenation of ProbeOps, one per subslot.
-    if (auto probeOp = dyn_cast<ProbeOp>(user)) {
+    // Decompose a probe into a concatenation of probes, one per subslot.
+    if (auto probeOp = dyn_cast<ProbeTy>(user)) {
       SmallVector<Value> values;
       for (auto [start, value] : elements) {
-        int64_t subslotWidth = cast<RefType>(value.getType())
+        int64_t subslotWidth = cast<WrapperType>(value.getType())
                                    .getNestedType()
                                    .getIntOrFloatBitWidth();
         int64_t overlap = intervalOverlap(idxVal, idxVal + width, start,
                                           start + subslotWidth);
         if (overlap == 0)
           continue;
-        values.push_back(ProbeOp::create(builder, probeOp.getLoc(), value));
+        values.push_back(ProbeTy::create(builder, probeOp.getLoc(), value));
       }
       std::reverse(values.begin(), values.end());
       Value value = comb::ConcatOp::create(builder, probeOp.getLoc(), values);
@@ -363,24 +456,29 @@ DeletionKind SigExtractOp::rewire(const DestructurableMemorySlot &slot,
       continue;
     }
 
-    // Decompose a DriveOp or AssignOp into one op per subslot.
+    // Decompose a DriveOp, AssignOp, or AssignNetOp into one op per subslot.
     auto driveLike = cast<DriveLikeOp>(user);
     Value driven = driveLike.getValue();
     Value time = driveLike.getTime();
     Value enable = driveLike.getEnable();
     for (auto [start, sig] : elements) {
-      int64_t subslotWidth =
-          cast<RefType>(sig.getType()).getNestedType().getIntOrFloatBitWidth();
+      int64_t subslotWidth = cast<WrapperType>(sig.getType())
+                                 .getNestedType()
+                                 .getIntOrFloatBitWidth();
       int64_t overlap =
           intervalOverlap(idxVal, idxVal + width, start, start + subslotWidth);
       if (overlap == 0)
         continue;
       Value val = comb::ExtractOp::create(builder, user->getLoc(), driven,
                                           start - idxVal, subslotWidth);
-      if (time)
+      if (isa<NetType>(sig.getType())) {
+        assert(!time && "nets cannot have drive delays");
+        AssignNetOp::create(builder, user->getLoc(), sig, val, enable);
+      } else if (time) {
         DriveOp::create(builder, user->getLoc(), sig, val, time, enable);
-      else
+      } else {
         AssignOp::create(builder, user->getLoc(), sig, val, enable);
+      }
     }
     user->erase();
   }
@@ -388,7 +486,45 @@ DeletionKind SigExtractOp::rewire(const DestructurableMemorySlot &slot,
   return DeletionKind::Delete;
 }
 
+bool SigExtractOp::canRewire(const DestructurableMemorySlot &slot,
+                             SmallPtrSetImpl<Attribute> &usedIndices,
+                             SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+                             const DataLayout &dataLayout) {
+  return canRewireExtractOp(*this, slot, usedIndices, mustBeSafelyUsed,
+                            dataLayout);
+}
+
+DeletionKind SigExtractOp::rewire(const DestructurableMemorySlot &slot,
+                                  DenseMap<Attribute, MemorySlot> &subslots,
+                                  OpBuilder &builder,
+                                  const DataLayout &dataLayout) {
+  return rewireExtractOp<SigExtractOp, ProbeOp>(*this, slot, subslots, builder,
+                                                dataLayout);
+}
+
 LogicalResult SigExtractOp::ensureOnlySafeAccesses(
+    const MemorySlot &slot, SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+    const DataLayout &dataLayout) {
+  return success();
+}
+
+bool NetExtractOp::canRewire(const DestructurableMemorySlot &slot,
+                             SmallPtrSetImpl<Attribute> &usedIndices,
+                             SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+                             const DataLayout &dataLayout) {
+  return canRewireExtractOp(*this, slot, usedIndices, mustBeSafelyUsed,
+                            dataLayout);
+}
+
+DeletionKind NetExtractOp::rewire(const DestructurableMemorySlot &slot,
+                                  DenseMap<Attribute, MemorySlot> &subslots,
+                                  OpBuilder &builder,
+                                  const DataLayout &dataLayout) {
+  return rewireExtractOp<NetExtractOp, ProbeNetOp>(*this, slot, subslots,
+                                                   builder, dataLayout);
+}
+
+LogicalResult NetExtractOp::ensureOnlySafeAccesses(
     const MemorySlot &slot, SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
     const DataLayout &dataLayout) {
   return success();
@@ -445,42 +581,82 @@ LogicalResult llhd::SigArraySliceOp::canonicalize(llhd::SigArraySliceOp op,
 // SigArrayGetOp
 //===----------------------------------------------------------------------===//
 
-bool SigArrayGetOp::canRewire(const DestructurableMemorySlot &slot,
-                              SmallPtrSetImpl<Attribute> &usedIndices,
-                              SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
-                              const DataLayout &dataLayout) {
-  if (slot.ptr != getInput())
+template <typename ArrayGetOp>
+static bool canRewireArrayGetOp(ArrayGetOp op,
+                                const DestructurableMemorySlot &slot,
+                                SmallPtrSetImpl<Attribute> &usedIndices,
+                                SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+                                const DataLayout &dataLayout) {
+  if (slot.ptr != op.getInput())
     return false;
   APInt idx;
-  if (!matchPattern(getIndex(), m_ConstantInt(&idx)))
+  if (!matchPattern(op.getIndex(), m_ConstantInt(&idx)))
     return false;
   auto index =
-      IntegerAttr::get(IndexType::get(getContext()), idx.getZExtValue());
+      IntegerAttr::get(IndexType::get(op.getContext()), idx.getZExtValue());
   if (!slot.subelementTypes.contains(index))
     return false;
   usedIndices.insert(index);
   mustBeSafelyUsed.emplace_back<MemorySlot>(
-      {getResult(), cast<RefType>(getResult().getType()).getNestedType()});
+      {op.getResult(),
+       cast<WrapperType>(op.getResult().getType()).getNestedType()});
   return true;
+}
+
+template <typename ArrayGetOp>
+static DeletionKind
+rewireArrayGetOp(ArrayGetOp op, const DestructurableMemorySlot &slot,
+                 DenseMap<Attribute, MemorySlot> &subslots, OpBuilder &builder,
+                 const DataLayout &dataLayout) {
+  APInt idx;
+  bool result = matchPattern(op.getIndex(), m_ConstantInt(&idx));
+  (void)result;
+  assert(result);
+  auto index =
+      IntegerAttr::get(IndexType::get(op.getContext()), idx.getZExtValue());
+  auto it = subslots.find(index);
+  assert(it != subslots.end());
+  op.replaceAllUsesWith(it->getSecond().ptr);
+  return DeletionKind::Delete;
+}
+
+bool SigArrayGetOp::canRewire(const DestructurableMemorySlot &slot,
+                              SmallPtrSetImpl<Attribute> &usedIndices,
+                              SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+                              const DataLayout &dataLayout) {
+  return canRewireArrayGetOp(*this, slot, usedIndices, mustBeSafelyUsed,
+                             dataLayout);
 }
 
 DeletionKind SigArrayGetOp::rewire(const DestructurableMemorySlot &slot,
                                    DenseMap<Attribute, MemorySlot> &subslots,
                                    OpBuilder &builder,
                                    const DataLayout &dataLayout) {
-  APInt idx;
-  bool result = matchPattern(getIndex(), m_ConstantInt(&idx));
-  (void)result;
-  assert(result);
-  auto index =
-      IntegerAttr::get(IndexType::get(getContext()), idx.getZExtValue());
-  auto it = subslots.find(index);
-  assert(it != subslots.end());
-  replaceAllUsesWith(it->getSecond().ptr);
-  return DeletionKind::Delete;
+  return rewireArrayGetOp(*this, slot, subslots, builder, dataLayout);
 }
 
 LogicalResult SigArrayGetOp::ensureOnlySafeAccesses(
+    const MemorySlot &slot, SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+    const DataLayout &dataLayout) {
+  return success();
+}
+
+bool NetArrayGetOp::canRewire(const DestructurableMemorySlot &slot,
+                              SmallPtrSetImpl<Attribute> &usedIndices,
+                              SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+                              const DataLayout &dataLayout) {
+  return canRewireArrayGetOp(*this, slot, usedIndices, mustBeSafelyUsed,
+                             dataLayout);
+}
+
+DeletionKind NetArrayGetOp::rewire(const DestructurableMemorySlot &slot,
+                                   DenseMap<Attribute, MemorySlot> &subslots,
+                                   OpBuilder &builder,
+                                   const DataLayout &dataLayout) {
+  return rewireArrayGetOp(*this, slot, subslots, builder, dataLayout);
+}
+
+LogicalResult NetArrayGetOp::ensureOnlySafeAccesses(
     const MemorySlot &slot, SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
     const DataLayout &dataLayout) {
   return success();
@@ -530,55 +706,97 @@ LogicalResult llhd::SigStructExtractOp::inferReturnTypes(
   return success();
 }
 
-bool SigStructExtractOp::canRewire(
-    const DestructurableMemorySlot &slot,
-    SmallPtrSetImpl<Attribute> &usedIndices,
-    SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
-    const DataLayout &dataLayout) {
-  if (slot.ptr != getInput())
+template <typename StructExtractOp>
+static bool
+canRewireStructExtractOp(StructExtractOp op,
+                         const DestructurableMemorySlot &slot,
+                         SmallPtrSetImpl<Attribute> &usedIndices,
+                         SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+                         const DataLayout &dataLayout) {
+  if (slot.ptr != op.getInput())
     return false;
 
-  auto nestedType = cast<RefType>(getInput().getType()).getNestedType();
+  auto nestedType = cast<WrapperType>(op.getInput().getType()).getNestedType();
   std::optional<uint32_t> index;
 
   // Support both StructType and UnionType
   if (auto structType = hw::type_dyn_cast<hw::StructType>(nestedType))
-    index = structType.getFieldIndex(getFieldAttr());
+    index = structType.getFieldIndex(op.getFieldAttr());
   else if (auto unionType = dyn_cast<hw::UnionType>(nestedType))
-    index = unionType.getFieldIndex(getFieldAttr());
+    index = unionType.getFieldIndex(op.getFieldAttr());
   else
     return false;
 
   if (!index)
     return false;
-  auto indexAttr = IntegerAttr::get(IndexType::get(getContext()), *index);
+  auto indexAttr = IntegerAttr::get(IndexType::get(op.getContext()), *index);
   if (!slot.subelementTypes.contains(indexAttr))
     return false;
   usedIndices.insert(indexAttr);
   mustBeSafelyUsed.emplace_back<MemorySlot>(
-      {getResult(), cast<RefType>(getResult().getType()).getNestedType()});
+      {op.getResult(),
+       cast<WrapperType>(op.getResult().getType()).getNestedType()});
   return true;
+}
+
+template <typename StructExtractOp>
+static DeletionKind
+rewireStructExtractOp(StructExtractOp op, const DestructurableMemorySlot &slot,
+                      DenseMap<Attribute, MemorySlot> &subslots,
+                      OpBuilder &builder, const DataLayout &dataLayout) {
+  auto nestedType = cast<WrapperType>(op.getInput().getType()).getNestedType();
+  std::optional<unsigned> index;
+  if (auto structTy = hw::type_dyn_cast<hw::StructType>(nestedType))
+    index = structTy.getFieldIndex(op.getFieldAttr());
+  else if (auto unionTy = dyn_cast<hw::UnionType>(nestedType))
+    index = unionTy.getFieldIndex(op.getFieldAttr());
+  assert(index.has_value());
+  auto indexAttr = IntegerAttr::get(IndexType::get(op.getContext()), *index);
+  auto it = subslots.find(indexAttr);
+  assert(it != subslots.end());
+  op.replaceAllUsesWith(it->getSecond().ptr);
+  return DeletionKind::Delete;
+}
+
+bool SigStructExtractOp::canRewire(
+    const DestructurableMemorySlot &slot,
+    SmallPtrSetImpl<Attribute> &usedIndices,
+    SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+    const DataLayout &dataLayout) {
+  return canRewireStructExtractOp(*this, slot, usedIndices, mustBeSafelyUsed,
+                                  dataLayout);
 }
 
 DeletionKind
 SigStructExtractOp::rewire(const DestructurableMemorySlot &slot,
                            DenseMap<Attribute, MemorySlot> &subslots,
                            OpBuilder &builder, const DataLayout &dataLayout) {
-  auto nestedType = cast<RefType>(getInput().getType()).getNestedType();
-  std::optional<unsigned> index;
-  if (auto structTy = hw::type_dyn_cast<hw::StructType>(nestedType))
-    index = structTy.getFieldIndex(getFieldAttr());
-  else if (auto unionTy = dyn_cast<hw::UnionType>(nestedType))
-    index = unionTy.getFieldIndex(getFieldAttr());
-  assert(index.has_value());
-  auto indexAttr = IntegerAttr::get(IndexType::get(getContext()), *index);
-  auto it = subslots.find(indexAttr);
-  assert(it != subslots.end());
-  replaceAllUsesWith(it->getSecond().ptr);
-  return DeletionKind::Delete;
+  return rewireStructExtractOp(*this, slot, subslots, builder, dataLayout);
 }
 
 LogicalResult SigStructExtractOp::ensureOnlySafeAccesses(
+    const MemorySlot &slot, SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+    const DataLayout &dataLayout) {
+  return success();
+}
+
+bool NetStructExtractOp::canRewire(
+    const DestructurableMemorySlot &slot,
+    SmallPtrSetImpl<Attribute> &usedIndices,
+    SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+    const DataLayout &dataLayout) {
+  return canRewireStructExtractOp(*this, slot, usedIndices, mustBeSafelyUsed,
+                                  dataLayout);
+}
+
+DeletionKind
+NetStructExtractOp::rewire(const DestructurableMemorySlot &slot,
+                           DenseMap<Attribute, MemorySlot> &subslots,
+                           OpBuilder &builder, const DataLayout &dataLayout) {
+  return rewireStructExtractOp(*this, slot, subslots, builder, dataLayout);
+}
+
+LogicalResult NetStructExtractOp::ensureOnlySafeAccesses(
     const MemorySlot &slot, SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
     const DataLayout &dataLayout) {
   return success();
@@ -588,42 +806,59 @@ LogicalResult SigStructExtractOp::ensureOnlySafeAccesses(
 // ProbeOp
 //===----------------------------------------------------------------------===//
 
-bool ProbeOp::canRewire(const DestructurableMemorySlot &slot,
-                        SmallPtrSetImpl<Attribute> &usedIndices,
-                        SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
-                        const DataLayout &dataLayout) {
+template <typename ProbeTy>
+static bool canRewireProbeOp(ProbeTy op, const DestructurableMemorySlot &slot,
+                             SmallPtrSetImpl<Attribute> &usedIndices,
+                             SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+                             const DataLayout &dataLayout) {
   for (auto [key, _] : slot.subelementTypes)
     usedIndices.insert(key);
 
   return isa<hw::StructType, hw::ArrayType, IntegerType>(slot.valueType);
 }
 
-DeletionKind ProbeOp::rewire(const DestructurableMemorySlot &slot,
-                             DenseMap<Attribute, MemorySlot> &subslots,
-                             OpBuilder &builder, const DataLayout &dataLayout) {
+template <typename ProbeTy>
+static DeletionKind
+rewireProbeOp(ProbeTy op, const DestructurableMemorySlot &slot,
+              DenseMap<Attribute, MemorySlot> &subslots, OpBuilder &builder,
+              const DataLayout &dataLayout) {
   SmallVector<std::pair<unsigned, Value>> elements;
   SmallVector<Value> probed;
   getSortedPtrs(subslots, elements);
   for (auto [_, val] : elements)
-    probed.push_back(ProbeOp::create(builder, getLoc(), val));
+    probed.push_back(ProbeTy::create(builder, op.getLoc(), val));
 
-  Value repl =
-      TypeSwitch<Type, Value>(getType())
-          .Case<hw::StructType>([&](auto ty) {
-            return hw::StructCreateOp::create(builder, getLoc(), getType(),
-                                              probed);
-          })
-          .Case<hw::ArrayType>([&](auto ty) {
-            std::reverse(probed.begin(), probed.end());
-            return hw::ArrayCreateOp::create(builder, getLoc(), probed);
-          })
-          .Case<IntegerType>([&](auto ty) {
-            std::reverse(probed.begin(), probed.end());
-            return comb::ConcatOp::create(builder, getLoc(), probed);
-          });
+  Type resType = op.getType();
+  Location loc = op.getLoc();
+  Value repl;
+  if (isa<hw::StructType>(resType)) {
+    repl = hw::StructCreateOp::create(builder, loc, resType, probed);
+  } else if (isa<hw::ArrayType>(resType)) {
+    std::reverse(probed.begin(), probed.end());
+    repl = hw::ArrayCreateOp::create(builder, loc, probed);
+  } else if (isa<IntegerType>(resType)) {
+    std::reverse(probed.begin(), probed.end());
+    repl = comb::ConcatOp::create(builder, loc, probed);
+  } else {
+    llvm_unreachable("unsupported destructured probe type");
+  }
 
-  replaceAllUsesWith(repl);
+  op.replaceAllUsesWith(repl);
   return DeletionKind::Delete;
+}
+
+bool ProbeOp::canRewire(const DestructurableMemorySlot &slot,
+                        SmallPtrSetImpl<Attribute> &usedIndices,
+                        SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+                        const DataLayout &dataLayout) {
+  return canRewireProbeOp(*this, slot, usedIndices, mustBeSafelyUsed,
+                          dataLayout);
+}
+
+DeletionKind ProbeOp::rewire(const DestructurableMemorySlot &slot,
+                             DenseMap<Attribute, MemorySlot> &subslots,
+                             OpBuilder &builder, const DataLayout &dataLayout) {
+  return rewireProbeOp(*this, slot, subslots, builder, dataLayout);
 }
 
 LogicalResult
@@ -641,8 +876,23 @@ void ProbeOp::getEffects(
 }
 
 //===----------------------------------------------------------------------===//
-// ProbeOp
+// ProbeNetOp
 //===----------------------------------------------------------------------===//
+
+bool ProbeNetOp::canRewire(const DestructurableMemorySlot &slot,
+                           SmallPtrSetImpl<Attribute> &usedIndices,
+                           SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,
+                           const DataLayout &dataLayout) {
+  return canRewireProbeOp(*this, slot, usedIndices, mustBeSafelyUsed,
+                          dataLayout);
+}
+
+DeletionKind ProbeNetOp::rewire(const DestructurableMemorySlot &slot,
+                                DenseMap<Attribute, MemorySlot> &subslots,
+                                OpBuilder &builder,
+                                const DataLayout &dataLayout) {
+  return rewireProbeOp(*this, slot, subslots, builder, dataLayout);
+}
 
 LogicalResult ProbeNetOp::ensureOnlySafeAccesses(
     const MemorySlot &slot, SmallVectorImpl<MemorySlot> &mustBeSafelyUsed,

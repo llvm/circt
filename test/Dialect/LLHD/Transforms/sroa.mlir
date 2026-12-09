@@ -159,3 +159,79 @@ hw.module @uninitialized(out a: i32) {
   // CHECK: llhd.prb [[A]] : i32
   hw.output %value : i32
 }
+
+// CHECK-LABEL: hw.module @net_struct
+hw.module @net_struct(in %v1 : i32, out out : !hw.struct<a: i32, b: i32>) {
+  //      CHECK: [[NA:%.+]] = llhd.net {{.*}}wire : <i32>
+  // CHECK-NEXT: [[NB:%.+]] = llhd.net {{.*}}wire : <i32>
+  %net = llhd.net wire : <!hw.struct<a: i32, b: i32>>
+
+  // CHECK-NEXT: [[PA:%.+]] = llhd.prb_net [[NA]] : i32
+  // CHECK-NEXT: [[PB:%.+]] = llhd.prb_net [[NB]] : i32
+  // CHECK-NEXT: [[RES:%.+]] = hw.struct_create ([[PA]], [[PB]]) : !hw.struct<a: i32, b: i32>
+  %prb = llhd.prb_net %net : !hw.struct<a: i32, b: i32>
+
+  %a = llhd.net.struct_extract %net["a"] : !llhd.net<!hw.struct<a: i32, b: i32>>
+  // CHECK-NEXT: llhd.assign_net [[NA]], %v1 : i32
+  llhd.assign_net %a, %v1 : i32
+
+  // CHECK-NEXT: hw.output [[RES]] : !hw.struct<a: i32, b: i32>
+  hw.output %prb : !hw.struct<a: i32, b: i32>
+}
+
+// CHECK-LABEL: hw.module @net_array
+hw.module @net_array(in %v1 : i32, in %v2 : i32, out out : !hw.array<2xi32>) {
+  %false = hw.constant false
+  %true = hw.constant true
+
+  //      CHECK: [[N0:%.+]] = llhd.net {{.*}}wire : <i32>
+  // CHECK-NEXT: [[N1:%.+]] = llhd.net {{.*}}wire : <i32>
+  %net = llhd.net wire : <!hw.array<2xi32>>
+
+  // CHECK-NEXT: [[P0:%.+]] = llhd.prb_net [[N0]] : i32
+  // CHECK-NEXT: [[P1:%.+]] = llhd.prb_net [[N1]] : i32
+  // CHECK-NEXT: [[ARR:%.+]] = hw.array_create [[P1]], [[P0]] : i32
+  %prb = llhd.prb_net %net : !hw.array<2xi32>
+
+  %a = llhd.net.array_get %net[%false] : !llhd.net<!hw.array<2xi32>>
+  %b = llhd.net.array_get %net[%true] : !llhd.net<!hw.array<2xi32>>
+
+  // CHECK-NEXT: llhd.assign_net [[N0]], %v1 : i32
+  // CHECK-NEXT: llhd.assign_net [[N1]], %v2 : i32
+  llhd.assign_net %a, %v1 : i32
+  llhd.assign_net %b, %v2 : i32
+
+  // CHECK-NEXT: hw.output [[ARR]] : !hw.array<2xi32>
+  hw.output %prb : !hw.array<2xi32>
+}
+
+// CHECK-LABEL: hw.module @net_nested
+hw.module @net_nested(in %v : i32, out out : !hw.array<2x!hw.struct<a: i32, b: i32>>) {
+  %false = hw.constant false
+  %true = hw.constant true
+
+  // CHECK: [[N0A:%.+]] = llhd.net {{.*}}wire : <i32>
+  // CHECK: [[N0B:%.+]] = llhd.net {{.*}}wire : <i32>
+  // CHECK: [[N1A:%.+]] = llhd.net {{.*}}wire : <i32>
+  // CHECK: [[N1B:%.+]] = llhd.net {{.*}}wire : <i32>
+  %net = llhd.net wire : <!hw.array<2x!hw.struct<a: i32, b: i32>>>
+
+  // CHECK: [[P0A:%.+]] = llhd.prb_net [[N0A]] : i32
+  // CHECK: [[P0B:%.+]] = llhd.prb_net [[N0B]] : i32
+  // CHECK: [[S0:%.+]] = hw.struct_create ([[P0A]], [[P0B]]) : !hw.struct<a: i32, b: i32>
+  // CHECK: [[P1A:%.+]] = llhd.prb_net [[N1A]] : i32
+  // CHECK: [[P1B:%.+]] = llhd.prb_net [[N1B]] : i32
+  // CHECK: [[S1:%.+]] = hw.struct_create ([[P1A]], [[P1B]]) : !hw.struct<a: i32, b: i32>
+  // CHECK: [[ARR:%.+]] = hw.array_create [[S1]], [[S0]] : !hw.struct<a: i32, b: i32>
+  %0 = llhd.prb_net %net : !hw.array<2x!hw.struct<a: i32, b: i32>>
+
+  %x0 = llhd.net.array_get %net[%false] : !llhd.net<!hw.array<2x!hw.struct<a: i32, b: i32>>>
+  %x0a = llhd.net.struct_extract %x0["a"] : !llhd.net<!hw.struct<a: i32, b: i32>>
+  llhd.assign_net %x0a, %v : i32
+  %x1 = llhd.net.array_get %net[%true] : !llhd.net<!hw.array<2x!hw.struct<a: i32, b: i32>>>
+  llhd.net.struct_extract %x1["b"] : !llhd.net<!hw.struct<a: i32, b: i32>>
+
+  // CHECK: llhd.assign_net [[N0A]], %v : i32
+  // CHECK: hw.output [[ARR]] : !hw.array<2xstruct<a: i32, b: i32>>
+  hw.output %0 : !hw.array<2x!hw.struct<a: i32, b: i32>>
+}
