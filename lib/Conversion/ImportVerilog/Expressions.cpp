@@ -2923,6 +2923,7 @@ Value Context::materializeSVInt(const slang::SVInt &svint,
   return materializeConversion(type, result, astType.isSigned(), loc);
 }
 
+// NOLINTBEGIN(misc-no-recursion)
 /// Materialize a Slang fixed-size unpacked array constant by recursively
 /// materializing each element and combining them into an array.
 Value Context::materializeFixedSizeUnpackedArrayType(
@@ -2968,6 +2969,7 @@ Value Context::materializeConstant(const slang::ConstantValue &constant,
 
   return {};
 }
+// NOLINTEND(misc-no-recursion)
 
 slang::ConstantValue
 Context::evaluateConstant(const slang::ast::Expression &expr) {
