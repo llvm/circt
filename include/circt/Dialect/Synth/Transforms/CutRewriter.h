@@ -265,6 +265,13 @@ public:
   /// Get mutable reference to gate at index.
   LogicNetworkGate &getGate(uint32_t index) { return gates[index]; }
 
+  /// Get the fanout count of the node at the given index.
+  uint32_t getFanout(uint32_t index) const {
+    assert(index < fanouts.size() &&
+           "Index out of bounds in LogicNetwork::getFanout");
+    return fanouts[index];
+  }
+
   /// Get the total number of nodes in the network.
   size_t size() const { return gates.size(); }
 
@@ -297,6 +304,9 @@ private:
 
   /// Vector of all gates in the network.
   llvm::SmallVector<LogicNetworkGate> gates;
+
+  /// Fanout count for each node in the network (kept in sync with `gates`).
+  llvm::SmallVector<uint32_t> fanouts = {0, 0};
 };
 
 /// Describes how a matched pattern's pins bind to a cut.
@@ -434,7 +444,9 @@ private:
   const CutRewritePattern *pattern = nullptr; ///< The matched library pattern
   SmallVector<DelayType, 1>
       arrivalTimes; ///< Arrival times of outputs from this pattern
-  /// Costs, binding, and implementation selected by matching.
+  /// Local area plus the fanout-weighted area flow of the cut inputs.
+  double areaFlow = 0.0;
+  /// Local costs, binding, and implementation selected by matching.
   MatchResult match;
 
 public:
@@ -443,9 +455,10 @@ public:
 
   /// Constructor for a valid matched pattern.
   MatchedPattern(const CutRewritePattern *pattern,
-                 SmallVector<DelayType, 1> arrivalTimes, MatchResult match)
+                 SmallVector<DelayType, 1> arrivalTimes, double areaFlow,
+                 MatchResult match)
       : pattern(pattern), arrivalTimes(std::move(arrivalTimes)),
-        match(std::move(match)) {}
+        areaFlow(areaFlow), match(std::move(match)) {}
 
   /// Get the arrival time of signals through this pattern.
   DelayType getArrivalTime(unsigned outputIndex) const;
@@ -454,7 +467,7 @@ public:
   /// Get the library pattern that was matched.
   const CutRewritePattern *getPattern() const;
 
-  /// Get the area cost of using this pattern.
+  /// Get the recursive area flow used to rank this cut.
   double getArea() const;
 
   /// Get the per-input delays used when scoring this match.

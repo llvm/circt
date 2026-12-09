@@ -70,6 +70,7 @@ uint32_t LogicNetwork::getOrCreateIndex(Value value) {
   if (inserted) {
     indexToValue.push_back(value);
     gates.emplace_back(); // Will be filled in later
+    fanouts.push_back(0);
   }
   return it->second;
 }
@@ -114,6 +115,8 @@ uint32_t LogicNetwork::addGate(Operation *op, LogicNetworkGate::Kind kind,
                                Value result, ArrayRef<Signal> operands) {
   const uint32_t index = getOrCreateIndex(result);
   gates[index] = LogicNetworkGate(op, kind, operands);
+  for (const Signal &operand : operands)
+    ++fanouts[operand.getIndex()];
   return index;
 }
 
@@ -123,6 +126,7 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
       block->getArguments().size() + block->getOperations().size();
   indexToValue.reserve(estimatedSize);
   gates.reserve(estimatedSize);
+  fanouts.reserve(estimatedSize);
 
   auto handleSingleInputGate = [&](Operation *op, Value result,
                                    const Signal &inputSignal) {
@@ -141,7 +145,15 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
       addPrimaryInput(arg);
   }
 
+  auto recordOpaqueOpFanouts = [&](Operation *op) {
+    for (Value operand : op->getOperands()) {
+      if (operand.getType().isInteger(1) && hasIndex(operand))
+        ++fanouts[getIndex(operand)];
+    }
+  };
+
   auto handleOtherResults = [&](Operation *op) {
+    recordOpaqueOpFanouts(op);
     for (Value result : op->getResults()) {
       if (result.getType().isInteger(1) && !hasIndex(result))
         addPrimaryInput(result);
@@ -166,6 +178,7 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
       const Signal lhsSignal = getInvertibleSignal(logicOp, 0);
       const Signal rhsSignal = getInvertibleSignal(logicOp, 1);
       addGate(logicOp, kind, {lhsSignal, rhsSignal});
+      return success();
     }
     // Variadic gates with >2 inputs are treated as primary
     // inputs for now.
@@ -241,6 +254,7 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
                 handleOtherResults(choiceOp);
                 return success();
               }
+              recordOpaqueOpFanouts(choiceOp);
               addGate(choiceOp, LogicNetworkGate::Choice, choiceOp.getResult(),
                       {});
               return success();
@@ -261,9 +275,12 @@ void LogicNetwork::clear() {
   valueToIndex.clear();
   indexToValue.clear();
   gates.clear();
+  fanouts.clear();
   // Re-add the constant nodes (index 0 = const0, index 1 = const1)
   gates.emplace_back(nullptr, LogicNetworkGate::Constant);
   gates.emplace_back(nullptr, LogicNetworkGate::Constant);
+  fanouts.push_back(0);
+  fanouts.push_back(0);
   // Placeholders for constants in indexToValue
   indexToValue.push_back(Value()); // const0
   indexToValue.push_back(Value()); // const1
@@ -764,7 +781,7 @@ const CutRewritePattern *MatchedPattern::getPattern() const {
 
 double MatchedPattern::getArea() const {
   assert(pattern && "Pattern must be set to get area");
-  return match.area;
+  return areaFlow;
 }
 
 ArrayRef<DelayType> MatchedPattern::getDelays() const {
@@ -1409,22 +1426,40 @@ std::optional<MatchedPattern> CutRewriter::patternMatchCut(const Cut &cut) {
     return {};
 
   const auto &network = cutEnumerator.getLogicNetwork();
-  const CutRewritePattern *bestPattern = nullptr;
+  std::optional<MatchedPattern> bestMatch;
   SmallVector<DelayType, 4> inputArrivalTimes;
-  SmallVector<DelayType, 1> bestArrivalTimes;
-  std::optional<MatchResult> bestMatch;
   MatchBinding identityBinding = MatchBinding::getIdentity(cut.getInputSize());
   inputArrivalTimes.reserve(cut.getInputSize());
-  bestArrivalTimes.reserve(cut.getOutputSize(network));
 
   // Compute arrival times for each input.
   if (failed(cut.getInputArrivalTimes(cutEnumerator, inputArrivalTimes)))
     return {};
 
+  // Compute the area-flow contribution from the cut inputs so that cuts
+  // covering internal logic nodes account for the area of their inputs.
+  double inputAreaFlow = 0.0;
+  for (uint32_t inputIndex : cut.inputs) {
+    if (isAlwaysCutInput(network, inputIndex))
+      continue;
+    const CutSet *cutSet = cutEnumerator.getCutSet(inputIndex);
+    if (!cutSet)
+      continue;
+    const Cut *bestInputCut = cutSet->getBestMatchedCut();
+    if (!bestInputCut)
+      continue;
+    const std::optional<MatchedPattern> &matched =
+        bestInputCut->getMatchedPattern();
+    if (!matched)
+      continue;
+    uint32_t fanout = std::max(1u, network.getFanout(inputIndex));
+    inputAreaFlow += matched->getArea() / static_cast<double>(fanout);
+  }
+
   auto computeArrivalTimeAndPickBest = [&](const CutRewritePattern *pattern,
                                            MatchResult matchResult,
                                            MatchBinding binding) {
     matchResult.setBinding(std::move(binding));
+    double areaFlow = matchResult.area + inputAreaFlow;
     SmallVector<DelayType, 1> outputArrivalTimes;
     // Compute the maximum delay for each output from inputs.
     for (unsigned outputIndex = 0, outputSize = cut.getOutputSize(network);
@@ -1446,15 +1481,15 @@ std::optional<MatchedPattern> CutRewriter::patternMatchCut(const Cut &cut) {
     }
 
     // Update the arrival time
-    if (!bestPattern || compareDelayAndArea(options.strategy, matchResult.area,
-                                            outputArrivalTimes, bestMatch->area,
-                                            bestArrivalTimes)) {
+    if (!bestMatch || compareDelayAndArea(
+                          options.strategy, areaFlow, outputArrivalTimes,
+                          bestMatch->getArea(), bestMatch->getArrivalTimes())) {
       LLVM_DEBUG({
         llvm::dbgs() << "== Matched Pattern ==============\n";
         llvm::dbgs() << "Matching cut: \n";
         cut.dump(llvm::dbgs(), network);
         llvm::dbgs() << "Found better pattern: " << pattern->getPatternName();
-        llvm::dbgs() << " with area: " << matchResult.area;
+        llvm::dbgs() << " with area flow: " << areaFlow;
         llvm::dbgs() << " and input arrival times: ";
         for (auto arrivalTime : inputArrivalTimes)
           llvm::dbgs() << " " << arrivalTime;
@@ -1467,9 +1502,8 @@ std::optional<MatchedPattern> CutRewriter::patternMatchCut(const Cut &cut) {
         llvm::dbgs() << "== Matched Pattern End ==============\n";
       });
 
-      bestArrivalTimes = std::move(outputArrivalTimes);
-      bestMatch = std::move(matchResult);
-      bestPattern = pattern;
+      bestMatch.emplace(pattern, std::move(outputArrivalTimes), areaFlow,
+                        std::move(matchResult));
     }
   };
 
@@ -1491,11 +1525,7 @@ std::optional<MatchedPattern> CutRewriter::patternMatchCut(const Cut &cut) {
                                     identityBinding);
   }
 
-  if (!bestPattern)
-    return {}; // No matching pattern found
-
-  return MatchedPattern(bestPattern, std::move(bestArrivalTimes),
-                        std::move(*bestMatch));
+  return bestMatch;
 }
 
 LogicalResult CutRewriter::runBottomUpRewrite(Operation *top) {
