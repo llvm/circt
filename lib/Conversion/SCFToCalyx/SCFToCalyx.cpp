@@ -2956,13 +2956,36 @@ private:
   }
 };
 
+/// Check values that the lowering stores in scalar registers before rewriting
+/// the function signature or constructing any Calyx components.
+static WalkResult checkRegisterTypes(Operation *op) {
+  auto check = [&](TypeRange types, StringRef role) -> WalkResult {
+    for (auto [index, type] : llvm::enumerate(types))
+      if (!type.isIntOrIndexOrFloat())
+        return op->emitOpError()
+               << "cannot lower " << role << " #" << index << " of type "
+               << type << " to a Calyx register";
+    return WalkResult::advance();
+  };
+
+  if (auto func = dyn_cast<FuncOp>(op))
+    return check(func.getResultTypes(), "result");
+  if (isa<scf::WhileOp>(op) &&
+      check(op->getOperandTypes(), "iteration argument").wasInterrupted())
+    return WalkResult::interrupt();
+  if (isa<scf::IfOp, scf::WhileOp>(op))
+    return check(op->getResultTypes(), "result");
+  return WalkResult::advance();
+}
+
 void SCFToCalyxPass::runOnOperation() {
   // Clear internal state. See https://github.com/llvm/circt/issues/3235
   loweringState.reset();
   partialPatternRes = LogicalResult::failure();
 
   std::string topLevelFunction;
-  if (failed(setTopLevelFunction(getOperation(), topLevelFunction))) {
+  if (getOperation().walk(checkRegisterTypes).wasInterrupted() ||
+      failed(setTopLevelFunction(getOperation(), topLevelFunction))) {
     signalPassFailure();
     return;
   }
