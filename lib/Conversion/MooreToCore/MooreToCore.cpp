@@ -51,6 +51,38 @@ using namespace moore;
 using comb::ICmpPredicate;
 using llvm::SmallDenseSet;
 
+/// Get the ModulePortInfo from a module op and its `hw::ModuleType`.
+static FailureOr<hw::ModulePortInfo>
+getModulePortInfo(const TypeConverter &typeConverter, Operation *op,
+                  hw::ModuleType moduleTy) {
+  size_t inputNum = 0;
+  size_t resultNum = 0;
+  SmallVector<hw::PortInfo> ports;
+  ports.reserve(moduleTy.getNumPorts());
+
+  for (auto port : moduleTy.getPorts()) {
+    Type portTy = typeConverter.convertType(port.type);
+    if (!portTy) {
+      return op->emitOpError("port '")
+             << port.name << "' has unsupported type " << port.type
+             << " that cannot be converted to hardware type";
+    }
+    if (port.dir == hw::ModulePort::Direction::Output) {
+      ports.push_back(
+          hw::PortInfo({{port.name, portTy, port.dir}, resultNum++, {}}));
+    } else {
+      // FIXME: Once we support net<...>, ref<...> type to represent type of
+      // special port like inout or ref port which is not a input or output
+      // port. It can change to generate corresponding types for direction of
+      // port or do specified operation to it. Now inout and ref port is treated
+      // as input port.
+      ports.push_back(
+          hw::PortInfo({{port.name, portTy, port.dir}, inputNum++, {}}));
+    }
+  }
+  return hw::ModulePortInfo(ports);
+}
+
 namespace {
 
 /// Cache for identified structs and field GEP paths keyed by class symbol.
@@ -352,38 +384,6 @@ static Value adjustIntegerWidth(OpBuilder &builder, Value value,
   Value max = hw::ConstantOp::create(builder, loc,
                                      builder.getIntegerType(targetWidth), -1);
   return comb::MuxOp::create(builder, loc, isZero, lo, max, false);
-}
-
-/// Get the ModulePortInfo from a module op and its `hw::ModuleType`.
-static FailureOr<hw::ModulePortInfo>
-getModulePortInfo(const TypeConverter &typeConverter, Operation *op,
-                  hw::ModuleType moduleTy) {
-  size_t inputNum = 0;
-  size_t resultNum = 0;
-  SmallVector<hw::PortInfo> ports;
-  ports.reserve(moduleTy.getNumPorts());
-
-  for (auto port : moduleTy.getPorts()) {
-    Type portTy = typeConverter.convertType(port.type);
-    if (!portTy) {
-      return op->emitOpError("port '")
-             << port.name << "' has unsupported type " << port.type
-             << " that cannot be converted to hardware type";
-    }
-    if (port.dir == hw::ModulePort::Direction::Output) {
-      ports.push_back(
-          hw::PortInfo({{port.name, portTy, port.dir}, resultNum++, {}}));
-    } else {
-      // FIXME: Once we support net<...>, ref<...> type to represent type of
-      // special port like inout or ref port which is not a input or output
-      // port. It can change to generate corresponding types for direction of
-      // port or do specified operation to it. Now inout and ref port is treated
-      // as input port.
-      ports.push_back(
-          hw::PortInfo({{port.name, portTy, port.dir}, inputNum++, {}}));
-    }
-  }
-  return hw::ModulePortInfo(ports);
 }
 
 //===----------------------------------------------------------------------===//

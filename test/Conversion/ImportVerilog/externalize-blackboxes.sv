@@ -3,6 +3,7 @@
 // RUN: circt-verilog --ir-hw --externalize-blackboxes --top=Top --top=TopBlackbox %s | FileCheck %s --check-prefix=HW
 // RUN: circt-verilog --externalize-blackboxes --top=Top %s | circt-opt --export-verilog -o /dev/null | FileCheck %s --check-prefix=VERILOG
 // REQUIRES: slang
+// UNSUPPORTED: valgrind
 
 // Helper referenced only from inside a blackbox body; skipped completely when
 // `--externalize-blackboxes` is enabled.
