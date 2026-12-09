@@ -1003,8 +1003,7 @@ struct CombAddOpConversion : OpConversionPattern<AddOp> {
     pPrefix.reserve(width);
     APInt knownOne = comb::computeKnownBits(inputs[0]).One |
                      comb::computeKnownBits(inputs[1]).One;
-    Value constOne =
-        hw::ConstantOp::create(rewriter, op.getLoc(), APInt(1, 1));
+    Value constOne = hw::ConstantOp::create(rewriter, op.getLoc(), APInt(1, 1));
 
     for (auto [i, aBit, bBit] : llvm::enumerate(aBits, bBits)) {
       // p_i = a_i XOR b_i
