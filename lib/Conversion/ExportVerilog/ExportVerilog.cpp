@@ -1556,9 +1556,8 @@ public:
 
   /// Returns the cached port list for the current HWModuleOp.
   const ModulePortInfo &getCurrentModulePortList() {
-    if (!cachedCurrentModulePortList)
-      cachedCurrentModulePortList.emplace(
-          cast<HWModuleOp>(currentModuleOp).getPortList());
+    assert(cachedCurrentModulePortList &&
+           "cachedCurrentModulePortList must be initialized");
     return *cachedCurrentModulePortList;
   }
 
@@ -4649,11 +4648,8 @@ LogicalResult StmtEmitter::emitOutputLikeOp(Operation *op,
 
 LogicalResult StmtEmitter::visitStmt(OutputOp op) {
   // Use the cached port list from the ModuleEmitter to avoid recomputing it.
-  if (isa_and_nonnull<HWModuleOp>(emitter.currentModuleOp))
-    return emitOutputLikeOp(op, emitter.getCurrentModulePortList());
-  auto parent = op->getParentOfType<PortList>();
-  ModulePortInfo ports(parent.getPortList());
-  return emitOutputLikeOp(op, ports);
+  assert(isa_and_nonnull<HWModuleOp>(emitter.currentModuleOp));
+  return emitOutputLikeOp(op, emitter.getCurrentModulePortList());
 }
 
 LogicalResult StmtEmitter::visitStmt(TypeScopeOp op) {
