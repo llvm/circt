@@ -108,6 +108,7 @@ public:
 
 private:
   /// Recursively constructs a balanced binary search tree of MuxOp.
+  // NOLINTNEXTLINE(misc-no-recursion)
   static Value buildBalancedTree(PatternRewriter &rewriter, Location loc,
                                  Value subject,
                                  ArrayRef<MuxChainCase> caseSlice,

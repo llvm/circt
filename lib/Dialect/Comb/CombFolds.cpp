@@ -2217,26 +2217,28 @@ getICmpSubjectAndConstant(ICmpOp cmp, bool isFalseSide) {
 /// `!isFalseSide`) trees while guarding against combinational cycles.
 static Value findMuxChainIndexValue(Value cond, bool isFalseSide,
                                     SmallPtrSetImpl<Operation *> &visited) {
-  if (auto cmp = cond.getDefiningOp<ICmpOp>()) {
-    if (auto pair = getICmpSubjectAndConstant(cmp, isFalseSide))
-      return pair->first;
+  while (true) {
+    if (auto cmp = cond.getDefiningOp<ICmpOp>()) {
+      if (auto pair = getICmpSubjectAndConstant(cmp, isFalseSide))
+        return pair->first;
+      return {};
+    }
+    if (auto orOp = cond.getDefiningOp<OrOp>()) {
+      if (!isFalseSide || orOp.getOperands().empty() ||
+          !visited.insert(orOp).second)
+        return {};
+      cond = orOp.getOperands().front();
+      continue;
+    }
+    if (auto andOp = cond.getDefiningOp<AndOp>()) {
+      if (isFalseSide || andOp.getOperands().empty() ||
+          !visited.insert(andOp).second)
+        return {};
+      cond = andOp.getOperands().front();
+      continue;
+    }
     return {};
   }
-  if (auto orOp = cond.getDefiningOp<OrOp>()) {
-    if (!isFalseSide || orOp.getOperands().empty() ||
-        !visited.insert(orOp).second)
-      return {};
-    return findMuxChainIndexValue(orOp.getOperands().front(), isFalseSide,
-                                  visited);
-  }
-  if (auto andOp = cond.getDefiningOp<AndOp>()) {
-    if (isFalseSide || andOp.getOperands().empty() ||
-        !visited.insert(andOp).second)
-      return {};
-    return findMuxChainIndexValue(andOp.getOperands().front(), isFalseSide,
-                                  visited);
-  }
-  return {};
 }
 
 /// Check to see if the condition to the specified mux is an equality or
@@ -2249,60 +2251,75 @@ static bool getMuxChainCondConstant(
     Value cond, Value indexValue, bool isFalseSide,
     SmallPtrSetImpl<Operation *> &activeConds, bool &allTwoState,
     llvm::function_ref<void(ICmpOp, hw::ConstantOp)> constantFn) {
-  // Handle `idx == 42` / `42 == idx` and `idx != 42` / `42 != idx`.
-  if (auto cmp = cond.getDefiningOp<ICmpOp>()) {
-    // TODO: We could handle things like "x < 2" as two entries.
-    ICmpPredicate requiredPredicate =
-        isFalseSide ? ICmpPredicate::eq : ICmpPredicate::ne;
-    if (cmp.getPredicate() != requiredPredicate)
-      return false;
-    hw::ConstantOp cst;
-    if (cmp.getLhs() == indexValue)
-      cst = cmp.getRhs().getDefiningOp<hw::ConstantOp>();
-    else if (cmp.getRhs() == indexValue)
-      cst = cmp.getLhs().getDefiningOp<hw::ConstantOp>();
-    if (!cst)
-      return false;
-    allTwoState &= cmp.getTwoState();
-    constantFn(cmp, cst);
-    return true;
-  }
+  struct Frame {
+    Operation *op;
+    unsigned nextIdx;
+  };
+  SmallVector<Frame, 8> stack;
 
-  // Handle mux(`idx == 1 || idx == 3`, value, muxchain).
-  if (auto orOp = cond.getDefiningOp<OrOp>()) {
-    if (!isFalseSide || orOp.getOperands().empty() ||
-        !activeConds.insert(orOp).second)
-      return false;
-    allTwoState &= orOp.getTwoState();
-    for (Value operand : orOp.getOperands()) {
-      if (!getMuxChainCondConstant(operand, indexValue, isFalseSide,
-                                   activeConds, allTwoState, constantFn)) {
-        activeConds.erase(orOp);
+  auto pushOrMatchLeaf = [&](Value v) -> bool {
+    // Handle `idx == 42` / `42 == idx` and `idx != 42` / `42 != idx`.
+    if (auto cmp = v.getDefiningOp<ICmpOp>()) {
+      // TODO: We could handle things like "x < 2" as two entries.
+      ICmpPredicate requiredPredicate =
+          isFalseSide ? ICmpPredicate::eq : ICmpPredicate::ne;
+      if (cmp.getPredicate() != requiredPredicate)
         return false;
-      }
-    }
-    activeConds.erase(orOp);
-    return true;
-  }
-
-  // Handle mux(`idx != 1 && idx != 3`, muxchain, value).
-  if (auto andOp = cond.getDefiningOp<AndOp>()) {
-    if (isFalseSide || andOp.getOperands().empty() ||
-        !activeConds.insert(andOp).second)
-      return false;
-    allTwoState &= andOp.getTwoState();
-    for (Value operand : andOp.getOperands()) {
-      if (!getMuxChainCondConstant(operand, indexValue, isFalseSide,
-                                   activeConds, allTwoState, constantFn)) {
-        activeConds.erase(andOp);
+      hw::ConstantOp cst;
+      if (cmp.getLhs() == indexValue)
+        cst = cmp.getRhs().getDefiningOp<hw::ConstantOp>();
+      else if (cmp.getRhs() == indexValue)
+        cst = cmp.getLhs().getDefiningOp<hw::ConstantOp>();
+      if (!cst)
         return false;
-      }
+      allTwoState &= cmp.getTwoState();
+      constantFn(cmp, cst);
+      return true;
     }
-    activeConds.erase(andOp);
-    return true;
-  }
 
-  return false;
+    // Handle mux(`idx == 1 || idx == 3`, value, muxchain).
+    if (auto orOp = v.getDefiningOp<OrOp>()) {
+      if (!isFalseSide || orOp.getOperands().empty() ||
+          !activeConds.insert(orOp).second)
+        return false;
+      allTwoState &= orOp.getTwoState();
+      stack.push_back({orOp, 0});
+      return true;
+    }
+
+    // Handle mux(`idx != 1 && idx != 3`, muxchain, value).
+    if (auto andOp = v.getDefiningOp<AndOp>()) {
+      if (isFalseSide || andOp.getOperands().empty() ||
+          !activeConds.insert(andOp).second)
+        return false;
+      allTwoState &= andOp.getTwoState();
+      stack.push_back({andOp, 0});
+      return true;
+    }
+
+    return false;
+  };
+
+  if (!pushOrMatchLeaf(cond))
+    return false;
+
+  while (!stack.empty()) {
+    Frame &frame = stack.back();
+    if (frame.nextIdx == frame.op->getNumOperands()) {
+      activeConds.erase(frame.op);
+      stack.pop_back();
+      continue;
+    }
+    Value operand = frame.op->getOperand(frame.nextIdx++);
+    if (!pushOrMatchLeaf(operand)) {
+      while (!stack.empty()) {
+        activeConds.erase(stack.back().op);
+        stack.pop_back();
+      }
+      return false;
+    }
+  }
+  return true;
 }
 
 std::optional<MuxChainInfo>
