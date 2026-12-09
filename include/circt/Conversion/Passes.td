@@ -933,7 +933,23 @@ def ConvertCombToSynth : Pass<"convert-comb-to-synth"> {
               "higher-level synth ops such as synth.xor_inv">,
        Option<"maxEmulationUnknownBits", "max-emulation-unknown-bits",
               "uint32_t", "10",
-              "Maximum number of unknown bits to emulate in a table lookup">];
+              "Maximum number of unknown bits to emulate in a table lookup">,
+       Option<"adderArchitecture", "adder-architecture",
+              "circt::synth::AdderArchitecture",
+              /*default=*/"circt::synth::AdderArchitecture::Default",
+              "Specify the adder architecture to use for add and icmp lowering",
+              [{::llvm::cl::values(
+                clEnumValN(circt::synth::AdderArchitecture::Default, "default",
+                           "Select architecture automatically based on bit width"),
+                clEnumValN(circt::synth::AdderArchitecture::RippleCarry,
+                           "ripple-carry", "Ripple-carry adder"),
+                clEnumValN(circt::synth::AdderArchitecture::Sklanskey,
+                           "sklanskey", "Sklansky parallel-prefix adder"),
+                clEnumValN(circt::synth::AdderArchitecture::KoggeStone,
+                           "kogge-stone", "Kogge-Stone parallel-prefix adder"),
+                clEnumValN(circt::synth::AdderArchitecture::BrentKung,
+                           "brent-kung", "Brent-Kung parallel-prefix adder")
+              )}]>];
 }
 
 //===----------------------------------------------------------------------===//
