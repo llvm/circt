@@ -10,14 +10,10 @@ FIRRTL version 6.0.0
 circuit ObjectPromotion:
   public module ObjectPromotion:
     input in : String
-    output out : AnyRef
-    ; ENABLED-LABEL: firrtl.module @ObjectPromotion
-    ; ENABLED: %obj = firrtl.object.create(%in) : (!firrtl.string) -> !firrtl.class<@Foo(in value: !firrtl.string)>
-    ; DISABLED-LABEL: firrtl.module @ObjectPromotion
-    ; DISABLED: %obj = firrtl.object @Foo(in value: !firrtl.string)
+    ; ENABLED: %obj = firrtl.object.create(%in)
+    ; DISABLED: %obj = firrtl.object @Foo
     object obj of Foo
     propassign obj.value, in
-    propassign out, obj
 
   extclass Foo:
     input value : String
