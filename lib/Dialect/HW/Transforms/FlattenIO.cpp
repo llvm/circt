@@ -44,8 +44,6 @@ static llvm::SmallVector<Type> getInnerTypes(hw::StructType t) {
   return inner;
 }
 
-namespace {
-
 /// Flatten `op`'s operands by a single struct level. If the conversion
 /// framework already expanded an operand in this iteration (e.g. a converted
 /// block argument, including a 1-field nested struct whose canonical type now
@@ -71,6 +69,8 @@ flattenOperandsOneLevel(Operation *op, ArrayRef<ValueRange> adaptedOperands,
   }
   return convOperands;
 }
+
+namespace {
 
 // Replaces an output op with a new output with flattened (exploded) structs.
 struct OutputOpConversion : public OpConversionPattern<hw::OutputOp> {
