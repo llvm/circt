@@ -810,3 +810,24 @@ arc.coroutine.define @Foo(%arg0: i42) {
 ^bb1(%arg1: i42, %arg2: i9001):
   arc.coroutine.halt
 }
+
+// -----
+
+// expected-error @below {{eval function 'Bar' does not reference a valid function}}
+arc.runtime.model @Foo "Foo" numStateBytes 42 eval @Bar
+
+// -----
+
+// expected-error @below {{initializer 'Bar' must take a single storage argument}}
+arc.runtime.model @Foo "Foo" numStateBytes 42 initial @Bar eval @Baz
+// expected-note @below {{initializer declared here:}}
+func.func private @Bar()
+func.func private @Baz(!arc.storage)
+
+// -----
+
+// expected-error @below {{finalizer 'Bar' must return nothing}}
+arc.runtime.model @Foo "Foo" numStateBytes 42 eval @Baz final @Bar
+// expected-note @below {{finalizer declared here:}}
+func.func private @Bar(!arc.storage) -> i42
+func.func private @Baz(!arc.storage)
