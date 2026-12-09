@@ -17,7 +17,9 @@
 #include "slang/ast/SystemSubroutine.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/syntax/AllSyntax.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/Sequence.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 
@@ -661,27 +663,85 @@ struct ExprVisitor {
 
     if (expr.type->isUnpackedArray()) {
       assert(!isLvalue && "checked by Slang");
-      auto loweredType = context.convertType(*expr.type, loc);
+      Type loweredType = context.convertType(*expr.type, loc);
       if (!loweredType)
         return {};
 
       moore::UnpackedType elementType;
-      if (auto arrayType = dyn_cast<moore::UnpackedArrayType>(loweredType))
-        elementType = arrayType.getElementType();
+      auto targetArrayType = dyn_cast<moore::UnpackedArrayType>(loweredType);
+      if (targetArrayType)
+        elementType = targetArrayType.getElementType();
       else if (auto openType =
                    dyn_cast<moore::OpenUnpackedArrayType>(loweredType))
         elementType = openType.getElementType();
       else
         return {};
 
+      const slang::ast::Type *astElemType = expr.type->getArrayElementType();
       SmallVector<Value> operands;
       for (auto *operand : expr.operands()) {
         if (operand->type->isVoid())
           continue;
-        auto value = context.convertRvalueExpression(*operand, elementType);
+        Location opLoc = context.convertLocation(operand->sourceRange);
+
+        // Case 1: Single-element operand (IEEE 1800-2017 §10.10).
+        // Treat the operand as one element when it is not an unpacked array
+        // (e.g. scalar `e` in `{x[2:0], e}`), or when its AST type matches the
+        // target's element type (e.g. a 1D `row` inside 2D `{rows, row}`, which
+        // must stay intact rather than being flattened into scalars).
+        bool isSingleElement =
+            (astElemType && astElemType->isEquivalent(*operand->type)) ||
+            !operand->type->isUnpackedArray();
+        if (isSingleElement) {
+          Value value = context.convertRvalueExpression(*operand, elementType);
+          if (!value)
+            return {};
+          operands.push_back(value);
+          continue;
+        }
+
+        // Case 2: Unpacked-array operand (e.g. slice `x[2:0]`, whole array `p`
+        // in `{p, q}`, or `rows` in `{rows, row}`). Its elements must be
+        // expanded into the outer concatenation.
+        Value value = context.convertRvalueExpression(*operand);
         if (!value)
           return {};
-        operands.push_back(value);
+        auto srcArrayType = dyn_cast<moore::UnpackedArrayType>(value.getType());
+        if (!srcArrayType) {
+          // Case 2a: Dynamic/open unpacked array (e.g. `int dyn[]`).
+          // `moore.array_create` requires a statically known element count.
+          mlir::emitError(opLoc)
+              << "unsupported non-fixed-size array operand of type "
+              << value.getType() << " in unpacked array concatenation";
+          return {};
+        }
+
+        // Case 2b: Fixed-size unpacked array.
+        // Extract elements left-to-right: `moore.uarray` maps the SV left bound
+        // to index `size - 1` and the right bound to index `0` (for both
+        // descending `[N-1:0]` and ascending `[0:N-1]` ranges), and
+        // `moore.array_create` expects operands in left-to-right order.
+        const slang::ast::Type *srcAstElemType =
+            operand->type->getArrayElementType();
+        bool isSigned = srcAstElemType && srcAstElemType->isSigned();
+        for (unsigned i : llvm::reverse(llvm::seq(srcArrayType.getSize()))) {
+          auto elem = moore::ExtractOp::create(
+              builder, opLoc, srcArrayType.getElementType(), value, i);
+          Value converted =
+              context.materializeConversion(elementType, elem, isSigned, opLoc);
+          if (!converted)
+            return {};
+          operands.push_back(converted);
+        }
+      }
+
+      // Defensive guard against element-count mismatches on fixed-size targets
+      // (Slang checks static mismatches when no operand is dynamic).
+      if (targetArrayType && operands.size() != targetArrayType.getSize()) {
+        mlir::emitError(loc)
+            << "unpacked array concatenation produces " << operands.size()
+            << " elements, expected " << targetArrayType.getSize();
+        return {};
       }
 
       auto arrayType = moore::UnpackedArrayType::get(
