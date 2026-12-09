@@ -2183,6 +2183,17 @@ ModuleEmitter::printParamValue(Attribute value, raw_ostream &os,
   auto emitOperand = [&](Attribute operand) -> bool {
     // If surrounding with signed/unsigned, inner expr doesn't need parens.
     auto subprec = operandSign.has_value() ? LowestPrecedence : subprecedence;
+    // Division and modulo share the precedence of multiplication but do not
+    // distribute over it, so a nested one has to be parenthesized explicitly:
+    // `a * (b / c)` is not `a * b / c`.
+    if (!operandSign.has_value() && expr.getOpcode() == PEO::Mul) {
+      if (auto nested = dyn_cast<ParamExprAttr>(operand)) {
+        auto innerOpcode = nested.getOpcode();
+        if (innerOpcode == PEO::DivU || innerOpcode == PEO::DivS ||
+            innerOpcode == PEO::ModU || innerOpcode == PEO::ModS)
+          subprec = VerilogPrecedence(Multiply - 1);
+      }
+    }
     if (operandSign.has_value())
       os << (*operandSign == IsSigned ? "$signed(" : "$unsigned(");
     auto signedness =
@@ -2644,8 +2655,15 @@ SubExprInfo ExprEmitter::emitBinary(Operation *op, VerilogPrecedence prec,
   // top operation of the tree, the rhs needs parens.  When processing
   // known-reassociative operators like +, ^, etc we don't need parens.
   // TODO: MLIR should have general "Associative" trait.
+  //
+  // Division and modulo do not distribute over multiplication, so a divide or
+  // modulo on the RHS of a multiply still needs parentheses even though the
+  // operators share the same precedence: `a * (b / c)` is not `a * b / c`.
   auto rhsPrec = prec;
-  if (!isa<AddOp, MulOp, AndOp, OrOp, XorOp>(op))
+  auto *rhsOp = op->getOperand(1).getDefiningOp();
+  if (isa<MulOp>(op) && isa_and_nonnull<DivUOp, DivSOp, ModUOp, ModSOp>(rhsOp))
+    rhsPrec = VerilogPrecedence(prec - 1);
+  else if (!isa<AddOp, MulOp, AndOp, OrOp, XorOp>(op))
     rhsPrec = VerilogPrecedence(prec - 1);
 
   // If the RHS operand has self-determined width and always treated as
