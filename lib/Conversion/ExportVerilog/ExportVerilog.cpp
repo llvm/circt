@@ -5927,8 +5927,7 @@ void StmtEmitter::emitInstancePortList(Operation *op,
 
   // Use the cached port list from the ModuleEmitter to avoid recomputing it
   // for every instance.
-  const ModulePortInfo &containingPortList =
-      emitter.getCurrentModulePortList();
+  const ModulePortInfo &containingPortList = emitter.getCurrentModulePortList();
 
   ps << " (";
 
