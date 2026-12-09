@@ -5,9 +5,7 @@
 !sink = !firrtl.class<@Sink(in value: !firrtl.string)>
 
 firrtl.circuit "Objects" {
-  firrtl.class @Pair(in %first: !firrtl.string, out %result: !firrtl.string, in %second: !firrtl.integer) {
-    firrtl.propassign %result, %first : !firrtl.string
-  }
+  firrtl.extclass @Pair(in first: !firrtl.string, out result: !firrtl.string, in second: !firrtl.integer)
   firrtl.extclass @Source(in value: !firrtl.string, out result: !firrtl.string)
   firrtl.extclass @Sink(in value: !firrtl.string)
   firrtl.extclass @Empty()

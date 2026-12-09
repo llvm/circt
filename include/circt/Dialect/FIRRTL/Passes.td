@@ -744,18 +744,15 @@ def FinalizeIR : Pass<"firrtl-finalize-ir", "mlir::ModuleOp"> {
 }
 
 def PromoteObjects : Pass<"firrtl-promote-objects", "firrtl::FModuleOp"> {
-  let summary = "Promote eligible object declarations to value-like object creation";
+  let summary = "Promote object declarations to firrtl.object.create";
   let description = [{
     Promote eligible `firrtl.object` declarations in modules to
-    `firrtl.object.create`, using input assignments as operands in port order.
-    Hoist dependencies as needed and remove input assignments and accesses.
-    Leave objects with unsupported input uses, missing or multiple drivers,
-    or cyclic or unhoistable dependencies unchanged.
+    `firrtl.object.create`, hoisting dependencies as needed and removing input
+    assignments and subfield accesses.
   }];
   let statistics = [
     Statistic<"numObjectsConverted", "num-objects-converted",
-              "Number of object declarations converted to object.create">,
-    Statistic<"numRemoved", "num-removed", "Number of operations erased">
+              "Number of object declarations converted to object.create">
   ];
 }
 

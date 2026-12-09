@@ -450,7 +450,6 @@ private:
   BuildMode buildMode;
   bool disableLayerSink;
   bool disableOptimization;
-  bool enableObjectPromotion;
   bool vbToBV;
   bool noDedup;
   firrtl::CompanionMode companionMode;
@@ -490,6 +489,7 @@ private:
   bool inlineInputOnlyModules;
   DomainMode domainMode;
   bool stripDomain;
+  bool enableObjectPromotion;
   SmallVector<std::string> skippedDomains;
 };
 

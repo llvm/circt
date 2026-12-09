@@ -598,8 +598,8 @@ public:
 
   llvm::cl::opt<bool> enableObjectPromotion{
       "enable-object-promotion",
-      llvm::cl::desc("Enable promotion of object declarations to value-like "
-                     "object creation"),
+      llvm::cl::desc(
+          "Enable promotion of object declarations to object.create"),
       llvm::cl::init(false)};
 
   llvm::cl::opt<bool> vbToBV{
@@ -903,14 +903,13 @@ circt::firtool::FirtoolOptions::FirtoolOptions()
       preserveAggregate(firrtl::PreserveAggregate::None),
       preserveMode(firrtl::PreserveValues::None), enableDebugInfo(false),
       buildMode(BuildModeRelease), disableLayerSink(false),
-      disableOptimization(false), enableObjectPromotion(false), vbToBV(false),
-      noDedup(false), companionMode(firrtl::CompanionMode::Bind),
-      noViews(false), disableAggressiveMergeConnections(false),
-      lowerMemories(false), blackBoxRootPath(""), replSeqMem(false),
-      replSeqMemFile(""), ignoreReadEnableMem(false),
-      disableRandom(RandomKind::None), outputAnnotationFilename(""),
-      enableAnnotationWarning(false), warnOnTruncation(false),
-      lowerToCore(false), addMuxPragmas(false),
+      disableOptimization(false), vbToBV(false), noDedup(false),
+      companionMode(firrtl::CompanionMode::Bind), noViews(false),
+      disableAggressiveMergeConnections(false), lowerMemories(false),
+      blackBoxRootPath(""), replSeqMem(false), replSeqMemFile(""),
+      ignoreReadEnableMem(false), disableRandom(RandomKind::None),
+      outputAnnotationFilename(""), enableAnnotationWarning(false),
+      warnOnTruncation(false), lowerToCore(false), addMuxPragmas(false),
       verificationFlavor(firrtl::VerificationFlavor::None),
       emitSeparateAlwaysBlocks(false),
       addVivadoRAMAddressConflictSynthesisBugWorkaround(false),
@@ -923,7 +922,7 @@ circt::firtool::FirtoolOptions::FirtoolOptions()
       disableWireElimination(false), lintStaticAsserts(true),
       lintXmrsInDesign(true), emitAllBindFiles(false),
       inlineInputOnlyModules(false), domainMode(DomainMode::Disable),
-      stripDomain(true) {
+      stripDomain(true), enableObjectPromotion(false) {
   if (!clOptions.isConstructed())
     return;
   outputFilename = clOptions->outputFilename;
