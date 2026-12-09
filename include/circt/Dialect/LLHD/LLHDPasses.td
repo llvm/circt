@@ -139,6 +139,10 @@ def UnrollLoopsPass : Pass<"llhd-unroll-loops", "hw::HWModuleOp"> {
     and replacing induction variables with constants. The loop bounds must be
     known at compile time.
   }];
+  let options = [
+    Option<"maxTripCount", "max-trip-count", "unsigned", "1024",
+           "Maximum number of loop iterations to unroll.">
+  ];
 }
 
 #endif // CIRCT_DIALECT_LLHD_LLHDPASSES_TD

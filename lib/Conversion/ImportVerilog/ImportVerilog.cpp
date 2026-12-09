@@ -551,7 +551,9 @@ void circt::populateLlhdToCorePipeline(
   modulePM.addPass(mlir::createCanonicalizerPass());
 
   // Unroll loops and remove control flow.
-  modulePM.addPass(llhd::createUnrollLoopsPass());
+  llhd::UnrollLoopsPassOptions unrollOptions;
+  unrollOptions.maxTripCount = options.maxUnrollTripCount;
+  modulePM.addPass(llhd::createUnrollLoopsPass(unrollOptions));
   modulePM.addPass(mlir::createCSEPass());
   modulePM.addPass(mlir::createCanonicalizerPass());
   modulePM.addPass(llhd::createRemoveControlFlowPass());

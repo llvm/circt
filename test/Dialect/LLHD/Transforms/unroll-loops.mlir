@@ -1,8 +1,11 @@
 // RUN: circt-opt --llhd-unroll-loops %s | FileCheck %s
+// RUN: circt-opt --llhd-unroll-loops="max-trip-count=2" %s | FileCheck %s --check-prefix=MAX2
+// RUN: circt-opt --llhd-unroll-loops="max-trip-count=4096" %s | FileCheck %s --check-prefix=MAX4096
 
 func.func private @marker()
 
 // CHECK-LABEL: @SimpleLoop
+// MAX2-LABEL: @SimpleLoop
 hw.module @SimpleLoop(out x : i42) {
   %c0_i42 = hw.constant 0 : i42
   %c1_i42 = hw.constant 1 : i42
@@ -13,6 +16,9 @@ hw.module @SimpleLoop(out x : i42) {
   //   for (i = 0; i < 3; ++i)
   //     x += 42
   // CHECK: llhd.combinational
+  // MAX2: llhd.combinational
+  // MAX2: comb.icmp slt
+  // MAX2: cf.cond_br
   %0 = llhd.combinational -> i42 {
     // CHECK-NEXT:   cf.br [[ENTRY:\^.+]](%c0_i42 : i42)
     cf.br ^header(%c0_i42, %c0_i42 : i42, i42)
@@ -452,6 +458,7 @@ hw.module @SkipLoopWithUnsupportedIncrement() {
 }
 
 // CHECK-LABEL: @SkipLoopWithUnsupportedLoopBound
+// MAX4096-LABEL: @SkipLoopWithUnsupportedLoopBound
 hw.module @SkipLoopWithUnsupportedLoopBound() {
   %c_loop_start = hw.constant  3 : i42
   %c_loop_end   = hw.constant -5000 : i42
@@ -460,6 +467,11 @@ hw.module @SkipLoopWithUnsupportedLoopBound() {
   //   for (i = 3; i > -5000; i--)
   //     func()
   // CHECK: llhd.combinational
+  // MAX4096: llhd.combinational
+  // MAX4096: cf.cond_br
+  // MAX4096: func.call @marker() : () -> ()
+  // MAX4096-NOT: func.call @marker() : () -> ()
+  // MAX4096: llhd.yield
   llhd.combinational {
     // CHECK: cf.br
     // CHECK: cf.cond_br
@@ -489,10 +501,15 @@ hw.module @DontCrashOnSingleBlocks() {
 }
 
 // CHECK-LABEL: @DegenerateSingleTripLoopWithEq
+// MAX2-LABEL: @DegenerateSingleTripLoopWithEq
 hw.module @DegenerateSingleTripLoopWithEq() {
   %c0_i32 = hw.constant 0 : i32
   %c1_i32 = hw.constant 1 : i32
   // CHECK: llhd.combinational
+  // MAX2: llhd.combinational
+  // MAX2-NOT: cf.cond_br
+  // MAX2: func.call @marker()
+  // MAX2: llhd.yield
   llhd.combinational {
     // CHECK-NEXT: cf.br ^bb1
     // CHECK-NEXT: ^bb1:
@@ -777,7 +794,7 @@ hw.module @SkipLoopWithLoopValueAfterTwoExits(out x : i42) {
 }
 
 // More than 1024 iterations, and a loop whose counter steps past its bound
-// (0, 2, 4, ... never equals 3), are left alone.
+// (0, 2, 4, ... never equals 3), are left alone under the default cap.
 // CHECK-LABEL: @SkipLoopWithTooManyTrips
 hw.module @SkipLoopWithTooManyTrips() {
   %c0_i32 = hw.constant 0 : i32
@@ -791,6 +808,34 @@ hw.module @SkipLoopWithTooManyTrips() {
     cf.br ^bb1(%c0_i32 : i32)
   ^bb1(%i: i32):
     %0 = comb.icmp ult %i, %c1025_i32 : i32
+    cf.cond_br %0, ^bb2, ^bb3
+  ^bb2:
+    %1 = comb.add %i, %c1_i32 : i32
+    cf.br ^bb1(%1 : i32)
+  ^bb3:
+    llhd.yield
+  }
+}
+
+// A loop with 1170 iterations is skipped under the default max-trip-count
+// (1024), and unrolls cleanly when overridden with max-trip-count=4096.
+// CHECK-LABEL: @UnrollLargeLoop1170
+// MAX4096-LABEL: @UnrollLargeLoop1170
+hw.module @UnrollLargeLoop1170() {
+  %c0_i32 = hw.constant 0 : i32
+  %c1_i32 = hw.constant 1 : i32
+  %c1170_i32 = hw.constant 1170 : i32
+  llhd.combinational {
+    // CHECK: cf.br
+    // CHECK: comb.icmp ult
+    // CHECK: cf.cond_br
+    // CHECK: llhd.yield
+    // MAX4096-NOT: comb.icmp ult
+    // MAX4096-NOT: cf.cond_br
+    // MAX4096: llhd.yield
+    cf.br ^bb1(%c0_i32 : i32)
+  ^bb1(%i: i32):
+    %0 = comb.icmp ult %i, %c1170_i32 : i32
     cf.cond_br %0, ^bb2, ^bb3
   ^bb2:
     %1 = comb.add %i, %c1_i32 : i32
