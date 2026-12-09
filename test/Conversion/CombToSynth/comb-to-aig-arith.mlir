@@ -127,6 +127,35 @@ hw.module @add_brent_kung(in %lhs: i4, in %rhs: i4, out out: i4) {
   hw.output %0 : i4
 }
 
+// Testing optimisations when lowering parallel prefix adds with constant bits
+// CHECK-LABEL: @dec_sklanskey
+hw.module @dec_sklanskey(in %lhs: i3, out out: i3) {
+  // CHECK-NEXT: %[[LHS0:.+]] = comb.extract %lhs from 0 : (i3) -> i1
+  // CHECK-NEXT: %[[LHS1:.+]] = comb.extract %lhs from 1 : (i3) -> i1
+  // CHECK-NEXT: %[[LHS2:.+]] = comb.extract %lhs from 2 : (i3) -> i1
+  // CHECK-NEXT: %[[TRUE:.+]] = hw.constant true
+  // Generate & Propagate Signals
+  // CHECK-NEXT: %[[P0:.+]] = comb.xor %[[LHS0]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[G0:.+]] = comb.and %[[LHS0]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[P1:.+]] = comb.xor %[[LHS1]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[G1:.+]] = comb.and %[[LHS1]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[P2:.+]] = comb.xor %[[LHS2]], %[[TRUE]] : i1
+  // CHECK-NEXT: comb.and %[[LHS2]], %[[TRUE]] : i1
+  // Reduction Tree
+  // CHECK-NEXT: %[[G10PRE:.+]] = comb.and %[[TRUE]], %[[G0]] : i1
+  // CHECK-NEXT: %[[G10:.+]] = comb.or %[[G1]], %[[G10PRE]] : i1
+  // CHECK-NEXT: comb.and %[[TRUE]], %[[TRUE]] : i1
+  // CHECK-NEXT: comb.and %[[TRUE]], %[[G10]] : i1
+  // Sum Completion
+  // CHECK-NEXT: %[[S1:.+]] = comb.xor %[[P1]], %[[G0]] : i1
+  // CHECK-NEXT: %[[S2:.+]] = comb.xor %[[P2]], %[[G10]] : i1
+  // CHECK-NEXT: %[[RES:.+]] = comb.concat %[[S2]], %[[S1]], %[[P0]] : i1, i1, i1
+  // CHECK-NEXT: hw.output %[[RES]] : i3
+  %c-1_i3 = hw.constant -1 : i3
+  %0 = comb.add %lhs, %c-1_i3 {synth.test.arch = "SKLANSKEY"} : i3
+  hw.output %0 : i3
+}
+
 // CHECK-LABEL: @add_17
 hw.module @add_17(in %lhs: i17, in %rhs: i17, out out: i17) {
   %0 = comb.add %lhs, %rhs : i17

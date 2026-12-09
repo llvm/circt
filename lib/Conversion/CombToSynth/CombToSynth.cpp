@@ -998,17 +998,32 @@ struct CombAddOpConversion : OpConversionPattern<AddOp> {
     p.reserve(width);
     g.reserve(width);
 
-    for (auto [aBit, bBit] : llvm::zip(aBits, bBits)) {
+    // Propagate signals used by the prefix tree
+    SmallVector<Value> pPrefix;
+    pPrefix.reserve(width);
+    APInt knownOne = comb::computeKnownBits(inputs[0]).One |
+                     comb::computeKnownBits(inputs[1]).One;
+    Value constOne = hw::ConstantOp::create(rewriter, op.getLoc(), APInt(1, 1));
+
+    for (auto [i, aBit, bBit] : llvm::enumerate(aBits, bBits)) {
       // p_i = a_i XOR b_i
       p.push_back(comb::XorOp::create(rewriter, op.getLoc(), aBit, bBit));
       // g_i = a_i AND b_i
       g.push_back(comb::AndOp::create(rewriter, op.getLoc(), aBit, bBit));
+
+      // If b_i = 1 then g_i = a_i and p_i = ~a_i
+      // In prefix tree: group generate = g_i OR (p_i AND c)
+      //                                = a_i OR c
+      // By passing constant 1 directly we help the canonicaliser simplify this
+      // We save this separately as p is used later in sum completion step
+      pPrefix.push_back(knownOne[i] ? constOne : p.back());
     }
 
     // With carry_in, adjust g[0]: g[0] = (a[0] AND b[0]) OR (p[0] AND carry_in)
     // This bakes the carry_in into the prefix tree, avoiding a separate adder.
     if (carryIn) {
-      Value pAndC = comb::AndOp::create(rewriter, op.getLoc(), p[0], carryIn);
+      Value pAndC =
+          comb::AndOp::create(rewriter, op.getLoc(), pPrefix[0], carryIn);
       g[0] = comb::OrOp::create(rewriter, op.getLoc(), g[0], pAndC);
     }
 
@@ -1028,23 +1043,20 @@ struct CombAddOpConversion : OpConversionPattern<AddOp> {
       }
     });
 
-    // Create copies of p and g for the prefix computation
-    SmallVector<Value> pPrefix = p;
-    SmallVector<Value> gPrefix = g;
-
-    // Select the Parallel Prefix Architecture
+    // Select the Parallel Prefix Architecture. The prefix tree updates g in
+    // place to hold the group generates.
     switch (arch) {
     case AdderArchitecture::RippleCarry:
       llvm_unreachable("Ripple-Carry handled above");
       break;
     case AdderArchitecture::Sklanskey:
-      lowerSklanskeyPrefixTree(rewriter, op.getLoc(), pPrefix, gPrefix);
+      lowerSklanskeyPrefixTree(rewriter, op.getLoc(), pPrefix, g);
       break;
     case AdderArchitecture::KoggeStone:
-      lowerKoggeStonePrefixTree(rewriter, op.getLoc(), pPrefix, gPrefix);
+      lowerKoggeStonePrefixTree(rewriter, op.getLoc(), pPrefix, g);
       break;
     case AdderArchitecture::BrentKung:
-      lowerBrentKungPrefixTree(rewriter, op.getLoc(), pPrefix, gPrefix);
+      lowerBrentKungPrefixTree(rewriter, op.getLoc(), pPrefix, g);
       break;
     }
 
@@ -1061,7 +1073,7 @@ struct CombAddOpConversion : OpConversionPattern<AddOp> {
     // The carry into position i is the group generate from position i-1
     for (int64_t i = 1; i < width; ++i)
       results[width - 1 - i] =
-          comb::XorOp::create(rewriter, op.getLoc(), p[i], gPrefix[i - 1]);
+          comb::XorOp::create(rewriter, op.getLoc(), p[i], g[i - 1]);
 
     replaceOpWithNewOpAndCopyNamehint<comb::ConcatOp>(rewriter, op, results);
 
