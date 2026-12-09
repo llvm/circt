@@ -460,14 +460,25 @@ void ModuleContext::addDefaultDriveSlices(Signal &signal,
   // potentially have to walk up our parent signals to find an actual `llhd.sig`
   // op, and then descend back down, extracting subfields.
   auto signalOp = signal.value.getDefiningOp<SignalOp>();
-  if (!signalOp || !signalOp.getInit())
+  if (!signalOp)
     return;
-  auto defaultValue = signalOp.getInit();
 
   // Create drives with the default value for the gaps we've filled in.
   ImplicitLocOpBuilder builder(signal.value.getLoc(),
                                signal.value.getContext());
   builder.setInsertionPointAfterValue(signal.value);
+
+  // A signal without an initial value starts out with an unspecified value.
+  // The gaps are never driven, and we are free to pick zero for them.
+  Value defaultValue = signalOp.getInit();
+  if (!defaultValue) {
+    auto width = hw::getBitWidth(type);
+    if (width < 0)
+      return;
+    defaultValue = hw::ConstantOp::create(builder, APInt::getZero(width));
+    if (!isa<IntegerType>(type))
+      defaultValue = hw::BitcastOp::create(builder, type, defaultValue);
+  }
 
   for (auto &slice : gapSlices) {
     LLVM_DEBUG(llvm::dbgs()
