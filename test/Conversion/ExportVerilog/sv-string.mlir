@@ -54,3 +54,15 @@ hw.module @StringSpillProcedural(in %a: i8) {
     sv.bpassign %s, %c : !sv.var<!sv.string>, !sv.string
   }
 }
+
+// CHECK-LABEL: module StringSpillModuleLevel
+hw.module @StringSpillModuleLevel(in %a: i8) {
+  %s = sv.var : !sv.var<!sv.string>
+  %f = sv.sformatf "a=%d" (%a) : i8
+  %c = sv.concat_str (%f, %f) : !sv.string
+  // CHECK: initial
+  sv.initial {
+    // CHECK-NEXT: s = {$sformatf("a=%d", a), $sformatf("a=%d", a)};
+    sv.bpassign %s, %c : !sv.var<!sv.string>, !sv.string
+  }
+}
