@@ -99,7 +99,7 @@ private:
 //===----------------------------------------------------------------------===//
 
 struct NameCollisionResolver {
-  NameCollisionResolver(const LoweringOptions &options) : options(options) {};
+  NameCollisionResolver(const LoweringOptions &options) : options(options){};
 
   /// Given a name that may have collisions or invalid symbols, return a
   /// replacement name to use, or the original name if it was ok.
@@ -132,7 +132,7 @@ private:
 struct FieldNameResolver {
   FieldNameResolver(const GlobalNameTable &globalNames,
                     const LoweringOptions &options)
-      : globalNames(globalNames), options(options) {};
+      : globalNames(globalNames), options(options){};
 
   StringAttr getRenamedFieldName(StringAttr fieldName);
 
