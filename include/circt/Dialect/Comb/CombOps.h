@@ -47,7 +47,7 @@ using llvm::KnownBits;
 /// that are guaranteed to always be zero, and the set of bits that are
 /// guaranteed to always be one (these must be exclusive!).  A bit that exists
 /// in neither set is unknown.
-KnownBits computeKnownBits(Value value, unsigned maxDepth = 5);
+KnownBits computeKnownBits(Value value, unsigned maxDepth = 2);
 
 /// Compute "known bits" information for a single operation defining `value`,
 /// delegating recursive operand queries to `computeChild`. When provided,

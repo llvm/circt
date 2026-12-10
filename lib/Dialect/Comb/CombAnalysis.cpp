@@ -101,8 +101,11 @@ comb::computeKnownBits(Value v,
     if (andOp.getNumOperands() == 0)
       return KnownBits(bitWidth);
     KnownBits result = computeChild(andOp.getOperand(0));
-    for (Value operand : andOp.getOperands().drop_front())
+    for (Value operand : andOp.getOperands().drop_front()) {
+      if (result.isZero())
+        return result;
       result &= computeChild(operand);
+    }
     return result;
   }
 
@@ -111,8 +114,11 @@ comb::computeKnownBits(Value v,
     if (orOp.getNumOperands() == 0)
       return KnownBits(bitWidth);
     KnownBits result = computeChild(orOp.getOperand(0));
-    for (Value operand : orOp.getOperands().drop_front())
+    for (Value operand : orOp.getOperands().drop_front()) {
+      if (result.isAllOnes())
+        return result;
       result |= computeChild(operand);
+    }
     return result;
   }
 
@@ -133,38 +139,38 @@ comb::computeKnownBits(Value v,
   // `mux(cond, x, y)` is the intersection of the known bits of `x` and `y`.
   if (auto muxOp = dyn_cast<MuxOp>(op)) {
     KnownBits lhs = computeChild(muxOp.getTrueValue());
+    if (lhs.isUnknown())
+      return lhs;
     KnownBits rhs = computeChild(muxOp.getFalseValue());
     return lhs.intersectWith(rhs);
   }
 
   // `shl(x, y)` is the known bits of `x` << known bits of `y`.
   if (auto shlOp = dyn_cast<ShlOp>(op)) {
-    KnownBits lhs = computeChild(shlOp.getOperand(0));
     KnownBits rhs = computeChild(shlOp.getOperand(1));
-    unsigned width = lhs.getBitWidth();
-    if (rhs.getMinValue().uge(width))
-      return KnownBits::makeConstant(APInt::getZero(width));
+    if (rhs.getMinValue().uge(bitWidth))
+      return KnownBits::makeConstant(APInt::getZero(bitWidth));
+    KnownBits lhs = computeChild(shlOp.getOperand(0));
     auto res = KnownBits::shl(lhs, rhs);
     // llvm::KnownBits::shl treats shifts >= bitWidth as UB/poison, whereas
     // comb.shl produces zero on overshift. If the shift amount may be
     // >= bitWidth, the result may be zero, so no bit can be known-one.
-    if (rhs.getMaxValue().uge(width))
+    if (rhs.getMaxValue().uge(bitWidth))
       res.One.clearAllBits();
     return res;
   }
 
   // `shr(x, y)` is the known bits of `x` >> known bits of `y`.
   if (auto shrOp = dyn_cast<ShrUOp>(op)) {
-    KnownBits lhs = computeChild(shrOp.getOperand(0));
     KnownBits rhs = computeChild(shrOp.getOperand(1));
-    unsigned width = lhs.getBitWidth();
-    if (rhs.getMinValue().uge(width))
-      return KnownBits::makeConstant(APInt::getZero(width));
+    if (rhs.getMinValue().uge(bitWidth))
+      return KnownBits::makeConstant(APInt::getZero(bitWidth));
+    KnownBits lhs = computeChild(shrOp.getOperand(0));
     auto res = KnownBits::lshr(lhs, rhs);
     // llvm::KnownBits::lshr treats shifts >= bitWidth as UB/poison, whereas
     // comb.shru produces zero on overshift. If the shift amount may be
     // >= bitWidth, the result may be zero, so no bit can be known-one.
-    if (rhs.getMaxValue().uge(width))
+    if (rhs.getMaxValue().uge(bitWidth))
       res.One.clearAllBits();
     return res;
   }
@@ -177,9 +183,13 @@ comb::computeKnownBits(Value v,
 /// always returns zeros for the zero bits in a constant.
 ///
 /// Expression trees can be very large, so we need to make sure to cap our
-/// recursion, this is controlled by `maxDepth`.
+/// recursion, this is controlled by `maxDepth` (the number of non-constant
+/// operations to look through).
 KnownBits comb::computeKnownBits(Value v, unsigned maxDepth) {
-  if (!v.getDefiningOp() || maxDepth == 0) {
+  Operation *op = v.getDefiningOp();
+  if (auto constant = dyn_cast_or_null<hw::ConstantOp>(op))
+    return KnownBits::makeConstant(constant.getValue());
+  if (!op || maxDepth == 0) {
     int64_t widthSigned = hw::getBitWidth(v.getType());
     assert(widthSigned >= 0 && "expected a type with known bitwidth");
     return KnownBits(static_cast<unsigned>(widthSigned));
