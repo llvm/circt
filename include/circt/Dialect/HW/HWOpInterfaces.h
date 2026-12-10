@@ -41,7 +41,8 @@ struct StructuralName {
 
 /// Name an operation "<mnemonic>_<operand>_<operand>..." after the names of
 /// one to three operands, which `getOperandName` returns. The operands of a
-/// commutative operation are sorted by name. Return `std::nullopt` if there
+/// commutative operation are sorted by name, with constants, whose names start
+/// with a digit, last. Return `std::nullopt` if there
 /// are no or more than three operands, or if an operand has no name.
 std::optional<StructuralName>
 inferStructuralNameFromOperands(StringRef mnemonic, ValueRange operands,
