@@ -18,6 +18,7 @@
 #include "mlir/IR/BuiltinTypes.h"
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 
 using namespace circt;
@@ -189,8 +190,14 @@ std::optional<hw::StructuralName> hw::inferStructuralNameFromOperands(
       return std::nullopt;
     names.push_back(name);
   }
+  // Sort the operands of a commutative operation by name, constants last:
+  // "eq_x_2" for both x == 2 and 2 == x.
   if (commutative)
-    llvm::sort(names);
+    llvm::sort(names, [](StringRef lhs, StringRef rhs) {
+      bool lhsIsConstant = llvm::isDigit(lhs.front());
+      bool rhsIsConstant = llvm::isDigit(rhs.front());
+      return std::tie(lhsIsConstant, lhs) < std::tie(rhsIsConstant, rhs);
+    });
   StructuralName result{mnemonic, mnemonic.str()};
   for (auto name : names) {
     result.name += '_';

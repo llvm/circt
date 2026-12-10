@@ -1403,9 +1403,15 @@ static StringAttr inferStructuralName(Value expr,
                                       const LoweringOptions *options);
 
 /// Return the name of an already-named operand without leading underscores,
-/// or an empty string. The operand's own operands are not looked at, so a name
-/// derived from operand names looks one level deep.
+/// the unsigned decimal value of a constant operand, or an empty string. The
+/// operand's own operands are not looked at, so a name derived from operand
+/// names looks one level deep.
 static StringRef getOperandName(Value operand) {
+  if (auto cst = operand.getDefiningOp<hw::ConstantOp>()) {
+    SmallString<32> value;
+    cst.getValue().toStringUnsigned(value);
+    return StringAttr::get(operand.getContext(), value).strref();
+  }
   auto name = inferStructuralName(operand, /*options=*/nullptr);
   if (!name)
     return {};

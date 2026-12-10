@@ -1697,10 +1697,9 @@ hw.module @prohiditInline(in %a:i4, in %b:i1, in %c:i1, in %d: i4) {
 
 // CHECK-LABEL: module CollectNamesOrder
 hw.module @CollectNamesOrder(in %in: i1, out out: i1) {
-  // CHECK: wire _GEN_0 = in | 1'h1;
+  // CHECK: wire _GEN_0 = ^in;
   // CHECK: wire _GEN;
-  %true = hw.constant true
-  %0 = comb.or %in, %true : i1
+  %0 = comb.parity %in : i1
   %1 = comb.or %0, %0 : i1
   %foo = sv.wire {hw.verilogName = "_GEN" } : !hw.inout<i1>
   hw.output %1 : i1

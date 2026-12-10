@@ -50,6 +50,23 @@ hw.module @Operations(in %a: i4, in %b: i4, in %c: i4, in %s: i1, out o1: i8, ou
   hw.output %r, %sum : i8, i8
 }
 
+// A constant operand is named by its unsigned decimal value. The operands of a
+// commutative operation are sorted with constants last.
+// CHECK-LABEL: module Constants(
+hw.module @Constants(in %x: i4, out o1: i4, out o2: i8) {
+  %c1_i4 = hw.constant 1 : i4
+  %c2_i4 = hw.constant 2 : i4
+  // CHECK:      wire       _eq_x_2 = 4'h2 == x;
+  %eq = comb.icmp eq %c2_i4, %x : i4
+  // CHECK-NEXT: wire       _lt_2_x = 4'h2 < x;
+  %lt = comb.icmp ult %c2_i4, %x : i4
+  // CHECK-NEXT: wire [3:0] _sub_x_1 = x - 4'h1;
+  %sub = comb.sub %x, %c1_i4 : i4
+  %bits = comb.concat %eq, %lt, %eq, %lt : i1, i1, i1, i1
+  %subs = comb.concat %sub, %sub : i4, i4
+  hw.output %bits, %subs : i4, i8
+}
+
 // An array element is named after the array and the index, or "_at" if that
 // name is too long.
 // CHECK-LABEL: module ArrayGet(
