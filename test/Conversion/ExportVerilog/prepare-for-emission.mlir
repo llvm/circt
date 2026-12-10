@@ -52,10 +52,10 @@ module {
   hw.module @SpillTemporaryInProceduralRegion(in %a: i4, in %b: i4, in %fd: i32) {
     // CHECK-NEXT: %r = sv.var
     // CHECK-NEXT: sv.initial {
-    // CHECK-NEXT:   %_add_a_b = sv.var
+    // CHECK-NEXT:   %_add2_a_b = sv.var
     // CHECK-NEXT:   %0 = comb.add %a, %b
-    // CHECK-NEXT:   sv.bpassign %_add_a_b, %0
-    // CHECK-NEXT:   %1 = sv.read_inout %_add_a_b
+    // CHECK-NEXT:   sv.bpassign %_add2_a_b, %0
+    // CHECK-NEXT:   %1 = sv.read_inout %_add2_a_b
     // CHECK-NEXT:   %2 = comb.extract %1 from 3
     // CHECK-NEXT:   sv.passign %r, %2
     // CHECK-NEXT: }
@@ -87,9 +87,9 @@ module attributes {circt.loweringOptions = "disallowLocalVariables"} {
   // CHECK-LABEL:  hw.module @SpillTemporary
   hw.module @SpillTemporary(in %a: i4, in %b: i4, out c: i1) {
     // CHECK-NEXT:  %0 = comb.add %a, %b
-    // CHECK-NEXT:  %_add_a_b = sv.wire
-    // CHECK-NEXT:  sv.assign %_add_a_b, %0
-    // CHECK-NEXT:  %1 = sv.read_inout %_add_a_b
+    // CHECK-NEXT:  %_add2_a_b = sv.wire
+    // CHECK-NEXT:  sv.assign %_add2_a_b, %0
+    // CHECK-NEXT:  %1 = sv.read_inout %_add2_a_b
     // CHECK-NEXT:  %2 = comb.extract %1 from 3
     // CHECK-NEXT:  hw.output %2
     %0 = comb.add %a, %b : i4
@@ -293,14 +293,14 @@ hw.module @Issue5613(in %a: i1, in %b: i1) {
 // CHECK-LABEL: hw.module @Issue5605
 hw.module @Issue5605(in %a: i1, in %b: i1, in %clock: i1, in %reset: i1) {
   %0 = comb.concat %a, %b : i1, i1
-  // CHECK:      %_cat_a_b = sv.wire
-  // CHECK-NEXT: sv.assign %_cat_a_b, %0
+  // CHECK:      %_cat2_a_b = sv.wire
+  // CHECK-NEXT: sv.assign %_cat2_a_b, %0
   %1 = sv.system.sampled %0 : i2
-  // CHECK-NEXT: %1 = sv.read_inout %_cat_a_b
+  // CHECK-NEXT: %1 = sv.read_inout %_cat2_a_b
   // CHECK-NEXT: %2 = sv.system.sampled %1
   // CHECK-NEXT: sv.assert.concurrent {{.*}}(%2)
   sv.assert.concurrent posedge %clock, %reset label "assert_0" message "foo"(%1) : i2
-  // CHECK-NEXT: %3 = sv.read_inout %_cat_a_b
+  // CHECK-NEXT: %3 = sv.read_inout %_cat2_a_b
   // CHECK-NEXT: %4 = sv.system.sampled %3
   // CHECK-NEXT: sv.assert.concurrent {{.*}}(%4)
   sv.assert.concurrent posedge %clock, %reset label "assert_1" message "bar"(%1) : i2

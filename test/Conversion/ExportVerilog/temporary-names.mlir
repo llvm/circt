@@ -14,15 +14,15 @@ hw.module @Operations(in %a: i4, in %b: i4, in %c: i4, in %s: i1, out o1: i8, ou
   %lt = comb.icmp ult %b, %a : i4
   // CHECK-NEXT: wire        _ge_b_a = $signed(b) >= $signed(a);
   %ge = comb.icmp sge %b, %a : i4
-  // CHECK-NEXT: wire [3:0]  _and_a_b = b & a;
+  // CHECK-NEXT: wire [3:0]  _and2_a_b = b & a;
   %and = comb.and %b, %a : i4
-  // CHECK-NEXT: wire [3:0]  _or_a_b_c = c | a | b;
+  // CHECK-NEXT: wire [3:0]  _or3_a_b_c = c | a | b;
   %or = comb.or %c, %a, %b : i4
-  // CHECK-NEXT: wire [3:0]  _xor_a_b = b ^ a;
+  // CHECK-NEXT: wire [3:0]  _xor2_a_b = b ^ a;
   %xor = comb.xor %b, %a : i4
   // CHECK-NEXT: wire [3:0]  _not_a = ~a;
   %not = comb.xor %a, %c-1_i4 : i4
-  // CHECK-NEXT: wire [3:0]  _add_a_b = b + a;
+  // CHECK-NEXT: wire [3:0]  _add2_a_b = b + a;
   %add = comb.add %b, %a : i4
   // CHECK-NEXT: wire [3:0]  _sub_b_a = b - a;
   %sub = comb.sub %b, %a : i4
@@ -36,14 +36,14 @@ hw.module @Operations(in %a: i4, in %b: i4, in %c: i4, in %s: i1, out o1: i8, ou
   %sign = comb.extract %a from 3 : (i4) -> i1
   %signs = comb.replicate %sign : (i1) -> i4
   %sext = comb.concat %signs, %a : i4, i4
-  // CHECK-NEXT: wire [11:0] _cat_c_b = {c, a, b};
+  // CHECK-NEXT: wire [11:0] _cat3_c_a_b = {c, a, b};
   %cat = comb.concat %c, %a, %b : i4, i4, i4
   %bits = comb.concat %eq, %ne, %lt, %ge, %eq, %ne, %lt, %ge : i1, i1, i1, i1, i1, i1, i1, i1
   %nibbles = comb.concat %and, %or, %xor, %not, %add, %sub, %mux, %rep, %and, %or, %xor, %not, %add, %sub, %mux, %rep : i4, i4, i4, i4, i4, i4, i4, i4, i4, i4, i4, i4, i4, i4, i4, i4
   %nibblesLow = comb.extract %nibbles from 0 : (i64) -> i8
   %catLow = comb.extract %cat from 2 : (i12) -> i8
-  // CHECK-NEXT: wire [63:0] _cat_and_a_b_rep_s =
-  // CHECK: wire [7:0]  _add_sext_a_zext_a = _zext_a + _sext_a;
+  // CHECK-NEXT: wire [63:0] _GEN =
+  // CHECK: wire [7:0]  _add2_sext_a_zext_a = _zext_a + _sext_a;
   %sum = comb.add %zext, %sext : i8
   %sum2 = comb.add %sum, %zext, %sext : i8
   %r = comb.xor %bits, %nibblesLow, %catLow, %sum2 : i8
@@ -120,14 +120,14 @@ hw.module @UserNamesWin(in %a: i4, in %b: i4, out o1: i4, out o2: i4, out o3: i4
 // its operation alone.
 // CHECK-LABEL: module Collisions(
 hw.module @Collisions(in %a: i4, in %b: i4, in %a_very_long_port_name: i4, in %another_long_port_name: i4, out o1: i4, out o2: i4, out o3: i4) {
-  // CHECK: wire [3:0] _and_a_b = a & b;
-  // CHECK-NEXT: wire [3:0] _and_a_b_0 = a & b;
+  // CHECK: wire [3:0] _and2_a_b = a & b;
+  // CHECK-NEXT: wire [3:0] _and2_a_b_0 = a & b;
   %0 = comb.and %a, %b : i4
   %1 = comb.and %a, %b : i4
   // CHECK-NEXT: wire [3:0] _and = a_very_long_port_name & another_long_port_name;
   %2 = comb.and %a_very_long_port_name, %another_long_port_name : i4
-  // DEFAULT-NEXT: wire [3:0] _and_a_very_long_port_name_b = a_very_long_port_name & b;
-  // SHORT-NEXT: wire [3:0] _and_0 = a_very_long_port_name & b;
+  // DEFAULT-NEXT: wire [3:0] _and2_a_very_long_port_name_b = a_very_long_port_name & b;
+  // SHORT-NEXT: wire [3:0] _and2_0 = a_very_long_port_name & b;
   %5 = comb.and %a_very_long_port_name, %b : i4
   %3 = comb.add %0, %0, %2 : i4
   %4 = comb.add %1, %1, %2 : i4
@@ -138,7 +138,7 @@ hw.module @Collisions(in %a: i4, in %b: i4, in %a_very_long_port_name: i4, in %a
 // Inputs are named by their port also when outputs come between them.
 // CHECK-LABEL: module InterleavedPorts(
 hw.module @InterleavedPorts(in %a: i4, out o: i4, in %b: i4) {
-  // CHECK: wire [3:0] _and_a_b = a & b;
+  // CHECK: wire [3:0] _and2_a_b = a & b;
   %0 = comb.and %a, %b : i4
   %1 = comb.add %0, %0 : i4
   hw.output %1 : i4
@@ -146,8 +146,8 @@ hw.module @InterleavedPorts(in %a: i4, out o: i4, in %b: i4) {
 
 // A new expression does not rename the temporaries that were there before.
 // CHECK-LABEL: module Before(
-// CHECK:      wire [3:0] _and_a_b = a & b;
-// CHECK-NEXT: wire [3:0] _or_a_b = a | b;
+// CHECK:      wire [3:0] _and2_a_b = a & b;
+// CHECK-NEXT: wire [3:0] _or2_a_b = a | b;
 hw.module @Before(in %a: i4, in %b: i4, out o1: i4, out o2: i4) {
   %0 = comb.and %a, %b : i4
   %1 = comb.or %a, %b : i4
@@ -157,9 +157,9 @@ hw.module @Before(in %a: i4, in %b: i4, out o1: i4, out o2: i4) {
 }
 
 // CHECK-LABEL: module After(
-// CHECK:      wire [3:0] _xor_a_b = a ^ b;
-// CHECK-NEXT: wire [3:0] _and_a_b = a & b;
-// CHECK-NEXT: wire [3:0] _or_a_b = a | b;
+// CHECK:      wire [3:0] _xor2_a_b = a ^ b;
+// CHECK-NEXT: wire [3:0] _and2_a_b = a & b;
+// CHECK-NEXT: wire [3:0] _or2_a_b = a | b;
 hw.module @After(in %a: i4, in %b: i4, out o1: i4, out o2: i4, out o3: i4) {
   %x = comb.xor %a, %b : i4
   %0 = comb.and %a, %b : i4

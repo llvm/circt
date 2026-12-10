@@ -663,7 +663,7 @@ def StructuralNameOpInterface : OpInterface<"StructuralNameOpInterface"> {
   let cppNamespace = "circt::hw";
   let description = [{
     An operation whose result can be named after the operation and the names of
-    its operands, for example `and_a_b` for `comb.and %a, %b`. An emitter uses
+    its operands, for example `and2_a_b` for `comb.and %a, %b`. An emitter uses
     this to name a value that has no name of its own: ExportVerilog names a
     temporary wire after it.
 

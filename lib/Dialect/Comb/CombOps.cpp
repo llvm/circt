@@ -680,7 +680,8 @@ std::optional<hw::StructuralName>
 AddOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
   return hw::inferStructuralNameFromOperands("add", getInputs(),
                                              /*commutative=*/true,
-                                             getOperandName);
+                                             getOperandName,
+                                             /*variadic=*/true);
 }
 
 std::optional<hw::StructuralName>
@@ -694,17 +695,19 @@ std::optional<hw::StructuralName>
 AndOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
   return hw::inferStructuralNameFromOperands("and", getInputs(),
                                              /*commutative=*/true,
-                                             getOperandName);
+                                             getOperandName,
+                                             /*variadic=*/true);
 }
 
 std::optional<hw::StructuralName>
 OrOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
   return hw::inferStructuralNameFromOperands("or", getInputs(),
                                              /*commutative=*/true,
-                                             getOperandName);
+                                             getOperandName,
+                                             /*variadic=*/true);
 }
 
-/// Name a binary not "not_<operand>", any other xor "xor_<operands>".
+/// Name a binary not "not_<operand>", any other xor "xor<count>_<operands>".
 std::optional<hw::StructuralName>
 XorOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
   if (isBinaryNot())
@@ -713,7 +716,8 @@ XorOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
                                                getOperandName);
   return hw::inferStructuralNameFromOperands("xor", getInputs(),
                                              /*commutative=*/true,
-                                             getOperandName);
+                                             getOperandName,
+                                             /*variadic=*/true);
 }
 
 /// Return the mnemonic of a comparison in a structural name. Signed and
@@ -772,8 +776,8 @@ std::optional<hw::StructuralName> ReplicateOp::inferStructuralName(
 }
 
 /// Name a zero or sign extension "zext_<value>" or "sext_<value>" after the
-/// value it extends, any other concatenation "cat_<first>_<last>" after its
-/// first and last operands.
+/// value it extends, any other concatenation "cat<count>_<operands>" after
+/// all of its operands.
 std::optional<hw::StructuralName>
 ConcatOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
   auto inputs = getInputs();
@@ -793,10 +797,10 @@ ConcatOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
   }
   if (inputs.size() < 2)
     return std::nullopt;
-  Value ends[] = {inputs.front(), inputs.back()};
-  return hw::inferStructuralNameFromOperands("cat", ends,
+  return hw::inferStructuralNameFromOperands("cat", inputs,
                                              /*commutative=*/false,
-                                             getOperandName);
+                                             getOperandName,
+                                             /*variadic=*/true);
 }
 
 //===----------------------------------------------------------------------===//

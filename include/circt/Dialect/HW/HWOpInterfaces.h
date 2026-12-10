@@ -35,19 +35,21 @@ void populateHWModuleLikeTypeConversionPattern(StringRef moduleLikeOpName,
 struct StructuralName {
   /// The operation alone, for example "and"; used when `name` is too long.
   StringRef mnemonic;
-  /// The name, for example "and_a_b".
+  /// The name, for example "and2_a_b".
   std::string name;
 };
 
 /// Name an operation "<mnemonic>_<operand>_<operand>..." after the names of
-/// one to three operands, which `getOperandName` returns. The operands of a
+/// one to three operands, which `getOperandName` returns, or
+/// "<mnemonic><count>_<operand>..." if the operation is `variadic`. The operands of a
 /// commutative operation are sorted by name, with constants, whose names start
 /// with a digit, last. Return `std::nullopt` if there
 /// are no or more than three operands, or if an operand has no name.
 std::optional<StructuralName>
 inferStructuralNameFromOperands(StringRef mnemonic, ValueRange operands,
                                 bool commutative,
-                                function_ref<StringRef(Value)> getOperandName);
+                                function_ref<StringRef(Value)> getOperandName,
+                                bool variadic = false);
 
 class InnerSymbolOpInterface;
 /// Verification hook for verifying InnerSymbol-defining operations.
