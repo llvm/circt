@@ -254,12 +254,17 @@ LogicalResult ImportDriver::prepareDriver(SourceMgr &sourceMgr) {
     if (driver.sourceManager.addUserDirectories(includeDir))
       return failure();
 
+  for (const auto &path : options.suppressWarningsPaths)
+    if (driver.diagEngine.addIgnorePaths(path))
+      return failure();
+
   for (const auto &includeSystemDir : options.includeSystemDirs)
     if (driver.sourceManager.addSystemDirectories(includeSystemDir))
       return failure();
 
   // Populate the driver options.
   driver.addStandardArgs();
+  driver.options.languageVersion = options.languageVersion;
 
   driver.options.excludeExts.insert(options.excludeExts.begin(),
                                     options.excludeExts.end());

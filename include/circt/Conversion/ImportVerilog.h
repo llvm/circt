@@ -58,7 +58,8 @@ struct ImportVerilogOptions {
 
   /// Interpret `always @(*)` as `always_comb`.
   bool lowerAlwaysAtStarAsComb = true;
-
+  /// The version of verilog or system verilog to use.
+  std::optional<std::string> languageVersion;
   //===--------------------------------------------------------------------===//
   // Include paths
   //===--------------------------------------------------------------------===//
