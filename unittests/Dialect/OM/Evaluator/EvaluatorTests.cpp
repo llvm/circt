@@ -1928,4 +1928,81 @@ om.class @IntegerBitwiseUnknown(%b: i8) -> (unknown: i8) {
   }
 }
 
+TEST_F(EvaluatorTests, ObjectIdentityAcrossAnyAndInstantiations) {
+  StringRef mod = R"MLIR(
+om.class @Domain(
+  %name: !om.string,
+  %source: !om.option<!om.any>
+) -> (
+  name_out: !om.string,
+  source_out: !om.option<!om.any>
+) {
+  om.class.fields %name, %source : !om.string, !om.option<!om.any>
+}
+
+om.class @Check(
+  %a: !om.class.type<@Domain>,
+  %b: !om.class.type<@Domain>
+) -> (
+  a_out: !om.class.type<@Domain>,
+  b_out: !om.class.type<@Domain>,
+  same_source: i1
+) {
+  %aAny = om.any_cast %a : (!om.class.type<@Domain>) -> !om.any
+  %bAny = om.any_cast %b : (!om.class.type<@Domain>) -> !om.any
+  %srcOpt = om.object.field %b["source_out"] : (!om.class.type<@Domain>) -> !om.option<!om.any>
+  %src = om.option_get_or_else %srcOpt, %bAny : !om.option<!om.any>
+  %same = om.prop.eq %src, %aAny : !om.any
+  om.class.fields %a, %b, %same : !om.class.type<@Domain>, !om.class.type<@Domain>, i1
+}
+)MLIR";
+
+  OwningOpRef<ModuleOp> owning = parseModule(mod);
+  ASSERT_TRUE(owning);
+  Evaluator evaluator(owning.get());
+
+  auto optAnyType = OptionType::get(AnyType::get(&context));
+  auto strType = StringType::get(&context);
+  auto loc = UnknownLoc::get(&context);
+  auto makeStr = [&](StringRef s) {
+    return evaluator::AttributeValue::get(StringAttr::get(s, strType));
+  };
+  auto emptyOpt =
+      std::make_shared<evaluator::OptionValue>(optAnyType, nullptr, loc);
+
+  // Instantiate A1, A2 (same fields, distinct identity), and B referencing A1.
+  auto a1 = evaluator.instantiate(StringAttr::get(&context, "Domain"),
+                                  {makeStr("A"), emptyOpt});
+  ASSERT_TRUE(succeeded(a1));
+  auto a2 = evaluator.instantiate(StringAttr::get(&context, "Domain"),
+                                  {makeStr("A"), emptyOpt});
+  ASSERT_TRUE(succeeded(a2));
+  auto b = evaluator.instantiate(
+      StringAttr::get(&context, "Domain"),
+      {makeStr("B"),
+       std::make_shared<evaluator::OptionValue>(optAnyType, *a1, loc)});
+  ASSERT_TRUE(succeeded(b));
+
+  // B's source_out must preserve the exact ObjectValue identity of A1.
+  auto *bSrcOpt =
+      cast<evaluator::OptionValue>(getField(*b, "source_out").get());
+  ASSERT_TRUE(bSrcOpt->hasValue());
+  EXPECT_EQ(bSrcOpt->getValue().get(), a1->get());
+
+  // Passing (A1, B) must fold prop_eq to true and preserve output identity.
+  auto sameRes =
+      evaluator.instantiate(StringAttr::get(&context, "Check"), {*a1, *b});
+  ASSERT_TRUE(succeeded(sameRes));
+  EXPECT_EQ(1ul, getBuiltinInteger(getField(*sameRes, "same_source")));
+  EXPECT_EQ(getField(*sameRes, "a_out").get(), a1->get());
+  EXPECT_EQ(getField(*sameRes, "b_out").get(), b->get());
+
+  // Passing (A2, B) must fold prop_eq to false even though A1 and A2 have the
+  // same fields.
+  auto diffRes =
+      evaluator.instantiate(StringAttr::get(&context, "Check"), {*a2, *b});
+  ASSERT_TRUE(succeeded(diffRes));
+  EXPECT_EQ(0ul, getBuiltinInteger(getField(*diffRes, "same_source")));
+}
+
 } // namespace

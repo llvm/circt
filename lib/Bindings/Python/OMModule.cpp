@@ -15,6 +15,8 @@
 #include "mlir/Bindings/Python/NanobindAdaptors.h"
 #include "mlir/Bindings/Python/NanobindUtils.h"
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/string.h>
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 namespace nb = nanobind;
@@ -46,7 +48,8 @@ struct Option {
   explicit Option(OMEvaluatorValue value) : value(value) {}
 
   static Option getEmpty(MlirType type);
-  static Option getSome(const nb::object &payload, MlirContext ctx);
+  static Option getSome(const nb::object &payload,
+                        std::optional<MlirType> optionType, MlirContext ctx);
 
   MlirType getType() const { return omEvaluatorValueGetType(value); }
   bool hasValue() const { return omEvaluatorOptionHasValue(value); }
@@ -119,6 +122,24 @@ struct Path {
   /// Return a context from an underlying value.
   MlirContext getContext() const { return omEvaluatorValueGetContext(value); }
 
+  /// Return the Location from an underlying value.
+  MlirLocation getLocation() const { return omEvaluatorValueGetLoc(value); }
+
+  /// Return the module name of the Path, or None if empty/deleted.
+  std::optional<std::string> getModule() const {
+    return optionalStringAttr(omEvaluatorPathGetModule(value));
+  }
+
+  /// Return the ref name of the Path, or None if empty/deleted.
+  std::optional<std::string> getRef() const {
+    return optionalStringAttr(omEvaluatorPathGetRef(value));
+  }
+
+  /// Return the field path of the Path, or None if empty/deleted.
+  std::optional<std::string> getField() const {
+    return optionalStringAttr(omEvaluatorPathGetField(value));
+  }
+
   OMEvaluatorValue getValue() const { return value; }
 
   std::string dunderStr() {
@@ -127,6 +148,13 @@ struct Path {
   }
 
 private:
+  static std::optional<std::string> optionalStringAttr(MlirAttribute attr) {
+    if (mlirAttributeIsNull(attr))
+      return std::nullopt;
+    auto ref = mlirStringAttrGetValue(attr);
+    return std::string(ref.data, ref.length);
+  }
+
   // The underlying CAPI value.
   OMEvaluatorValue value;
 };
@@ -442,11 +470,29 @@ Option Option::getEmpty(MlirType type) {
   return Option(omEvaluatorOptionGetEmpty(type));
 }
 
-Option Option::getSome(const nb::object &payload, MlirContext ctx) {
+Option Option::getSome(const nb::object &payload,
+                       std::optional<MlirType> optionType, MlirContext ctx) {
   auto value =
       pythonValueToOMEvaluatorValue(nb::cast<PythonValue>(payload), ctx);
-  auto type = omOptionTypeGet(omEvaluatorValueGetType(value));
-  return Option(omEvaluatorOptionGet(type, value));
+  MlirType valueType = omEvaluatorValueGetType(value);
+  MlirType resolvedType;
+  if (optionType) {
+    if (!omTypeIsAOptionType(*optionType))
+      throw nb::type_error("Expected an OM OptionType");
+    if (!mlirContextEqual(mlirTypeGetContext(*optionType),
+                          omEvaluatorValueGetContext(value)))
+      throw nb::value_error(
+          "Option type and payload must belong to the same MLIR context");
+    MlirType elementType = omOptionTypeGetElementType(*optionType);
+    if (!omTypeIsAAnyType(elementType) &&
+        !mlirTypeEqual(elementType, valueType))
+      throw nb::type_error(
+          "Option payload type does not match OptionType element type");
+    resolvedType = *optionType;
+  } else {
+    resolvedType = omOptionTypeGet(valueType);
+  }
+  return Option(omEvaluatorOptionGet(resolvedType, value));
 }
 
 /// Populate the OM Python module.
@@ -466,7 +512,7 @@ void circt::python::populateDialectOMSubmodule(nb::module_ &m) {
       .def(nb::init<Option>(), nb::arg("option"))
       .def_static("empty", &Option::getEmpty, nb::arg("type"))
       .def_static("some", &Option::getSome, nb::arg("value").none(),
-                  nb::arg("context") = nb::none())
+                  nb::arg("type") = nb::none(), nb::arg("context") = nb::none())
       .def_prop_ro("type", &Option::getType)
       .def_prop_ro("has_value", &Option::hasValue)
       .def_prop_ro("value", &Option::getPayload);
@@ -486,6 +532,10 @@ void circt::python::populateDialectOMSubmodule(nb::module_ &m) {
   // Add the Path class definition.
   nb::class_<Path>(m, "Path")
       .def(nb::init<Path>(), nb::arg("path"))
+      .def_prop_ro("loc", &Path::getLocation, "The Location of the Path")
+      .def_prop_ro("module", &Path::getModule, "The module name of the Path")
+      .def_prop_ro("ref", &Path::getRef, "The ref name of the Path")
+      .def_prop_ro("field", &Path::getField, "The field path of the Path")
       .def("__str__", &Path::dunderStr);
 
   // Add the Unknown sentinel class definition.

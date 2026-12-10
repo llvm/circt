@@ -1,5 +1,5 @@
 # REQUIRES: bindings_python
-# RUN: %PYTHON% %s | FileCheck %s
+# RUN: %PYTHON% -u %s 2>&1 | FileCheck %s
 
 import circt
 from circt.dialects import om
@@ -188,9 +188,17 @@ path = om.BasePath.get_empty(evaluator.module.context)
 obj = evaluator.instantiate("Paths", path)
 print(obj.path)
 # CHECK: OMReferenceTarget:~Foo|Foo/bar:Bar/baz:Baz>w
+assert obj.path.module == "Baz"
+assert obj.path.ref == "w"
+assert obj.path.field == ""
+assert obj.path.loc is not None
 
 print(obj.deleted)
 # CHECK: OMDeleted
+assert obj.deleted.module is None
+assert obj.deleted.ref is None
+assert obj.deleted.field is None
+assert obj.deleted.loc is not None
 
 paths_class = [
     cls for cls in module.body
@@ -469,3 +477,61 @@ with Context() as ctx:
   except TypeError as e:
     # CHECK: None is not an OM value; use om.Option.empty(option_type)
     print(e)
+
+# Test Option.some with explicit OptionType<!om.any>, object identity across
+# separate instantiate() calls, and custom Evaluator diagnostic_handler.
+
+with Context() as ctx:
+  circt.register_dialects(ctx)
+  module = Module.parse("""
+  module {
+    om.class @Domain(%name: !om.string, %source: !om.option<!om.any>) -> (
+        name_out: !om.string, source_out: !om.option<!om.any>) {
+      om.class.fields %name, %source : !om.string, !om.option<!om.any>
+    }
+    om.class @Check(%a: !om.class.type<@Domain>, %b: !om.class.type<@Domain>) -> (
+        a_out: !om.class.type<@Domain>, same: i1) {
+      %a_any = om.any_cast %a : (!om.class.type<@Domain>) -> !om.any
+      %b_any = om.any_cast %b : (!om.class.type<@Domain>) -> !om.any
+      %src_opt = om.object.field %b["source_out"] : (!om.class.type<@Domain>) -> !om.option<!om.any>
+      %src = om.option_get_or_else %src_opt, %b_any : !om.option<!om.any>
+      %same = om.prop.eq %src, %a_any : !om.any
+      om.class.fields %a, %same : !om.class.type<@Domain>, i1
+    }
+  }
+  """)
+
+  captured = []
+  evaluator = om.Evaluator(
+      module, diagnostic_handler=lambda d: captured.append(d.message) or True)
+  opt_any = om.OptionType.get(Type.parse("!om.any"))
+  opt_str = om.OptionType.get(Type.parse("!om.string"))
+
+  a1 = evaluator.instantiate("Domain", "A", om.Option.empty(opt_any))
+  a2 = evaluator.instantiate("Domain", "A", om.Option.empty(opt_any))
+  b = evaluator.instantiate("Domain", "B", om.Option.some(a1, opt_any))
+
+  assert b.source_out.type == opt_any
+  assert b.source_out.has_value
+  assert b.source_out.value == a1
+  assert b.source_out.value != a2
+
+  same_res = evaluator.instantiate("Check", a1, b)
+  assert same_res.same is True
+  assert same_res.a_out == a1
+
+  diff_res = evaluator.instantiate("Check", a2, b)
+  assert diff_res.same is False
+
+  try:
+    om.Option.some(a1, opt_str)
+    assert False, "mismatched option element type was accepted"
+  except TypeError as e:
+    # CHECK: Option payload type does not match OptionType element type
+    print(e)
+
+  try:
+    evaluator.instantiate("NoSuchClass")
+    assert False, "unknown class should fail"
+  except ValueError:
+    assert any("unknown class name" in msg for msg in captured)

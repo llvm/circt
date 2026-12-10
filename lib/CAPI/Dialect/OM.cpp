@@ -340,6 +340,21 @@ MlirAttribute omEvaluatorPathGetAsString(OMEvaluatorValue evaluatorValue) {
   return wrap((Attribute)path->getAsString());
 }
 
+MlirAttribute omEvaluatorPathGetModule(OMEvaluatorValue evaluatorValue) {
+  const auto *path = cast<evaluator::PathValue>(unwrap(evaluatorValue).get());
+  return wrap((Attribute)path->getModule());
+}
+
+MlirAttribute omEvaluatorPathGetRef(OMEvaluatorValue evaluatorValue) {
+  const auto *path = cast<evaluator::PathValue>(unwrap(evaluatorValue).get());
+  return wrap((Attribute)path->getRef());
+}
+
+MlirAttribute omEvaluatorPathGetField(OMEvaluatorValue evaluatorValue) {
+  const auto *path = cast<evaluator::PathValue>(unwrap(evaluatorValue).get());
+  return wrap((Attribute)path->getField());
+}
+
 /// Query if the EvaluatorValue is an Unknown value.
 bool omEvaluatorValueIsUnknown(OMEvaluatorValue evaluatorValue) {
   return unwrap(evaluatorValue)->isUnknown();

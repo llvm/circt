@@ -231,6 +231,18 @@ omEvaluatorValueIsAPath(OMEvaluatorValue evaluatorValue);
 MLIR_CAPI_EXPORTED MlirAttribute
 omEvaluatorPathGetAsString(OMEvaluatorValue evaluatorValue);
 
+/// Get the module StringAttr of a Path, or null if the path is empty.
+MLIR_CAPI_EXPORTED MlirAttribute
+omEvaluatorPathGetModule(OMEvaluatorValue evaluatorValue);
+
+/// Get the ref StringAttr of a Path, or null if the path is empty.
+MLIR_CAPI_EXPORTED MlirAttribute
+omEvaluatorPathGetRef(OMEvaluatorValue evaluatorValue);
+
+/// Get the field StringAttr of a Path, or null if the path is empty.
+MLIR_CAPI_EXPORTED MlirAttribute
+omEvaluatorPathGetField(OMEvaluatorValue evaluatorValue);
+
 /// Query if the EvaluatorValue is Unknown.
 MLIR_CAPI_EXPORTED bool
 omEvaluatorValueIsUnknown(OMEvaluatorValue evaluatorValue);

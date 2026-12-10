@@ -11,9 +11,8 @@ from ..ir import Attribute, Diagnostic, DiagnosticSeverity, Module, StringAttr, 
 from ..support import attribute_to_var, var_to_attribute
 
 import sys
-import logging
 from dataclasses import fields
-from typing import TYPE_CHECKING, Any, Sequence, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Sequence, TypeVar
 
 if TYPE_CHECKING:
   from _typeshed.stdlib.dataclass import DataclassInstance
@@ -76,11 +75,13 @@ class Option(BaseOption):
   """An OM value that may be empty.
 
   Use ``Option.empty(option_type)`` to create an empty option or
-  ``Option.some(value)`` to create one with a value.
+  ``Option.some(value[, type])`` to create one with a value.
 
-  ``Option.some`` infers the option type from the value. Pass ``context`` to
-  select a context explicitly. If omitted or ``None``, it uses the context
-  active in a ``with Context():`` block.
+  ``Option.some`` infers the option type from the value when ``type`` is
+  omitted, or validates and uses the explicit ``OptionType`` (for example,
+  ``OptionType.get(Type.parse("!om.any"))``). Pass ``context`` to select a
+  context explicitly. If omitted or ``None``, it uses ``type.context`` when
+  ``type`` is provided, or the context active in a ``with Context():`` block.
 
   Check ``has_value`` before reading ``value``. Reading an empty option's
   value raises ``ValueError``. Use ``Unknown(option_type)`` for an unknown option.
@@ -91,8 +92,12 @@ class Option(BaseOption):
     return Option(BaseOption.empty(option_type))
 
   @staticmethod
-  def some(value: Any, context=None) -> "Option":
-    return Option(BaseOption.some(unwrap_python_object(value), context))
+  def some(value: Any,
+           type: OptionType | None = None,
+           context=None) -> "Option":
+    if type is not None and context is None:
+      context = type.context
+    return Option(BaseOption.some(unwrap_python_object(value), type, context))
 
   @property
   def value(self):
@@ -143,26 +148,38 @@ class Object(BaseObject):
       yield (name, getattr(self, name))
 
 
+def _stderr_diagnostic_handler(diagnostic: Diagnostic) -> bool:
+  """Write MLIR diagnostics and their notes to stderr."""
+  severity = diagnostic.severity.name.lower()
+  print(f"{diagnostic.location}: {severity}: {diagnostic.message}",
+        file=sys.stderr)
+  for note in diagnostic.notes:
+    print(f"{note.location}: note: {note.message}", file=sys.stderr)
+  sys.stderr.flush()
+  return True
+
+
 # Define the Evaluator class by inheriting from the base implementation in C++.
 class Evaluator(BaseEvaluator):
 
-  def __init__(self, mod: Module) -> None:
-    """Instantiate an Evaluator with a Module."""
+  def __init__(
+      self,
+      mod: Module,
+      diagnostic_handler: Callable[[Diagnostic], bool] |
+      None = _stderr_diagnostic_handler,
+  ) -> None:
+    """Instantiate an Evaluator with a Module.
+
+    By default, diagnostics (including notes) are written to ``sys.stderr``.
+    Pass a callable ``diagnostic_handler`` to customize handling, or pass
+    ``None`` to leave ``mod.context``'s existing diagnostic handlers untouched.
+    """
 
     # Call the base constructor.
     super().__init__(mod)
 
-    # Set up logging for diagnostics.
-    logging.basicConfig(
-        format="[%(asctime)s] %(name)s (%(levelname)s) %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-        level=logging.INFO,
-        stream=sys.stdout,
-    )
-    self._logger = logging.getLogger("Evaluator")
-
-    # Attach our Diagnostic handler.
-    mod.context.attach_diagnostic_handler(self._handle_diagnostic)
+    if diagnostic_handler is not None:
+      mod.context.attach_diagnostic_handler(diagnostic_handler)
 
   def instantiate(self, cls: str, *args: Any) -> Object:
     """Instantiate an Object with a class name and actual parameters."""
@@ -182,24 +199,3 @@ class Evaluator(BaseEvaluator):
 
     # Return the Object, wrapping the base implementation.
     return Object(obj)
-
-  def _handle_diagnostic(self, diagnostic: Diagnostic) -> bool:
-    """Handle MLIR Diagnostics by logging them."""
-
-    # Log the diagnostic message at the appropriate level.
-    if diagnostic.severity == DiagnosticSeverity.ERROR:
-      self._logger.error(diagnostic.message)
-    elif diagnostic.severity == DiagnosticSeverity.WARNING:
-      self._logger.warning(diagnostic.message)
-    else:
-      self._logger.info(diagnostic.message)
-
-    # Log any diagnostic notes at the info level.
-    for note in diagnostic.notes:
-      self._logger.info(str(note))
-
-    # Flush the stdout stream to ensure logs appear when expected.
-    sys.stdout.flush()
-
-    # Return True, indicating this diagnostic has been fully handled.
-    return True

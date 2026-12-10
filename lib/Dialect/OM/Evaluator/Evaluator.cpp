@@ -87,6 +87,8 @@ LogicalResult verifyActualParameters(ClassLike classLike,
   return success();
 }
 
+constexpr StringLiteral kImportedObjectIdAttr = "om.imported_object_id";
+
 /// A helper class that builds the scratch IR for evaluating an object. This is
 /// used to convert from the evaluator's API (which uses opaque pointers to
 /// evaluator values) into actual MLIR IR.
@@ -95,6 +97,7 @@ public:
   struct InstantiationInfo {
     StringAttr className;
     SmallVector<EvaluatorValuePtr> actualParams;
+    SmallVector<EvaluatorValuePtr> importedObjects;
   };
 
   ScratchIRBuilder(ModuleOp module, SymbolTable &symbolTable,
@@ -139,6 +142,7 @@ private:
 
   SmallVector<Attribute> wrapperArgNames;
   SmallVector<EvaluatorValuePtr> wrapperActualParams;
+  SmallVector<EvaluatorValuePtr> importedObjects;
 };
 
 FailureOr<ScratchIRBuilder::InstantiationInfo>
@@ -197,7 +201,8 @@ ScratchIRBuilder::run(ArrayRef<EvaluatorValuePtr> actualParams) {
   if (skipGlobalVerifier && failed(verify(wrapperClass)))
     return failure();
 
-  return InstantiationInfo{wrapperName, std::move(wrapperActualParams)};
+  return InstantiationInfo{wrapperName, std::move(wrapperActualParams),
+                           std::move(importedObjects)};
 }
 
 ClassOp ScratchIRBuilder::createWrapperClass(ClassLike rootClass) {
@@ -227,13 +232,31 @@ ScratchIRBuilder::materializeInput(const EvaluatorValuePtr &value, Location loc,
     return emitError(loc, "cannot import OM evaluator value without an "
                           "expected type");
 
-  // Keep any-typed values opaque at the wrapper boundary.
-  if (isa<AnyType>(expectedType))
-    return createWrapperArgument(value, loc, expectedType);
-
   auto key = std::make_pair(value.get(), expectedType);
   if (auto it = importedValues.find(key); it != importedValues.end())
     return it->second;
+
+  // Materialize concrete object values even when passed through `!om.any` so
+  // object identity (e.g. `om.prop.eq` and output aliasing) is preserved. Keep
+  // other any-typed values opaque at the wrapper boundary.
+  if (isa<AnyType>(expectedType)) {
+    if (auto *objectValue = dyn_cast<evaluator::ObjectValue>(value.get());
+        objectValue && !value->isUnknown()) {
+      auto materialized =
+          materializeInput(value, loc, objectValue->getObjectType());
+      if (failed(materialized))
+        return failure();
+      OpBuilder builder(wrapperClass.getFieldsOp());
+      auto result = AnyCastOp::create(builder, loc, expectedType, *materialized)
+                        .getResult();
+      importedValues[key] = result;
+      return result;
+    }
+    auto result = createWrapperArgument(value, loc, expectedType);
+    if (succeeded(result))
+      importedValues[key] = *result;
+    return result;
+  }
 
   if (value->isUnknown()) {
     OpBuilder builder(wrapperClass.getFieldsOp());
@@ -365,6 +388,10 @@ ScratchIRBuilder::materializeObjectInput(evaluator::ObjectValue *objectValue,
   OpBuilder builder(wrapperClass.getFieldsOp());
   auto result =
       ElaboratedObjectOp::create(builder, loc, classLike, fieldValues);
+  auto objectId = importedObjects.size();
+  importedObjects.push_back(objectValue->shared_from_this());
+  result->setAttr(kImportedObjectIdAttr,
+                  builder.getI64IntegerAttr(static_cast<int64_t>(objectId)));
   return result.getResult();
 }
 
@@ -632,6 +659,21 @@ circt::om::Evaluator::instantiate(
   auto transformedInstantiation = scratchBuilder.run(actualParams);
   if (failed(transformedInstantiation))
     return failure();
+
+  // Preserve identity of input objects across `instantiate` calls by binding
+  // surviving imported `ElaboratedObjectOp`s back to their original
+  // `ObjectValue` instances.
+  auto wrapperClass =
+      symbolTable.lookup<ClassOp>(transformedInstantiation->className);
+  auto idAttrName =
+      StringAttr::get(getModule().getContext(), kImportedObjectIdAttr);
+  for (auto elabOp : wrapperClass.getOps<ElaboratedObjectOp>()) {
+    if (auto idAttr = elabOp->getAttrOfType<mlir::IntegerAttr>(idAttrName)) {
+      elabOp->removeAttr(idAttrName);
+      objects[elabOp.getResult()] =
+          transformedInstantiation->importedObjects[idAttr.getInt()];
+    }
+  }
 
   auto wrapper = instantiateImpl(transformedInstantiation->className,
                                  transformedInstantiation->actualParams);
