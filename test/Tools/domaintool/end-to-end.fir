@@ -1,12 +1,13 @@
 ; RUN: firtool %s --domain-mode=check --strip-domain=false --output-final-mlir=%t.mlir -o /dev/null
-; RUN: domaintool %t.mlir --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,A,synchronous --assign 0 --assign 1 | FileCheck %s
-; RUN: not domaintool %t.mlir --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,A,rational --assign 0 --assign 1 2>&1 | FileCheck %s --check-prefix=ERROR
+; RUN: domaintool %t.mlir --module Foo --domain 'ClockDomain,A,Option(),synchronous' --domain 'ClockDomain,B,Option(Ref(0)),synchronous' --assign 0 --assign 1 | FileCheck %s
+; The negative run makes B refer to a different A with the same fields.
+; RUN: not domaintool %t.mlir --module Foo --domain 'ClockDomain,A,Option(),synchronous' --domain 'ClockDomain,A,Option(),synchronous' --domain 'ClockDomain,B,Option(Ref(1)),synchronous' --assign 0 --assign 2 2>&1 | FileCheck %s --check-prefix=ERROR
 
 FIRRTL version 7.0.0
 circuit Foo:
   domain ClockDomain:
     name: String
-    source: String
+    source: Option<AnyRef>
     relationship: String
 
   public module Foo:
@@ -16,9 +17,10 @@ circuit Foo:
     input b: UInt<1> domains [B]
 
     wire w: Domain of ClockDomain
-    propassert prop_eq(w.source, A.name), "B must refer to A"
-    propassert prop_eq(w.relationship, String("synchronous")), "B must be synchronous with A"
-    domain_define w = B
+    wire ref: AnyRef
+    propassign ref, w
+    propassert prop_eq(option_get_or_else(B.source, B), ref), "B must refer to A"
+    domain_define w = A
 
 ; CHECK:      {
 ; CHECK-NEXT:   "clocks": [
@@ -59,4 +61,4 @@ circuit Foo:
 ; CHECK-NEXT: }
 ; CHECK-NOT: {{.}}
 
-; ERROR: error: OM property assertion failed: B must be synchronous with A
+; ERROR: error: OM property assertion failed: B must refer to A

@@ -105,3 +105,40 @@ om.class @TwoClocks_Class(
 // RUN: not domaintool --module OneClock --domain ClockDomain,A,10 --assign 5 %s 2>&1 | FileCheck %s --check-prefix=OUT_OF_RANGE
 
 // OUT_OF_RANGE: unable to assign domain '5' because it is larger than the number of domains provided, '1'
+
+// -----
+
+// A domain must provide an argument for each non-base-path parameter.
+// RUN: not domaintool --module OneClock --domain ClockDomain,A %s 2>&1 | FileCheck %s --check-prefix=ARITY
+// ARITY: error: domain 'ClockDomain,A' has 1 argument(s), but class 'ClockDomain' has 3 parameter(s) including the base path
+
+// -----
+
+// A source cannot refer to the domain being declared, and must use Ref(...).
+// RUN: not domaintool --module OneClock --domain 'Derived,Option(Ref(0))' %s 2>&1 | FileCheck %s --check-prefix=INVALID_SOURCE
+// INVALID_SOURCE: error: invalid domain reference 'Ref(0)': expected 'Ref(<index>)' for a prior --domain
+// RUN: not domaintool --module OneClock --domain ClockDomain,A,10 --domain 'Derived,Option(0)' --assign 0 %s 2>&1 | FileCheck %s --check-prefix=MISSING_REF
+// MISSING_REF: error: invalid domain reference '0': expected 'Ref(<index>)' for a prior --domain
+// RUN: not domaintool --module OneClock --domain Derived,0 %s 2>&1 | FileCheck %s --check-prefix=INVALID_OPTION
+// INVALID_OPTION: error: invalid option argument '0': expected 'Option()' or 'Option(<value>)'
+om.class @Derived(%basepath: !om.frozenbasepath, %source: !om.option<!om.any>) {
+  om.class.fields
+}
+
+// -----
+
+// An integer parameter requires a base-10 integer argument.
+// RUN: not domaintool --module OneClock --domain ClockDomain,A,foo %s 2>&1 | FileCheck %s --check-prefix=INVALID_INT
+// INVALID_INT: error: invalid integer argument 'foo'
+
+// -----
+
+// Assertions in unassigned domains are still checked.
+// RUN: not domaintool --module OneClock --domain ClockDomain,A,10 --domain Failing --assign 0 %s 2>&1 | FileCheck %s --check-prefix=UNASSIGNED_ASSERT
+// UNASSIGNED_ASSERT: error: OM property assertion failed: Failing domain
+om.class @Failing(%basepath: !om.frozenbasepath) {
+  %false = om.constant false
+  %msg = om.constant "Failing domain" : !om.string
+  om.property_assert %false, %msg : i1
+  om.class.fields
+}

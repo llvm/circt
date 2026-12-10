@@ -1,20 +1,20 @@
-// RUN: domaintool --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,B,synchronous --assign 0 --assign 1 %s | FileCheck %s --check-prefixes=CHECK,DEFAULT
-// RUN: domaintool --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,B,synchronous --assign 0 --assign 1 --sifive-clock-domain-async=A %s | FileCheck %s --check-prefixes=CHECK,ASYNC
-// RUN: domaintool --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,B,synchronous --assign 0 --assign 1 --sifive-clock-domain-static=A %s | FileCheck %s --check-prefixes=CHECK,STATIC
-// RUN: domaintool --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,A,synchronous --assign 0 --assign 1 %s | FileCheck %s --check-prefixes=CHECK,SYNC
-// RUN: domaintool --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,A,rational --assign 0 --assign 1 %s | FileCheck %s --check-prefixes=CHECK,RATIONAL
+// RUN: domaintool --module Foo --domain 'ClockDomain,A,Option(),synchronous' --domain 'ClockDomain,B,Option(),synchronous' --assign 0 --assign 1 %s | FileCheck %s --check-prefixes=CHECK,DEFAULT
+// RUN: domaintool --module Foo --domain 'ClockDomain,A,Option(),synchronous' --domain 'ClockDomain,B,Option(),synchronous' --assign 0 --assign 1 --sifive-clock-domain-async=A %s | FileCheck %s --check-prefixes=CHECK,ASYNC
+// RUN: domaintool --module Foo --domain 'ClockDomain,A,Option(),synchronous' --domain 'ClockDomain,B,Option(),synchronous' --assign 0 --assign 1 --sifive-clock-domain-static=A %s | FileCheck %s --check-prefixes=CHECK,STATIC
+// RUN: domaintool --module Foo --domain 'ClockDomain,A,Option(),synchronous' --domain 'ClockDomain,B,Option(Ref(0)),synchronous' --assign 0 --assign 1 %s | FileCheck %s --check-prefixes=CHECK,SYNC
+// RUN: domaintool --module Foo --domain 'ClockDomain,A,Option(),synchronous' --domain 'ClockDomain,B,Option(Ref(0)),rational' --assign 0 --assign 1 %s | FileCheck %s --check-prefixes=CHECK,RATIONAL
 
 om.class @ClockDomain(
   %basepath: !om.frozenbasepath,
   %name_in: !om.string,
-  %source_in: !om.string,
+  %source_in: !om.option<!om.any>,
   %relationship_in: !om.string
 )  -> (
   name_out: !om.string,
-  source_out: !om.string,
+  source_out: !om.option<!om.any>,
   relationship_out: !om.string
 ) {
-  om.class.fields %name_in, %source_in, %relationship_in : !om.string, !om.string, !om.string
+  om.class.fields %name_in, %source_in, %relationship_in : !om.string, !om.option<!om.any>, !om.string
 }
 
 om.class @ClockDomain_out(
