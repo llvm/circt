@@ -285,7 +285,8 @@ def SOPBalancing : CutRewriterPassBase<"synth-sop-balancing", "hw::HWModuleOp"> 
   let options =
       baseOptions#[Option<"maxCutInputSize", "max-cut-input-size", "unsigned",
                           /*default=*/"6", "Maximum number of inputs per cut">];
-  let dependentDialects = ["synth::SynthDialect", "comb::CombDialect"];
+  let dependentDialects = ["synth::SynthDialect", "comb::CombDialect",
+                           "hw::HWDialect"];
 }
 
 def FunctionalReduction : Pass<"synth-functional-reduction", "hw::HWModuleOp"> {
