@@ -256,11 +256,9 @@ public:
       }
 
       // Add to async ports if the name matches a provided option.
-      bool isAsync =
-          llvm::any_of(options::sifiveClockDomainAsync,
-                       [&](const auto &asyncName) {
-            return asyncName == name.getValue();
-          });
+      bool isAsync = llvm::any_of(
+          options::sifiveClockDomainAsync,
+          [&](const auto &asyncName) { return asyncName == name.getValue(); });
       if (isAsync) {
         for (auto &association : associations) {
           if (auto ref = getAssociationRef(association.get()))
@@ -272,11 +270,10 @@ public:
       }
 
       // Add to static ports if the name matches a provided option.
-      bool isStatic =
-          llvm::any_of(options::sifiveClockDomainStatic,
-                       [&](const auto &staticName) {
-            return staticName == name.getValue();
-          });
+      bool isStatic = llvm::any_of(options::sifiveClockDomainStatic,
+                                   [&](const auto &staticName) {
+                                     return staticName == name.getValue();
+                                   });
       if (isStatic) {
         for (auto &association : associations) {
           if (auto ref = getAssociationRef(association.get()))
