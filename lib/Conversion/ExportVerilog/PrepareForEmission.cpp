@@ -30,6 +30,7 @@
 #include "mlir/Interfaces/CallInterfaces.h"
 #include "mlir/Pass/Pass.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/CommandLine.h"
@@ -317,6 +318,50 @@ static void lowerUsersToTemporaryWire(Operation &op,
     createWireForResult(result, StringAttr());
 }
 
+// Give each procedural block a single clone of a string op shared by all of its
+// users, spilling it to a temporary variable if it has multiple uses. Returns
+// false if users that need a copy each remain (e.g. a variable initialiser).
+static bool lowerStringPerProceduralBlock(
+    Operation *op, function_ref<Operation *(Operation *)> skipToWireBefore,
+    function_ref<void(Operation *)> handleOperands) {
+  // A module-level string user pulls the op into its procedural block once it
+  // is moved itself, so leave the op alone until then.
+  if (llvm::any_of(op->getUsers(), [](Operation *user) {
+        return isa<sv::SFormatFOp, sv::ConcatStrOp>(user) &&
+               !user->getParentOp()->hasTrait<ProceduralRegion>();
+      }))
+    return true;
+
+  llvm::MapVector<Block *, Operation *> clones;
+  for (OpOperand &use : llvm::make_early_inc_range(op->getUses())) {
+    Operation *user = skipToWireBefore(use.getOwner());
+    Block *block = user->getBlock();
+    if (!block->getParentOp()->hasTrait<ProceduralRegion>())
+      continue;
+
+    // Keep the clone before the earliest user so it dominates all of them.
+    Operation *&clone = clones[block];
+    if (!clone)
+      clone = OpBuilder(user).clone(*op);
+    else if (user->isBeforeInBlock(clone))
+      clone->moveBefore(user);
+    use.set(clone->getResult(0));
+  }
+
+  // Erase the op before handling its operands, so they only see the clones as
+  // users.
+  bool allUsesShared = op->use_empty();
+  if (allUsesShared)
+    op->erase();
+
+  for (Operation *clone : llvm::make_second_range(clones)) {
+    handleOperands(clone);
+    if (!clone->hasOneUse())
+      lowerUsersToTemporaryWire(*clone);
+  }
+  return allUsesShared;
+}
+
 // Given a side effect free "always inline" operation, make sure that it
 // exists in the same block as its users and that it has one use for each one.
 static void lowerAlwaysInlineOperation(Operation *op,
@@ -352,6 +397,11 @@ static void lowerAlwaysInlineOperation(Operation *op,
       return wireOp;
     return user;
   };
+
+  if (isa<sv::SFormatFOp, sv::ConcatStrOp>(op) &&
+      lowerStringPerProceduralBlock(op, skipToWireImmediatelyBefore,
+                                    recursivelyHandleOperands))
+    return;
 
   // If this operation has multiple uses, duplicate it into N-1 of them in
   // turn.
