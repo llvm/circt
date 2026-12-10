@@ -180,7 +180,7 @@ raw_ostream &circt::hw::operator<<(raw_ostream &printer, PortInfo port) {
 
 std::optional<hw::StructuralName> hw::inferStructuralNameFromOperands(
     StringRef mnemonic, ValueRange operands, bool commutative,
-    function_ref<StringRef(Value)> getOperandName) {
+    function_ref<StringRef(Value)> getOperandName, bool variadic) {
   if (operands.empty() || operands.size() > 3)
     return std::nullopt;
   SmallVector<StringRef, 3> names;
@@ -199,6 +199,10 @@ std::optional<hw::StructuralName> hw::inferStructuralNameFromOperands(
       return std::tie(lhsIsConstant, lhs) < std::tie(rhsIsConstant, rhs);
     });
   StructuralName result{mnemonic, mnemonic.str()};
+  // The operand count after the mnemonic of a variadic operation makes the
+  // name read unambiguously: "or3_a_b_c" is one or of three operands.
+  if (variadic)
+    result.name += std::to_string(names.size());
   for (auto name : names) {
     result.name += '_';
     result.name += name;
