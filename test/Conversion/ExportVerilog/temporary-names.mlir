@@ -73,19 +73,19 @@ hw.module @Constants(in %x: i4, out o1: i4, out o2: i8) {
 hw.module @ArrayGet(in %v: !hw.array<4xi1>, in %i: i2, in %d: i1, in %a_long_array_name: !hw.array<4xi1>) {
   %c1_i2 = hw.constant 1 : i2
   %r = sv.reg : !hw.inout<i1>
-  // CHECK: wire _v_at_i = v[i];
-  // CHECK-NEXT: always @(posedge _v_at_i)
+  // CHECK: wire _at_v_i = v[i];
+  // CHECK-NEXT: always @(posedge _at_v_i)
   %get = hw.array_get %v[%i] : !hw.array<4xi1>, i2
   sv.always posedge %get {
     sv.passign %r, %d : i1
   }
-  // CHECK: wire _v_at_1 = v[2'h1];
-  // CHECK-NEXT: always @(posedge _v_at_1)
+  // CHECK: wire _at_v_1 = v[2'h1];
+  // CHECK-NEXT: always @(posedge _at_v_1)
   %get1 = hw.array_get %v[%c1_i2] : !hw.array<4xi1>, i2
   sv.always posedge %get1 {
     sv.passign %r, %d : i1
   }
-  // DEFAULT: wire _a_long_array_name_at_i = a_long_array_name[i];
+  // DEFAULT: wire _at_a_long_array_name_i = a_long_array_name[i];
   // SHORT: wire _at = a_long_array_name[i];
   %get2 = hw.array_get %a_long_array_name[%i] : !hw.array<4xi1>, i2
   sv.always posedge %get2 {
