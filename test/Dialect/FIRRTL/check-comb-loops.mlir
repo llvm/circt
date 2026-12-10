@@ -679,6 +679,20 @@ firrtl.circuit "RefDefineAndCastWidths" {
 
 // -----
 
+// An object can refer to itself through a property wire. Creating its identity
+// does not require evaluating the wire, so this is not a combinational loop.
+firrtl.circuit "ObjectReferenceCycle" {
+  firrtl.extclass @Link(in peer: !firrtl.anyref)
+  firrtl.module @ObjectReferenceCycle() {
+    %wire = firrtl.wire : !firrtl.anyref
+    %obj = firrtl.object.create(%wire) : (!firrtl.anyref) -> !firrtl.class<@Link(in peer: !firrtl.anyref)>
+    %ref = firrtl.object.anyref_cast %obj : !firrtl.class<@Link(in peer: !firrtl.anyref)>
+    firrtl.propassign %wire, %ref : !firrtl.anyref
+  }
+}
+
+// -----
+
 firrtl.circuit "Properties"   {
   firrtl.module @Child(in %in: !firrtl.string, out %out: !firrtl.string) {
     firrtl.propassign %out, %in : !firrtl.string

@@ -130,6 +130,11 @@ public:
           .Case<InstanceOp>([&](auto inst) { handleInstanceOp(inst); })
           .Case<InstanceChoiceOp>(
               [&](auto inst) { handleInstanceChoiceOp(inst); })
+          .Case<ObjectCreateOp>([](auto) {
+            // An object's identity does not depend on evaluating its inputs.
+            // References between objects may form cycles without creating a
+            // combinational loop.
+          })
           .Case<SubindexOp>([&](SubindexOp sub) {
             recordValueRefersToFieldRef(
                 sub.getInput(),
