@@ -115,7 +115,7 @@ static bool isSelfWrite(Value dst, Value src) {
           return false;
         return isSelfWrite(toGet.getInput(), get.getInput());
       })
-      .Case<sv::ReadOp>([&](auto read) { return dst == read.getInput(); })
+      .Case([&](sv::ReadOp read) { return dst == read.getInput(); })
       .Default([&](auto srcOp) { return false; });
 }
 
