@@ -65,8 +65,7 @@ struct ConvertComponentOp : public OpConversionPattern<ComponentOp> {
             case calyx::Direction::Output:
               auto wire = sv::WireOp::create(b, component.getLoc(),
                                              sv::NetType::get(type), name);
-              auto wireRead =
-                  sv::ReadInOutOp::create(b, component.getLoc(), wire);
+              auto wireRead = sv::ReadOp::create(b, component.getLoc(), wire);
               argValues.push_back(wireRead);
               ports.setOutput(name, wireRead);
               break;
@@ -151,7 +150,7 @@ struct ConvertAssignOp : public OpConversionPattern<calyx::AssignOp> {
     // converter. This means assigns to ComponentOp outputs will try to assign
     // to a read from a wire, so we need to map to the wire.
     Value dest = adaptor.getDest();
-    if (auto readInOut = dyn_cast<ReadInOutOp>(dest.getDefiningOp()))
+    if (auto readInOut = dyn_cast<ReadOp>(dest.getDefiningOp()))
       dest = readInOut.getInput();
 
     rewriter.replaceOpWithNewOp<sv::AssignOp>(assign, dest, src);
@@ -410,19 +409,19 @@ private:
     wires.push_back(done);
   }
 
-  ReadInOutOp wireIn(Value source, StringRef instanceName, StringRef portName,
-                     ImplicitLocOpBuilder &b) const {
+  ReadOp wireIn(Value source, StringRef instanceName, StringRef portName,
+                ImplicitLocOpBuilder &b) const {
     auto wire = sv::WireOp::create(b, sv::NetType::get(source.getType()),
                                    createName(instanceName, portName));
-    return ReadInOutOp::create(b, wire);
+    return ReadOp::create(b, wire);
   }
 
-  ReadInOutOp wireOut(Value source, StringRef instanceName, StringRef portName,
-                      ImplicitLocOpBuilder &b) const {
+  ReadOp wireOut(Value source, StringRef instanceName, StringRef portName,
+                 ImplicitLocOpBuilder &b) const {
     auto wire = sv::WireOp::create(b, sv::NetType::get(source.getType()),
                                    createName(instanceName, portName));
     sv::AssignOp::create(b, wire, source);
-    return ReadInOutOp::create(b, wire);
+    return ReadOp::create(b, wire);
   }
 
   CompRegOp reg(Value source, Value clock, Value reset, const Twine &name,

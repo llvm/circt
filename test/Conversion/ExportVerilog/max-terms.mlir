@@ -33,7 +33,7 @@ hw.module @large_use_in_procedural(in %clock: i1, in %a: i1) {
     // CHECK: always
     // CHECK: [[REG]] = a;
     sv.bpassign %reg, %a : !sv.var<i1>, i1
-    %0 = sv.read_inout %reg : !sv.var<i1>
+    %0 = sv.read %reg : !sv.var<i1>
     %1 = comb.add %0, %0, %0, %0, %0 : i1
     // CHECK: if ([[GEN_0]])
     sv.if %1 {
@@ -69,7 +69,7 @@ hw.module @dont_spill_to_procedural_regions(in %z: i10) {
   // CHECK-NEXT:   `endif
   // CHECK-NEXT: end // initial
   sv.initial {
-    %x = sv.read_inout %r2: !sv.var<i10>
+    %x = sv.read %r2: !sv.var<i10>
     sv.ifdef.procedural @BAR {
       %2 = comb.add %x, %x, %x, %x, %x : i10
       %3 = comb.icmp eq %2, %z: i10

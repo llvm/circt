@@ -580,7 +580,7 @@ LogicalResult ManifestRomLowering::createRomModule(
   Value inputAddresReg = seq::CompRegOp::create(rewriter, loc, slimmedIdx, clk);
   auto readIdx =
       sv::ArrayIndexInOutOp::create(rewriter, loc, manifestReg, inputAddresReg);
-  auto readData = sv::ReadInOutOp::create(rewriter, loc, readIdx);
+  auto readData = sv::ReadOp::create(rewriter, loc, readIdx);
   Value readDataReg = seq::CompRegOp::create(rewriter, loc, readData, clk);
   if (auto *term = romBody->getTerminator())
     rewriter.eraseOp(term);
@@ -656,7 +656,7 @@ LogicalResult CosimManifestLowering::matchAndRewrite(
         auto manifestLogic =
             sv::VarOp::create(rewriter, loc, manifestConstant.getType());
         sv::VarAssignOp::create(rewriter, loc, manifestLogic, manifestConstant);
-        auto manifest = sv::ReadInOutOp::create(rewriter, loc, manifestLogic);
+        auto manifest = sv::ReadOp::create(rewriter, loc, manifestLogic);
 
         // Then instantiate the external module.
         hw::InstanceOp::create(

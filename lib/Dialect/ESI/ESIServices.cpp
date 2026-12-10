@@ -325,7 +325,7 @@ instantiateSystemVerilogMemory(ServiceImplementReqOp implReq,
           b, b.getIntegerType(llvm::Log2_64_Ceil(ramDecl.getDepth())),
           unsignedAddress);
       Value memLoc = sv::ArrayIndexInOutOp::create(b, mem, signlessAddress);
-      auto readData = sv::ReadInOutOp::create(b, memLoc);
+      auto readData = sv::ReadOp::create(b, memLoc);
 
       // Set the data on the response.
       data.setValue(readData);

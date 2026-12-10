@@ -20,7 +20,7 @@ circuit PlusArgTest:
     ; CHECK-NEXT:   [[FOUND_FOO_VAL:%.+]] = sv.system "test$plusargs"([[FORMAT_FOO]]) : (!sv.string) -> i1
     ; CHECK-NEXT:   sv.bpassign [[FOUND_FOO_REG]], [[FOUND_FOO_VAL]] : !sv.var<i1>, i1
     ; CHECK-NEXT: }
-    ; CHECK-NEXT: [[FOUND_FOO:%.+]] = sv.read_inout [[FOUND_FOO_REG]] : !sv.var<i1>
+    ; CHECK-NEXT: [[FOUND_FOO:%.+]] = sv.read [[FOUND_FOO_REG]] : !sv.var<i1>
 
     ; CHECK:      [[BAR_VALUE:%.+]] = sv.wire : !sv.net<i32>
     ; CHECK-NEXT: [[BAR_FOUND:%.+]] = sv.wire : !sv.net<i1>
@@ -36,12 +36,12 @@ circuit PlusArgTest:
     ; CHECK-NEXT:     [[PLUSARG_FOUND:%.+]] = sv.system "value$plusargs"([[FORMAT_BAR]], [[VALUE_REG]]) : (!sv.string, !sv.var<i32>) -> i32
     ; CHECK-NEXT:     sv.bpassign [[FOUND_REG]], [[PLUSARG_FOUND]]
     ; CHECK-NEXT:   }
-    ; CHECK-NEXT:   [[FOUND_READ:%.*]] = sv.read_inout [[FOUND_REG]] : !sv.var<i32>
-    ; CHECK-NEXT:   [[VALUE_READ:%.*]] = sv.read_inout [[VALUE_REG]] : !sv.var<i32>
+    ; CHECK-NEXT:   [[FOUND_READ:%.*]] = sv.read [[FOUND_REG]] : !sv.var<i32>
+    ; CHECK-NEXT:   [[VALUE_READ:%.*]] = sv.read [[VALUE_REG]] : !sv.var<i32>
     ; CHECK-NEXT:   [[FOUND:%.*]] = comb.icmp ceq [[FOUND_READ]], %c1_i32 : i32
     ; CHECK-NEXT:   sv.assign [[BAR_FOUND]], [[FOUND]] : !sv.net<i1>, i1
     ; CHECK-NEXT:   sv.assign [[BAR_VALUE]], [[VALUE_READ]] : !sv.net<i32>, i32
     ; CHECK-NEXT: }
-    ; CHECK-NEXT: [[BAR_FOUND_READ:%.*]] = sv.read_inout [[BAR_FOUND]]
-    ; CHECK-NEXT: [[BAR_VALUE_READ:%.*]] = sv.read_inout [[BAR_VALUE]]
+    ; CHECK-NEXT: [[BAR_FOUND_READ:%.*]] = sv.read [[BAR_FOUND]]
+    ; CHECK-NEXT: [[BAR_VALUE_READ:%.*]] = sv.read [[BAR_VALUE]]
     ; CHECK: [[FOUND_FOO]], [[BAR_FOUND_READ]], [[BAR_VALUE_READ]] : i1, i1, i32

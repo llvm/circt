@@ -154,8 +154,8 @@ hw.module @EmptyAggregates() {
 hw.module @SingleElementAggregates() {
   %foo = sv.wire : !sv.net<i1>
   %bar = sv.wire : !sv.net<i1>
-  %0 = sv.read_inout %foo : !sv.net<i1>
-  %1 = sv.read_inout %bar : !sv.net<i1>
+  %0 = sv.read %foo : !sv.net<i1>
+  %1 = sv.read %bar : !sv.net<i1>
   %2 = dbg.array [%0] : i1
   %3 = dbg.struct {"x": %1} : i1
   dbg.variable "varFoo", %2 : !dbg.array
@@ -248,21 +248,21 @@ hw.module @Expressions(in %a: i1, in %b: i1) {
   // CHECK: "value": {"sig_name":"svWire"}
   // CHECK: "type_name": "logic"
   %svWire = sv.wire : !sv.net<i1>
-  %3 = sv.read_inout %svWire : !sv.net<i1>
+  %3 = sv.read %svWire : !sv.net<i1>
   dbg.variable "readWire", %3 : i1
 
   // CHECK-LABEL: "var_name": "readReg"
   // CHECK: "value": {"sig_name":"svReg"}
   // CHECK: "type_name": "logic"
   %svReg = sv.var : !sv.var<i1>
-  %4 = sv.read_inout %svReg : !sv.var<i1>
+  %4 = sv.read %svReg : !sv.var<i1>
   dbg.variable "readReg", %4 : i1
 
   // CHECK-LABEL: "var_name": "readLogic"
   // CHECK: "value": {"sig_name":"svLogic"}
   // CHECK: "type_name": "logic"
   %svLogic = sv.var : !sv.var<i1>
-  %5 = sv.read_inout %svLogic : !sv.var<i1>
+  %5 = sv.read %svLogic : !sv.var<i1>
   dbg.variable "readLogic", %5 : i1
 
   // CHECK-LABEL: "var_name": "myWire"

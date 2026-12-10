@@ -109,8 +109,8 @@ static bool valueDefinedBeforeOp(Value value, Operation *op) {
 // annotations.
 static Value getMemoryRead(ImplicitLocOpBuilder &b, Value memory, Value addr,
                            bool addMuxPragmas) {
-  auto slot = sv::ReadInOutOp::create(
-      b, sv::ArrayIndexInOutOp::create(b, memory, addr));
+  auto slot =
+      sv::ReadOp::create(b, sv::ArrayIndexInOutOp::create(b, memory, addr));
   // If we don't want to add mux pragmas, just return the read value.
   if (!addMuxPragmas ||
       cast<hw::UnpackedArrayType>(
@@ -127,7 +127,7 @@ static Value getMemoryRead(ImplicitLocOpBuilder &b, Value memory, Value addr,
                                                "synopsys infer_mux_override",
                                                /*emitAsComment=*/true));
 
-  return sv::ReadInOutOp::create(b, valWire);
+  return sv::ReadOp::create(b, valWire);
 }
 
 Value HWMemSimImpl::addPipelineStages(ImplicitLocOpBuilder &b,
@@ -166,7 +166,7 @@ Value HWMemSimImpl::addPipelineStages(ImplicitLocOpBuilder &b,
   b.setInsertionPointToEnd(alwaysOp.getBodyBlock());
   for (unsigned i = 0; i < stages; ++i) {
     if (i > 0)
-      data = sv::ReadInOutOp::create(b, data);
+      data = sv::ReadOp::create(b, data);
     auto emitAssign = [&] { sv::PAssignOp::create(b, regs[i], data); };
     if (gate)
       sv::IfOp::create(b, gate, [&]() { emitAssign(); });
@@ -176,7 +176,7 @@ Value HWMemSimImpl::addPipelineStages(ImplicitLocOpBuilder &b,
     gate = {};
   }
   b.restoreInsertionPoint(savedIP);
-  data = sv::ReadInOutOp::create(b, data);
+  data = sv::ReadOp::create(b, data);
 
   lastPipelineAlwaysOp = alwaysOp;
   return data;
@@ -347,7 +347,7 @@ void HWMemSimImpl::generateMemory(HWModuleOp op, FirMemory mem) {
 
     // wire to store read result
     auto rWire = sv::WireOp::create(b, sv::NetType::get(wdataIn.getType()));
-    Value rdata = sv::ReadInOutOp::create(b, rWire);
+    Value rdata = sv::ReadOp::create(b, rWire);
 
     // Read logic.
     Value rcond = b.createOrFold<comb::AndOp>(
@@ -642,7 +642,7 @@ void HWMemSimImpl::generateMemory(HWModuleOp op, FirMemory mem) {
                       iterValue, 0, llvm::Log2_64_Ceil(mem.depth));
                 auto lhs = sv::ArrayIndexInOutOp::create(b, reg, iterValue);
                 auto rhs = b.createOrFold<comb::ExtractOp>(
-                    sv::ReadInOutOp::create(b, randomMemReg), 0, mem.dataWidth);
+                    sv::ReadOp::create(b, randomMemReg), 0, mem.dataWidth);
                 sv::BPAssignOp::create(b, lhs, rhs);
               });
         });

@@ -103,7 +103,7 @@ hw.module @sinkReadInOut(in %clk: i1) {
   %0 = sv.array_index_inout %myreg[%false]: !sv.var<!hw.array<1xstruct<a: i48, b: i48>>>, i1
   %a = sv.struct_field_inout %0["a"]: !sv.var<!hw.struct<a: i48, b: i48>>
   %b = sv.struct_field_inout %0["b"]: !sv.var<!hw.struct<a: i48, b: i48>>
-  %2 = sv.read_inout %b : !sv.var<i48>
+  %2 = sv.read %b : !sv.var<i48>
   sv.alwaysff(posedge %clk)  {
     sv.passign %a, %2 : !sv.var<i48>, i48
   }
@@ -112,7 +112,7 @@ hw.module @sinkReadInOut(in %clk: i1) {
 // CHECK:  sv.alwaysff(posedge %clk)
 // CHECK:    sv.array_index_inout
 // CHECK:    sv.struct_field_inout
-// CHECK:    sv.read_inout
+// CHECK:    sv.read
 
 // VERILOG:  struct packed {logic [47:0] a; logic [47:0] b; }[0:0] myreg;
 // VERILOG:  always_ff @(posedge clk)
@@ -249,12 +249,12 @@ hw.module @unary_sink_no_duplicate(in %arg0: i4, out result: i4) {
 // CHECK-LABEL: hw.module private @ConnectToAllFields
 hw.module private @ConnectToAllFields(in %clock: i1, in %reset: i1, in %value: i2, in %base: !sv.net<!hw.struct<a: i2>>) {
   %r = sv.var : !sv.var<!hw.struct<a: i2>>
-  %val = sv.read_inout %r : !sv.var<!hw.struct<a: i2>>
+  %val = sv.read %r : !sv.var<!hw.struct<a: i2>>
   sv.always posedge %clock {
     sv.passign %r, %1 : !sv.var<!hw.struct<a: i2>>, !hw.struct<a: i2>
   }
 
-  %0 = sv.read_inout %base : !sv.net<!hw.struct<a: i2>>
+  %0 = sv.read %base : !sv.net<!hw.struct<a: i2>>
   %1 = hw.struct_inject %0["a"], %value : !hw.struct<a: i2>
   // CHECK: sv.always posedge %clock {
   // CHECK:   [[FIELD_A:%.+]] = sv.struct_field_inout %r["a"] : !sv.var<!hw.struct<a: i2>>
@@ -268,7 +268,7 @@ hw.module private @ConnectToAllFields(in %clock: i1, in %reset: i1, in %value: i
 // CHECK-LABEL: hw.module private @ConnectSubfield
 hw.module private @ConnectSubfield(in %clock: i1, in %reset: i1, in %value: i2) {
   %r = sv.var : !sv.var<!hw.struct<a: i2>>
-  %val = sv.read_inout %r : !sv.var<!hw.struct<a: i2>>
+  %val = sv.read %r : !sv.var<!hw.struct<a: i2>>
   sv.always posedge %clock {
     sv.passign %r, %0 : !sv.var<!hw.struct<a: i2>>, !hw.struct<a: i2>
   }
@@ -286,7 +286,7 @@ hw.module private @ConnectSubfield(in %clock: i1, in %reset: i1, in %value: i2) 
 // CHECK-LABEL: hw.module private @ConnectSubfields
 hw.module private @ConnectSubfields(in %clock: i1, in %reset: i1, in %value2: i2, in %value3: i3) {
   %r = sv.var : !sv.var<!hw.struct<a: i2, b: i3>>
-  %val = sv.read_inout %r : !sv.var<!hw.struct<a: i2, b: i3>>
+  %val = sv.read %r : !sv.var<!hw.struct<a: i2, b: i3>>
   sv.always posedge %clock {
     sv.passign %r, %1 : !sv.var<!hw.struct<a: i2, b: i3>>, !hw.struct<a: i2, b: i3>
   }
@@ -309,7 +309,7 @@ hw.module private @ConnectSubfields(in %clock: i1, in %reset: i1, in %value2: i2
 // CHECK-LABEL: hw.module private @ConnectSubfieldOverwrite
 hw.module private @ConnectSubfieldOverwrite(in %clock: i1, in %reset: i1, in %value2: i2, in %value3: i2) {
   %r = sv.var : !sv.var<!hw.struct<a: i2, b: i3>>
-  %val = sv.read_inout %r : !sv.var<!hw.struct<a: i2, b: i3>>
+  %val = sv.read %r : !sv.var<!hw.struct<a: i2, b: i3>>
   sv.always posedge %clock {
     sv.passign %r, %1 : !sv.var<!hw.struct<a: i2, b: i3>>, !hw.struct<a: i2, b: i3>
   }
@@ -328,7 +328,7 @@ hw.module private @ConnectSubfieldOverwrite(in %clock: i1, in %reset: i1, in %va
 // CHECK-LABEL: hw.module private @ConnectNestedSubfield
 hw.module private @ConnectNestedSubfield(in %clock: i1, in %reset: i1, in %value: i2) {
   %r = sv.var : !sv.var<!hw.struct<a: !hw.struct<b: i2>>>
-  %val = sv.read_inout %r : !sv.var<!hw.struct<a: !hw.struct<b: i2>>>
+  %val = sv.read %r : !sv.var<!hw.struct<a: !hw.struct<b: i2>>>
   sv.always posedge %clock {
     sv.passign %r, %2 : !sv.var<!hw.struct<a: !hw.struct<b: i2>>>, !hw.struct<a: !hw.struct<b: i2>>
   }
@@ -352,7 +352,7 @@ hw.module private @ConnectSubindexMid(in %clock: i1, in %reset: i1, in %value: i
   %c0_i2 = hw.constant 0 : i2
   %c-2_i2 = hw.constant -2 : i2
   %r = sv.var : !sv.var<!hw.array<3xi2>>
-  %val = sv.read_inout %r : !sv.var<!hw.array<3xi2>>
+  %val = sv.read %r : !sv.var<!hw.array<3xi2>>
   sv.always posedge %clock {
     sv.passign %r, %3 : !sv.var<!hw.array<3xi2>>, !hw.array<3xi2>
   }
@@ -374,7 +374,7 @@ hw.module private @ConnectSubindexMid(in %clock: i1, in %reset: i1, in %value: i
 hw.module private @ConnectSubindexSingleton(in %clock: i1, in %reset: i1, in %value: i2) {
   %none = hw.constant 0 : i0
   %r = sv.var : !sv.var<!hw.array<1xi2>>
-  %val = sv.read_inout %r : !sv.var<!hw.array<1xi2>>
+  %val = sv.read %r : !sv.var<!hw.array<1xi2>>
   sv.always posedge %clock {
     sv.passign %r, %1 : !sv.var<!hw.array<1xi2>>, !hw.array<1xi2>
   }
@@ -390,7 +390,7 @@ hw.module private @ConnectSubindexLeft(in %clock: i1, in %reset: i1, in %value: 
   %c0_i2 = hw.constant 0 : i2
 
   %r = sv.var : !sv.var<!hw.array<3xi2>>
-  %val = sv.read_inout %r : !sv.var<!hw.array<3xi2>>
+  %val = sv.read %r : !sv.var<!hw.array<3xi2>>
   sv.always posedge %clock {
     sv.passign %r, %2 : !sv.var<!hw.array<3xi2>>, !hw.array<3xi2>
   }
@@ -411,7 +411,7 @@ hw.module private @ConnectSubindexLeft(in %clock: i1, in %reset: i1, in %value: 
 hw.module private @ConnectSubindexRight(in %clock: i1, in %reset: i1, in %value: i2) {
   %c1_i2 = hw.constant 1 : i2
   %r = sv.var : !sv.var<!hw.array<3xi2>>
-  %val = sv.read_inout %r : !sv.var<!hw.array<3xi2>>
+  %val = sv.read %r : !sv.var<!hw.array<3xi2>>
   sv.always posedge %clock {
     sv.passign %r, %2 : !sv.var<!hw.array<3xi2>>, !hw.array<3xi2>
   }
@@ -435,7 +435,7 @@ hw.module private @ConnectSubindices(in %clock: i1, in %reset: i1, in %value: i2
   %c3_i3 = hw.constant 3 : i3
 
   %r = sv.var : !sv.var<!hw.array<5xi2>>
-  %val = sv.read_inout %r : !sv.var<!hw.array<5xi2>>
+  %val = sv.read %r : !sv.var<!hw.array<5xi2>>
   sv.always posedge %clock {
     sv.passign %r, %8 : !sv.var<!hw.array<5xi2>>, !hw.array<5xi2>
   }
@@ -470,7 +470,7 @@ hw.module private @ConnectSubindicesOverwrite(in %clock: i1, in %reset: i1, in %
   %c0_i3 = hw.constant 0 : i3
   %c2_i3 = hw.constant 2 : i3
   %r = sv.var : !sv.var<!hw.array<5xi2>>
-  %val = sv.read_inout %r : !sv.var<!hw.array<5xi2>>
+  %val = sv.read %r : !sv.var<!hw.array<5xi2>>
   sv.always posedge %clock {
     sv.passign %r,  %10 : !sv.var<!hw.array<5xi2>>, !hw.array<5xi2>
   }
@@ -503,7 +503,7 @@ hw.module private @ConnectNestedSubindex(in %clock: i1, in %reset: i1, in %value
   %c-2_i2 = hw.constant -2 : i2
 
   %r = sv.var : !sv.var<!hw.array<3xarray<3xi2>>>
-  %val = sv.read_inout %r : !sv.var<!hw.array<3xarray<3xi2>>>
+  %val = sv.read %r : !sv.var<!hw.array<3xarray<3xi2>>>
   sv.always posedge %clock {
     sv.passign %r, %8 : !sv.var<!hw.array<3xarray<3xi2>>>, !hw.array<3xarray<3xi2>>
   }
@@ -536,7 +536,7 @@ hw.module private @ConnectNestedFieldsAndIndices(in %clock: i1, in %reset: i1, i
   %c1_i3 = hw.constant 1 : i3
 
   %r = sv.var : !sv.var<!hw.array<5xstruct<a: !hw.array<3xstruct<b: i2>>>>>
-  %val = sv.read_inout %r : !sv.var<!hw.array<5xstruct<a: !hw.array<3xstruct<b: i2>>>>>
+  %val = sv.read %r : !sv.var<!hw.array<5xstruct<a: !hw.array<3xstruct<b: i2>>>>>
   sv.always posedge %clock {
     sv.passign %r,  %17 : !sv.var<!hw.array<5xstruct<a: !hw.array<3xstruct<b: i2>>>>>, !hw.array<5xstruct<a: !hw.array<3xstruct<b: i2>>>>
   }
@@ -573,14 +573,14 @@ hw.module private @ConnectNestedFieldsAndIndices(in %clock: i1, in %reset: i1, i
 // CHECK-LABEL: hw.module private @SelfConnect
 hw.module private @SelfConnect(in %clock: i1, in %reset: i1) {
   %r = sv.var : !sv.var<i2>
-  %val = sv.read_inout %r : !sv.var<i2>
+  %val = sv.read %r : !sv.var<i2>
   sv.always posedge %clock {
     sv.passign %r, %val : !sv.var<i2>, i2
   }
 
   // CHECK: %r = sv.var  : !sv.var<i2>
   // CHECK: sv.always posedge %clock {
-  // CHECK:   [[READ:%.+]] = sv.read_inout %r : !sv.var<i2>
+  // CHECK:   [[READ:%.+]] = sv.read %r : !sv.var<i2>
   // CHECK:   sv.passign %r, [[READ]] : !sv.var<i2>, i2
   // CHECK: }
 
@@ -627,7 +627,7 @@ hw.module @Issue4030(in %a: i1, in %clock: i1, in %in1: !hw.array<2xi1>, out b: 
   %0 = hw.array_get %in1[%false] : !hw.array<2xi1>, i1
   %r = sv.var  : !sv.var<!hw.array<5xi1>>
   %1 = sv.array_index_inout %r[%c0_i3] : !sv.var<!hw.array<5xi1>>, i3
-  %2 = sv.read_inout %r : !sv.var<!hw.array<5xi1>>
+  %2 = sv.read %r : !sv.var<!hw.array<5xi1>>
   sv.always posedge %clock {
     sv.passign %1, %0 : !sv.var<i1>, i1
   }

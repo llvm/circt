@@ -16,9 +16,9 @@ hw.module @outOfOrderInoutOperations(in %a: i4, out c: i4) {
   // CHECK-NEXT: %0 = sv.array_index_inout %wire[%false]
   // CHECK-NEXT: %1 = sv.array_index_inout %0[%false]
   // CHECK-NEXT: %2 = sv.array_index_inout %1[%false]
-  // CHECK-NEXT: %3 = sv.read_inout %2
+  // CHECK-NEXT: %3 = sv.read %2
   %false = hw.constant false
-  %0 = sv.read_inout %3 : !sv.net<i4>
+  %0 = sv.read %3 : !sv.net<i4>
   %3 = sv.array_index_inout %2[%false] : !sv.net<!hw.array<1xi4>>, i1
   %2 = sv.array_index_inout %1[%false] : !sv.net<!hw.array<1xarray<1xi4>>>, i1
   %1 = sv.array_index_inout %wire[%false] : !sv.net<!hw.array<1xarray<1xarray<1xi4>>>>, i1
@@ -39,7 +39,7 @@ hw.module @twoState_variadic(in %a: i1, in %b: i1, in %c: i1, out d:i1){
 hw.module @carryOverWireAttrs(in %a: i1, out b: i1){
   // CHECK-NEXT: %foo = sv.wire {magic, sv.attributes = []} : !sv.net<i1>
   // CHECK-NEXT: sv.assign %foo, %a
-  // CHECK-NEXT: [[TMP:%.+]] = sv.read_inout %foo
+  // CHECK-NEXT: [[TMP:%.+]] = sv.read %foo
   // CHECK-NEXT: hw.output [[TMP]] : i1
   %foo = hw.wire %a {magic, sv.attributes = []} : i1
   hw.output %foo : i1
@@ -55,7 +55,7 @@ module {
     // CHECK-NEXT:   %0 = sv.var
     // CHECK-NEXT:   %1 = comb.add %a, %b
     // CHECK-NEXT:   sv.bpassign %0, %1
-    // CHECK-NEXT:   %2 = sv.read_inout %0
+    // CHECK-NEXT:   %2 = sv.read %0
     // CHECK-NEXT:   %3 = comb.extract %2 from 3
     // CHECK-NEXT:   sv.passign %r, %3
     // CHECK-NEXT: }
@@ -89,7 +89,7 @@ module attributes {circt.loweringOptions = "disallowLocalVariables"} {
     // CHECK-NEXT:  %0 = comb.add %a, %b
     // CHECK-NEXT:  %[[GEN:.+]] = sv.wire
     // CHECK-NEXT:  sv.assign %1, %[[GEN:.+]]
-    // CHECK-NEXT:  %2 = sv.read_inout %1
+    // CHECK-NEXT:  %2 = sv.read %1
     // CHECK-NEXT:  %3 = comb.extract %2 from 3
     // CHECK-NEXT:  hw.output %3
     %0 = comb.add %a, %b : i4
@@ -103,7 +103,7 @@ module attributes {circt.loweringOptions = "disallowLocalVariables"} {
     // CHECK-NEXT: %[[VAL:.+]] = comb.add %a, %b
     // CHECK-NEXT: %[[GEN:.+]] = sv.wire
     // CHECK-NEXT: sv.assign %[[GEN]], %[[VAL]]
-    // CHECK-NEXT: %2 = sv.read_inout %[[GEN]]
+    // CHECK-NEXT: %2 = sv.read %[[GEN]]
     // CHECK-NEXT: %3 = comb.extract %2 from 3
     // CHECK-NEXT: sv.initial {
     // CHECK-NEXT:   sv.passign %r, %3
@@ -122,8 +122,8 @@ module attributes {circt.loweringOptions = "disallowLocalVariables"} {
     // CHECK-NEXT: %[[VAL:.+]] = comb.add %a, %b
     // CHECK-NEXT: %[[GEN:bar]] = sv.wire
     // CHECK-NEXT: sv.assign %[[GEN]], %[[VAL]]
-    // CHECK-NEXT: %1 = sv.read_inout %[[GEN]]
-    // CHECK-NEXT: %2 = sv.read_inout %[[GEN]]
+    // CHECK-NEXT: %1 = sv.read %[[GEN]]
+    // CHECK-NEXT: %2 = sv.read %[[GEN]]
     // CHECK-NEXT: hw.output %2, %1
     %0 = comb.add %a, %b {sv.namehint = "bar"}: i4
     hw.output %0, %0 : i4, i4
@@ -138,7 +138,7 @@ module attributes {circt.loweringOptions = "disallowExpressionInliningInPorts"} 
  hw.module @MoveInstances(in %a_in: i8){
   // CHECK-NEXT: %_xyz3_in = sv.wire
   // CHECK-NEXT: %0 = comb.add %a_in, %a_in
-  // CHECK-NEXT: %1 = sv.read_inout %_xyz3_in
+  // CHECK-NEXT: %1 = sv.read %_xyz3_in
   // CHECK-NEXT: sv.assign %_xyz3_in, %0
   // CHECK-NEXT: hw.instance "xyz3" @MyExtModule(in: %1: i8) -> ()
   %0 = comb.add %a_in, %a_in : i8
@@ -155,7 +155,7 @@ module attributes {circt.loweringOptions = "disallowExpressionInliningInPorts"} 
     // CHECK: %[[SRC:.+]] = sv.xmr "a", "b" : !sv.net<i1>
     // CHECK-NOT: sv.wire
     // CHECK-NOT: sv.assign
-    // CHECK-NOT: sv.read_inout
+    // CHECK-NOT: sv.read
     // CHECK-NEXT: hw.instance "sink" @HandleSink(a: %[[SRC]]: !sv.net<i1>) -> ()
     hw.instance "sink" @HandleSink(a: %x: !sv.net<i1>) -> ()
   }
@@ -171,7 +171,7 @@ module attributes {circt.loweringOptions = "disallowExpressionInliningInPorts"} 
     // CHECK: %[[XOR:.+]] = comb.xor
     // CHECK: %[[WIRE:.+]] = sv.wire
     // CHECK: sv.assign %[[WIRE]], %[[XOR]]
-    // CHECK: %[[READ:.+]] = sv.read_inout %[[WIRE]]
+    // CHECK: %[[READ:.+]] = sv.read %[[WIRE]]
     // CHECK: ltl.clock %{{.+}} posedge %[[READ]]
     %i0 = ltl.implication %a, %b : i1, i1
     %k0 = ltl.clock %i0, posedge %clk_xor_b : !ltl.property
@@ -206,7 +206,7 @@ module attributes {circt.loweringOptions =
   hw.module @mux(in %c: i1, in %b: i8, in %a: i8, out d: i8, out e: i8) {
     // CHECK:      %use_for_mux = sv.wire
     // CHECK-NEXT: sv.assign %use_for_mux, %0 : !sv.net<i8>, i8
-    // CHECK-NEXT: %[[read:.+]] = sv.read_inout %use_for_mux : !sv.net<i8>
+    // CHECK-NEXT: %[[read:.+]] = sv.read %use_for_mux : !sv.net<i8>
     // CHECK-NEXT: %[[add:.+]] = comb.add %[[read]], %a : i8
     %0 = comb.mux %c, %a, %b : i8
     %use_for_mux = sv.wire : !sv.net<i8>
@@ -251,12 +251,12 @@ module attributes {circt.loweringOptions = "maximumNumberOfTermsPerExpression=2"
 // CHECK:           %[[VAL_1:.*]] = sv.wire
 // CHECK-NEXT:      %[[VAL_2:.*]] = sv.struct_field_inout %[[VAL_1]]["a"]
 // CHECK-NEXT:      sv.assign %[[VAL_2]], %[[VAL_0]]
-// CHECK-NEXT:      %[[VAL_3:.*]] = sv.read_inout %[[VAL_1]]
-// CHECK-NEXT:      %[[VAL_4:.*]] = sv.read_inout %[[VAL_1]]
+// CHECK-NEXT:      %[[VAL_3:.*]] = sv.read %[[VAL_1]]
+// CHECK-NEXT:      %[[VAL_4:.*]] = sv.read %[[VAL_1]]
 // CHECK:           %[[VAL_5:.*]] = sv.wire
 // CHECK-NEXT:      %[[VAL_6:.*]] = sv.struct_field_inout %[[VAL_5]]["a"]
 // CHECK-NEXT:      sv.assign %[[VAL_6]], %c1_i32
-// CHECK-NEXT:      %[[VAL_7:.*]] = sv.read_inout %[[VAL_5]]
+// CHECK-NEXT:      %[[VAL_7:.*]] = sv.read %[[VAL_5]]
 // CHECK-NEXT:      hw.output %[[VAL_4]], %[[VAL_3]], %[[VAL_7]]
 // CHECK:         }
 !T = !hw.struct<a: i32>
@@ -296,11 +296,11 @@ hw.module @Issue5605(in %a: i1, in %b: i1, in %clock: i1, in %reset: i1) {
   // CHECK:      %1 = sv.wire
   // CHECK-NEXT: sv.assign %1, %0
   %1 = sv.system.sampled %0 : i2
-  // CHECK-NEXT: %2 = sv.read_inout %1
+  // CHECK-NEXT: %2 = sv.read %1
   // CHECK-NEXT: %3 = sv.system.sampled %2
   // CHECK-NEXT: sv.assert.concurrent {{.*}}(%3)
   sv.assert.concurrent posedge %clock, %reset label "assert_0" message "foo"(%1) : i2
-  // CHECK-NEXT: %4 = sv.read_inout %1
+  // CHECK-NEXT: %4 = sv.read %1
   // CHECK-NEXT: %5 = sv.system.sampled %4
   // CHECK-NEXT: sv.assert.concurrent {{.*}}(%5)
   sv.assert.concurrent posedge %clock, %reset label "assert_1" message "bar"(%1) : i2
@@ -334,12 +334,12 @@ module attributes {circt.loweringOptions = "disallowLocalVariables"} {
 hw.module @constantInitRegWithBackEdge() {
   // CHECK: %reg = sv.var init %false : !sv.var<i1>
   // CHECK-NEXT: %false = hw.constant false
-  // CHECK-NEXT: %[[VAL_0:.*]] = sv.read_inout %reg : !sv.var<i1>
+  // CHECK-NEXT: %[[VAL_0:.*]] = sv.read %reg : !sv.var<i1>
   // CHECK-NEXT: %[[VAL_1:.*]] = comb.or %false, %[[VAL_0]] : i1
   %false = hw.constant false
   %0 = comb.or %false, %1 : i1
   %reg = sv.var init %false : !sv.var<i1>
-  %1 = sv.read_inout %reg : !sv.var<i1>
+  %1 = sv.read %reg : !sv.var<i1>
 }
 
 // -----
@@ -347,14 +347,14 @@ hw.module @constantInitRegWithBackEdge() {
 // CHECK-LABEL: @temporaryWireForReg
 hw.module @temporaryWireForReg() {
   // CHECK: %[[WIRE:.*]] = sv.wire : !sv.net<i1>
-  // CHECK-NEXT: %[[VAL_0:.*]] = sv.read_inout %[[WIRE]]  : !sv.net<i1>
+  // CHECK-NEXT: %[[VAL_0:.*]] = sv.read %[[WIRE]]  : !sv.net<i1>
   // CHECK-NEXT: %b = sv.var init %[[VAL_0]] : !sv.var<i1>
-  // CHECK-NEXT: %[[VAL_1:.*]] = sv.read_inout %b : !sv.var<i1>
+  // CHECK-NEXT: %[[VAL_1:.*]] = sv.read %b : !sv.var<i1>
   // CHECK-NEXT: %a = sv.var init %[[VAL_1]] : !sv.var<i1>
-  // CHECK-NEXT: %[[VAL_2:.*]] = sv.read_inout %a : !sv.var<i1>
+  // CHECK-NEXT: %[[VAL_2:.*]] = sv.read %a : !sv.var<i1>
   // CHECK-NEXT: sv.assign %[[WIRE]], %[[VAL_2]] : !sv.net<i1>, i1
-  %0 = sv.read_inout %a : !sv.var<i1>
-  %1 = sv.read_inout %b : !sv.var<i1>
+  %0 = sv.read %a : !sv.var<i1>
+  %1 = sv.read %b : !sv.var<i1>
   %b = sv.var init %0 : !sv.var<i1>
   %a = sv.var init %1 : !sv.var<i1>
 }
@@ -427,7 +427,7 @@ hw.module @CallResultInIf(in %a : i1, in %c : i1) {
   // CHECK-NEXT:   %[[X:.+]] = sv.func.call.procedural @f(%a)
   // CHECK-NEXT:   sv.bpassign %[[TEMP]], %[[X]]
   // CHECK-NEXT:   sv.if %c {
-  // CHECK-NEXT:     %[[READ:.+]] = sv.read_inout %[[TEMP]]
+  // CHECK-NEXT:     %[[READ:.+]] = sv.read %[[TEMP]]
   // CHECK-NEXT:     sv.bpassign %r, %[[READ]]
   // CHECK-NEXT:   }
   // CHECK-NEXT: }

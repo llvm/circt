@@ -8,7 +8,7 @@ module {
   // CHECK: hw.output %{{.+}} : i8
   hw.module @Payload(out o : i8) {
     %x = sv.xmr.ref @bindPath : !sv.net<i8>
-    %r = sv.read_inout %x : !sv.net<i8>
+    %r = sv.read %x : !sv.net<i8>
     hw.output %r : i8
   }
 

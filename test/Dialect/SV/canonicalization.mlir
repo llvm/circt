@@ -306,7 +306,7 @@ hw.module @MergeAssignments(in %a: !hw.array<4xi1>, in %clock: i1, out d: !hw.ar
   %i0 = sv.array_index_inout %r[%c0_i2] : !sv.var<!hw.array<4xi1>>, i2
   %i1 = sv.array_index_inout %r[%c1_i2] : !sv.var<!hw.array<4xi1>>, i2
   %i2 = sv.array_index_inout %r[%c-2_i2] : !sv.var<!hw.array<4xi1>>, i2
-  %read = sv.read_inout %r : !sv.var<!hw.array<4xi1>>
+  %read = sv.read %r : !sv.var<!hw.array<4xi1>>
   sv.always posedge %clock {
     // CHECK: sv.always
     // CHECK-NEXT:  %[[index:.+]] = sv.indexed_part_select_inout %r[%c0_i2 : 3] : !sv.var<!hw.array<4xi1>>, i2

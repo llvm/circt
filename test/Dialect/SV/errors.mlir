@@ -242,7 +242,7 @@ hw.module @part_select1() {
 hw.module @part_select1() {
   %selWire = sv.wire : !sv.net<i10>
   %c2 = hw.constant 2 : i3
-  %r1 = sv.read_inout %selWire : !sv.net<i10>
+  %r1 = sv.read %selWire : !sv.net<i10>
   // expected-error @+1 {{slice width should not be greater than input width}}
   %c = sv.indexed_part_select %r1[%c2 : 20] : i10,i3
 }

@@ -815,7 +815,7 @@ EmittedExpr FileEmitter::emitExpression(Value value) {
   }
 
   // Look through read inout ops.
-  if (auto readOp = dyn_cast<sv::ReadInOutOp>(op))
+  if (auto readOp = dyn_cast<sv::ReadOp>(op))
     return emitExpression(readOp.getInput());
 
   // Emit unary and binary combinational ops as their corresponding HGLDD

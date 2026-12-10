@@ -145,13 +145,13 @@ class VarAssignOp(VarAssignOp):
 
 
 @_ods_cext.register_operation(_Dialect, replace=True)
-class ReadInOutOp(ReadInOutOp):
+class ReadOp(ReadOp):
 
   @staticmethod
   def create(value):
     value = support.get_value(value)
     type = support.get_self_or_inner(value.type).element_type
-    return sv.ReadInOutOp(value)
+    return sv.ReadOp(value)
 
 
 @_ods_cext.register_operation(_Dialect, replace=True)

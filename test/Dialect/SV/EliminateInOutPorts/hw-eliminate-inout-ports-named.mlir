@@ -2,7 +2,7 @@
 
 // CHECK-LABEL:   hw.module @read(in %rd : i42, out out : i42)
 hw.module @read(in %rd: !sv.net<i42>, out out: i42) {
-  %aget = sv.read_inout %rd: !sv.net<i42>
+  %aget = sv.read %rd: !sv.net<i42>
   hw.output %aget : i42
 }
 

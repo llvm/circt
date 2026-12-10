@@ -350,7 +350,7 @@ hw.module @shl(in %a: i1, out b: i1) {
 
 
 hw.module @inout_0(in %a: !sv.net<i42>, out out: i42) {
-  %aget = sv.read_inout %a: !sv.net<i42>
+  %aget = sv.read %a: !sv.net<i42>
   hw.output %aget : i42
 }
 // CHECK-LABEL:  module inout_0(
@@ -409,7 +409,7 @@ hw.module @wires(in %in4: i4, in %in8: i8, out a: i4, out b: i8, out c: i8) {
 
   // Wires.
   sv.assign %myWire, %in4 : !sv.net<i4>, i4
-  %wireout = sv.read_inout %myWire : !sv.net<i4>
+  %wireout = sv.read %myWire : !sv.net<i4>
 
   // Packed arrays.
 
@@ -417,14 +417,14 @@ hw.module @wires(in %in4: i4, in %in8: i8, out a: i4, out b: i8, out c: i8) {
   // CHECK-NEXT: assign myArray1[in4] = in8;
   sv.assign %subscript, %in8 : !sv.net<i8>, i8
 
-  %memout1 = sv.read_inout %subscript : !sv.net<i8>
+  %memout1 = sv.read %subscript : !sv.net<i8>
 
     // Unpacked arrays, and unpacked arrays of packed arrays.
   %subscriptu = sv.array_index_inout %myUArray1[%in4] : !sv.net<!hw.uarray<42 x i8>>, i4
   // CHECK-NEXT: assign myUArray1[in4] = in8;
   sv.assign %subscriptu, %in8 : !sv.net<i8>, i8
 
-  %memout2 = sv.read_inout %subscriptu : !sv.net<i8>
+  %memout2 = sv.read %subscriptu : !sv.net<i8>
 
   // CHECK-NEXT: assign a = myWire;
   // CHECK-NEXT: assign b = myArray1[in4];
@@ -714,7 +714,7 @@ hw.module @noTemporaryIfReadInOutIsAfterUse(in %clock: i1, in %x: i1) {
 
   // CHECK: end // always_ff @(posedge)
   %aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = sv.wire  : !sv.net<i1>
-  %1 = sv.read_inout %aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa : !sv.net<i1>
+  %1 = sv.read %aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa : !sv.net<i1>
 }
 
 // CHECK-LABEL: module largeConstant
@@ -790,7 +790,7 @@ hw.module @instance_result_reuse_wires(out b: i3) {
   // CHECK-NEXT:  );
   // CHECK-NEXT:  assign b = some_wire;
   %some_wire = sv.wire : !sv.net<i3>
-  %read = sv.read_inout %some_wire : !sv.net<i3>
+  %read = sv.read %some_wire : !sv.net<i3>
 
   %out1 = hw.instance "b1" @single_result() -> (res: i3)
   sv.assign %some_wire, %out1 : !sv.net<i3>, i3
@@ -804,7 +804,7 @@ hw.module @InternalDestMod(in %a: i1, in %b: i3, in %c: i1) {}
 hw.module @ABC(in %a: i1, in %b: i2, out c: i4) {
   %0,%1 = hw.instance "whatever" sym @a1 @ExternDestMod(a: %a: i1, b: %b: i2) -> (c: i3, d: i4) {doNotPrint}
   %2 = sv.xmr "whatever", "a" : !sv.net<i1>
-  %3 = sv.read_inout %2: !sv.net<i1>
+  %3 = sv.read %2: !sv.net<i1>
   hw.instance "yo" sym @b1 @InternalDestMod(a: %a: i1, b: %0: i3, c: %3: i1) -> () {doNotPrint}
   hw.output %1 : i4
 }
@@ -1091,7 +1091,7 @@ hw.module @renameKeyword(in %a: !hw.struct<repeat: i1, repeat_0: i1>, out r1: !h
 // CHECK-NEXT:                                                            r4
 // CHECK-NEXT:  );
 hw.module @useRenamedStruct(in %a: !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>, out r1: i1, out r2: i1, out r3: !hw.struct<repeat: i1, repeat_0: i1>, out r4: !hw.struct<repeat: i1, repeat_0: i1>) {
-  %read = sv.read_inout %a : !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>
+  %read = sv.read %a : !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>
 
   %i0 = hw.instance "inst1" @renameKeyword(a: %read: !hw.struct<repeat: i1, repeat_0: i1>) -> (r1: !hw.struct<repeat: i1, repeat_0: i1>)
   // CHECK:      renameKeyword inst1 (
@@ -1100,7 +1100,7 @@ hw.module @useRenamedStruct(in %a: !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>
   // CHECK-NEXT: )
 
   %0 = sv.struct_field_inout %a["repeat"] : !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>
-  %1 = sv.read_inout %0 : !sv.net<i1>
+  %1 = sv.read %0 : !sv.net<i1>
   // CHECK: assign r1 = a.repeat_0;
   %2 = hw.struct_extract %read["repeat_0"] : !hw.struct<repeat: i1, repeat_0: i1>
   // CHECK: assign r2 = a.repeat_0_0
@@ -1386,7 +1386,7 @@ hw.module @ArrayGetInline(in %a: !hw.array<4xstruct<a: i32>>, in %b: !hw.array<4
   // CHECK-NEXT: assign out4 = b[idx_port];
   // CHECK-NEXT: assign out5 = b[idx_port];
   %array_get_idx = hw.array_get %b[%idx] : !hw.array<4xi1>, i2
-  %read = sv.read_inout %idx_port : !sv.net<i2>
+  %read = sv.read %idx_port : !sv.net<i2>
   %array_get_idx_port = hw.array_get %b[%read] : !hw.array<4xi1>, i2
   hw.output %y, %array_get_idx, %array_get_idx, %array_get_idx_port, %array_get_idx_port : i32, i1, i1, i1, i1
 }

@@ -732,7 +732,7 @@ void FirRegLowering::lowerReg(FirRegOp reg) {
   if (auto innerSymAttr = reg.getInnerSymAttr())
     svReg.reg.setInnerSymAttr(innerSymAttr);
 
-  auto regVal = sv::ReadInOutOp::create(builder, loc, svReg.reg);
+  auto regVal = sv::ReadOp::create(builder, loc, svReg.reg);
 
   if (reg.hasReset()) {
     addToAlwaysBlock(
@@ -878,7 +878,7 @@ void FirRegLowering::initialize(OpBuilder &builder, RegLowerInfo reg,
     auto index = offset / 32;
     auto start = offset % 32;
     auto nwidth = std::min(32 - start, width);
-    auto elemVal = sv::ReadInOutOp::create(builder, loc, rands[index]);
+    auto elemVal = sv::ReadOp::create(builder, loc, rands[index]);
     auto elem =
         builder.createOrFold<comb::ExtractOp>(loc, elemVal, start, nwidth);
     nibbles.push_back(elem);

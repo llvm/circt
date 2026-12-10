@@ -2112,7 +2112,7 @@ private:
 
   /// We auto-unique "ReadInOut" ops from wires and regs, enabling
   /// optimizations and CSEs of the read values to be more obvious.  This
-  /// caches a known ReadInOutOp for the given value and is managed by
+  /// caches a known ReadOp for the given value and is managed by
   /// `getReadValue(v)`.
   DenseMap<Value, Value> readInOutCreated;
 
@@ -3233,7 +3233,7 @@ Value FIRRTLLowering::getReadValue(Value v) {
     builder.setInsertionPoint(&theModule.getBodyBlock()->front());
   }
 
-  // Instead of creating `ReadInOutOp` for `ArrayIndexInOutOp`, create
+  // Instead of creating `ReadOp` for `ArrayIndexInOutOp`, create
   // `ArrayGetOp` for root arrays.
   if (auto arrayIndexInout = v.getDefiningOp<sv::ArrayIndexInOutOp>()) {
     result = getReadValue(arrayIndexInout.getInput());
@@ -3241,7 +3241,7 @@ Value FIRRTLLowering::getReadValue(Value v) {
                                                   arrayIndexInout.getIndex());
   } else {
     // Otherwise, create a read inout operation.
-    result = builder.createOrFold<sv::ReadInOutOp>(v);
+    result = builder.createOrFold<sv::ReadOp>(v);
   }
   builder.restoreInsertionPoint(oldIP);
   readInOutCreated.insert({v, result});
@@ -5121,7 +5121,7 @@ Value FIRRTLLowering::createValueWithMuxAnnotation(Operation *op, bool isMux2) {
                       sv::SVAttributeAttr::get(builder.getContext(),
                                                "synopsys infer_mux_override",
                                                /*emitAsComment=*/true));
-  return sv::ReadInOutOp::create(builder, valWire);
+  return sv::ReadOp::create(builder, valWire);
 }
 
 Value FIRRTLLowering::createArrayIndexing(Value array, Value index) {

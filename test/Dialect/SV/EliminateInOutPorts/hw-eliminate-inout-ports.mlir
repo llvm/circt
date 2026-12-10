@@ -5,7 +5,7 @@
 // CHECK:           hw.output %[[VAL_0]] : i42
 // CHECK:         }
 hw.module @read(in %a: !sv.net<i42>, out out: i42) {
-  %aget = sv.read_inout %a: !sv.net<i42>
+  %aget = sv.read %a: !sv.net<i42>
   hw.output %aget : i42
 }
 
@@ -23,18 +23,18 @@ hw.module @write(in %a: !sv.net<i42>) {
 // CHECK:           hw.output %[[VAL_0]], %[[VAL_0]] : i42, i42
 // CHECK:         }
 hw.module @read_write(in %a: !sv.net<i42>, out out: i42) {
-  %aget = sv.read_inout %a: !sv.net<i42>
+  %aget = sv.read %a: !sv.net<i42>
   sv.assign %a, %aget : !sv.net<i42>, i42
   hw.output %aget : i42
 }
 
 // CHECK-LABEL:   hw.module @oneLevel() {
 // CHECK:           %[[VAL_0:.*]] = sv.wire : !sv.net<i42>
-// CHECK:           %[[VAL_1:.*]] = sv.read_inout %[[VAL_0]] : !sv.net<i42>
+// CHECK:           %[[VAL_1:.*]] = sv.read %[[VAL_0]] : !sv.net<i42>
 // CHECK:           %[[VAL_2:.*]] = hw.instance "read" @read(a_rd: %[[VAL_1]]: i42) -> (out: i42)
 // CHECK:           sv.assign %[[VAL_0]], %[[VAL_3:.*]] : !sv.net<i42>, i42
 // CHECK:           %[[VAL_3]] = hw.instance "write" @write() -> (a_wr: i42)
-// CHECK:           %[[VAL_4:.*]] = sv.read_inout %[[VAL_0]] : !sv.net<i42>
+// CHECK:           %[[VAL_4:.*]] = sv.read %[[VAL_0]] : !sv.net<i42>
 // CHECK:           sv.assign %[[VAL_0]], %[[VAL_5:.*]] : !sv.net<i42>, i42
 // CHECK:           %[[VAL_5]], %[[VAL_6:.*]] = hw.instance "readWrite" @read_write(a_rd: %[[VAL_4]]: i42) -> (a_wr: i42, out: i42)
 // CHECK:           hw.output

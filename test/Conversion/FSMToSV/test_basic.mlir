@@ -34,13 +34,13 @@ hw.module @top(in %arg0: i1, in %arg1: i1, in %clk : !seq.clock, in %rst : i1, o
 // CHECK-NEXT:    %A = hw.enum.constant A : !hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>
 // CHECK-NEXT:    %to_A = sv.var sym @A  : !sv.var<!hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>>
 // CHECK-NEXT:    sv.var_assign %to_A, %A : !hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>
-// CHECK-NEXT:    %0 = sv.read_inout %to_A : !sv.var<!hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>>
+// CHECK-NEXT:    %0 = sv.read %to_A : !sv.var<!hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>>
 // CHECK-NEXT:    %B = hw.enum.constant B : !hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>
 // CHECK-NEXT:    %to_B = sv.var sym @B  : !sv.var<!hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>>
 // CHECK-NEXT:    sv.var_assign %to_B, %B : !hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>
-// CHECK-NEXT:    %1 = sv.read_inout %to_B : !sv.var<!hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>>
+// CHECK-NEXT:    %1 = sv.read %to_B : !sv.var<!hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>>
 // CHECK-NEXT:    %state_next = sv.var  : !sv.var<!hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>>
-// CHECK-NEXT:    %2 = sv.read_inout %state_next : !sv.var<!hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>>
+// CHECK-NEXT:    %2 = sv.read %state_next : !sv.var<!hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>>
 // CHECK-NEXT:    %state_reg = seq.compreg sym @state_reg %2, %clk reset %rst, %0  : !hw.typealias<@fsm_enum_typedecls::@top_state_t, !hw.enum<A, B>>
 // CHECK-NEXT:    %c42_i8 = hw.constant 42 : i8
 // CHECK-NEXT:    %c0_i8 = hw.constant 0 : i8
@@ -64,8 +64,8 @@ hw.module @top(in %arg0: i1, in %arg1: i1, in %clk : !seq.clock, in %rst : i1, o
 // CHECK-NEXT:      default: {
 // CHECK-NEXT:      }
 // CHECK-NEXT:    }
-// CHECK-NEXT:    %5 = sv.read_inout %output_0 : !sv.var<i8>
-// CHECK-NEXT:    %6 = sv.read_inout %output_1 : !sv.var<i8>
+// CHECK-NEXT:    %5 = sv.read %output_0 : !sv.var<i8>
+// CHECK-NEXT:    %6 = sv.read %output_1 : !sv.var<i8>
 // CHECK-NEXT:    hw.output %5, %6 : i8, i8
 // CHECK-NEXT:  }
 

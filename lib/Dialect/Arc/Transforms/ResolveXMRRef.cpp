@@ -114,14 +114,13 @@ ResolveXMRRefPass::XMRUseMode
 ResolveXMRRefPass::classifyXMRUse(sv::XMRRefOp xmrRefOp) {
   bool hasRead = false;
   for (Operation *user : xmrRefOp->getUsers()) {
-    if (isa<sv::ReadInOutOp>(user)) {
+    if (isa<sv::ReadOp>(user)) {
       hasRead = true;
       continue;
     }
 
-    xmrRefOp.emitError()
-        << "unsupported sv.xmr.ref use by '" << user->getName()
-        << "'; only read-only uses (sv.read_inout) are supported";
+    xmrRefOp.emitError() << "unsupported sv.xmr.ref use by '" << user->getName()
+                         << "'; only read-only uses (sv.read) are supported";
     return XMRUseMode::Unsupported;
   }
 
@@ -394,7 +393,7 @@ void ResolveXMRRefPass::runOnOperation() {
     if (resolvedValue) {
       for (OpOperand &use :
            llvm::make_early_inc_range(xmrRefOp.getResult().getUses())) {
-        if (auto readOp = dyn_cast<sv::ReadInOutOp>(use.getOwner())) {
+        if (auto readOp = dyn_cast<sv::ReadOp>(use.getOwner())) {
           readOp.getResult().replaceAllUsesWith(resolvedValue);
           opsToErase.push_back(readOp);
         }

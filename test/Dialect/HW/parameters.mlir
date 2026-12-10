@@ -164,8 +164,8 @@ hw.module @parameterizedTypes<param: i32>
 
   // CHECK: %paramWire = sv.wire : !sv.net<!hw.int<#hw.param.decl.ref<"param">>>
   %paramWire = sv.wire : !sv.net<!hw.int<#hw.param.decl.ref<"param">>>
-  // CHECK: %0 = sv.read_inout %paramWire : !sv.net<!hw.int<#hw.param.decl.ref<"param">>>
-  %0 = sv.read_inout %paramWire : !sv.net<!hw.int<#hw.param.decl.ref<"param">>>
+  // CHECK: %0 = sv.read %paramWire : !sv.net<!hw.int<#hw.param.decl.ref<"param">>>
+  %0 = sv.read %paramWire : !sv.net<!hw.int<#hw.param.decl.ref<"param">>>
   // CHECK: hw.output %0 : !hw.int<#hw.param.decl.ref<"param">>
   hw.output %0 : !hw.int<#hw.param.decl.ref<"param">>
 }

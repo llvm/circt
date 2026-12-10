@@ -170,8 +170,7 @@ bool HWLegalizeModulesPass::tryLoweringPackedArrayOp(Operation &op) {
 
         // Emit the read from the wire, replace uses and clean up.
         builder.setInsertionPoint(getOp);
-        auto readWire =
-            sv::ReadInOutOp::create(builder, getOp.getLoc(), theWire);
+        auto readWire = sv::ReadOp::create(builder, getOp.getLoc(), theWire);
         getOp.getResult().replaceAllUsesWith(readWire);
         return true;
       })
@@ -196,7 +195,7 @@ bool HWLegalizeModulesPass::tryLoweringPackedArrayOp(Operation &op) {
             builder, loc, ty, indexOp.getInput());
         SmallVector<Value> caseValues;
         for (const auto &[_, element] : indexValues) {
-          auto readElement = sv::ReadInOutOp::create(builder, loc, element);
+          auto readElement = sv::ReadOp::create(builder, loc, element);
           caseValues.push_back(readElement);
         }
 

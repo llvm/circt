@@ -876,7 +876,7 @@ def LowerProbeToSV : Pass<"lower-probe-to-sv", "mlir::ModuleOp"> {
   let summary = "Lower read-only Probe handles to SV cross-module references";
   let description = [{
     This pass lowers supported `probe.read` operations to an `sv.xmr.ref`
-    through an `hw.hierpath`, followed by `sv.read_inout`. It materializes
+    through an `hw.hierpath`, followed by `sv.read`. It materializes
     anonymous observed values as symbol-bearing `hw.wire` operations and
     removes Probe output ports and their corresponding instance results after
     resolving all reads.

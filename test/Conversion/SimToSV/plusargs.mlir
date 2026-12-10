@@ -8,7 +8,7 @@ hw.module @plusargs_test(out test: i1) {
   // CHECK-NEXT:   [[TMP:%.*]] = sv.system "test$plusargs"([[FOO_STR]])
   // CHECK-NEXT:   sv.bpassign [[FOO_DECL]], [[TMP]]
   // CHECK-NEXT: }
-  // CHECK-NEXT: [[FOO:%.*]] = sv.read_inout [[FOO_DECL]]
+  // CHECK-NEXT: [[FOO:%.*]] = sv.read [[FOO_DECL]]
   // CHECK-NEXT: hw.output [[FOO]] : i1
   %0 = sim.plusargs.test "foo"
   hw.output %0 : i1
@@ -33,15 +33,15 @@ hw.module @plusargs_value(out test: i1, out value: i5) {
   // CHECK-NEXT:     [[PLUSARG_FOUND:%.*]] = sv.system "value$plusargs"([[BAR_STR]], [[VALUE_REG]])
   // CHECK-NEXT:     sv.bpassign [[FOUND_REG]], [[PLUSARG_FOUND]]
   // CHECK-NEXT:   }
-  // CHECK-NEXT:   [[FOUND_READ:%.*]] = sv.read_inout [[FOUND_REG]] : !sv.var<i32>
-  // CHECK-NEXT:   [[VALUE_READ:%.*]] = sv.read_inout [[VALUE_REG]] : !sv.var<i5>
+  // CHECK-NEXT:   [[FOUND_READ:%.*]] = sv.read [[FOUND_REG]] : !sv.var<i32>
+  // CHECK-NEXT:   [[VALUE_READ:%.*]] = sv.read [[VALUE_REG]] : !sv.var<i5>
   // CHECK-NEXT:   %c1_i32 = hw.constant 1 : i32
   // CHECK-NEXT:   [[FOUND:%.*]] = comb.icmp ceq [[FOUND_READ]], %c1_i32 : i32
   // CHECK-NEXT:   sv.assign [[BAR_FOUND]], [[FOUND]] : !sv.net<i1>, i1
   // CHECK-NEXT:   sv.assign [[BAR_VALUE]], [[VALUE_READ]] : !sv.net<i5>, i5
   // CHECK-NEXT: }
-  // CHECK-NEXT: [[BAR_FOUND_READ:%.*]] = sv.read_inout [[BAR_FOUND]]
-  // CHECK-NEXT: [[BAR_VALUE_READ:%.*]] = sv.read_inout [[BAR_VALUE]]
+  // CHECK-NEXT: [[BAR_FOUND_READ:%.*]] = sv.read [[BAR_FOUND]]
+  // CHECK-NEXT: [[BAR_VALUE_READ:%.*]] = sv.read [[BAR_VALUE]]
   // CHECK-NEXT: hw.output [[BAR_FOUND_READ]], [[BAR_VALUE_READ]] : i1, i5
   %0, %1 = sim.plusargs.value "bar" : i5
   hw.output %0, %1 : i1, i5

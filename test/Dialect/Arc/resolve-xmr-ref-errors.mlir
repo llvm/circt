@@ -18,7 +18,7 @@ module {
 
   hw.module @Top() {
     hw.instance "mid" sym @mid @Mid() -> ()
-    // expected-error @below {{unsupported sv.xmr.ref use by 'sv.assign'; only read-only uses (sv.read_inout) are supported}}
+    // expected-error @below {{unsupported sv.xmr.ref use by 'sv.assign'; only read-only uses (sv.read) are supported}}
     %x = sv.xmr.ref @p : !sv.net<i1>
     %t = hw.constant true
     sv.assign %x, %t : !sv.net<i1>, i1
@@ -61,7 +61,7 @@ module {
     hw.instance "bb" sym @bb @BlackBox() -> (out_clk: i1)
     // expected-error @below {{unable to resolve XMR into internal blackbox symbol; rerun with --arc-resolve-xmr=lower-blackbox-internal-to-zero to force zero-lowering}}
     %x = sv.xmr.ref @bbInternal : !sv.net<i1>
-    %r = sv.read_inout %x : !sv.net<i1>
+    %r = sv.read %x : !sv.net<i1>
     hw.output %r : i1
   }
 }
@@ -75,7 +75,7 @@ module {
   hw.module @Payload(out o : i8) {
     // expected-error @below {{cannot resolve XMR through conditionally guarded sv.bind; only unconditional sv.bind is supported}}
     %x = sv.xmr.ref @bindPath : !sv.net<i8>
-    %r = sv.read_inout %x : !sv.net<i8>
+    %r = sv.read %x : !sv.net<i8>
     hw.output %r : i8
   }
 
@@ -98,7 +98,7 @@ module {
   hw.module @Payload(out o : i8) {
     // expected-error @below {{payload module has non-bind instances; refusing to resolve bind-context XMR ambiguously}}
     %x = sv.xmr.ref @bindPath : !sv.net<i8>
-    %r = sv.read_inout %x : !sv.net<i8>
+    %r = sv.read %x : !sv.net<i8>
     hw.output %r : i8
   }
 

@@ -91,7 +91,7 @@ struct HasBeenResetConversion : public OpConversionPattern<HasBeenResetOp> {
 
     // Derive the actual result value:
     //   hasBeenReset = (hasBeenResetReg === 1) && (reset === 0);
-    auto regRead = sv::ReadInOutOp::create(rewriter, op.getLoc(), reg);
+    auto regRead = sv::ReadOp::create(rewriter, op.getLoc(), reg);
     auto regIsOne = rewriter.createOrFold<comb::ICmpOp>(
         op.getLoc(), comb::ICmpPredicate::ceq, regRead, constOne);
     auto resetIsZero = rewriter.createOrFold<comb::ICmpOp>(
