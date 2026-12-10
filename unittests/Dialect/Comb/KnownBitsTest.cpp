@@ -238,7 +238,7 @@ TEST(KnownBitsTest, ReplicateAndCallback) {
       %ext = comb.extract %cat from 4 : (i12) -> i6 // bits [9:4] = 10_00??
       %catZero = comb.concat %c10, %z, %masked : i4, i0, i4
       %extZero = comb.extract %catZero from 2 : (i8) -> i4 // bits [5:2] = 10_00
-      // Deep chain (> default maxDepth = 5) of XOR with all-ones.
+      // Deep chain (> default maxDepth = 2) of XOR with all-ones.
       %c15 = hw.constant 15 : i4
       %x1 = comb.xor %c10, %c15 : i4
       %x2 = comb.xor %x1, %c15 : i4
@@ -273,7 +273,7 @@ TEST(KnownBitsTest, ReplicateAndCallback) {
   auto extZero = cast<comb::ExtractOp>(*it++);
 
   // Replicate repeats known bits of %masked (00??) -> 00??00??.
-  KnownBits repKB = comb::computeKnownBits(rep);
+  KnownBits repKB = comb::computeKnownBits(rep, 3);
   EXPECT_EQ(repKB.Zero, APInt(8, 0b11001100));
   EXPECT_EQ(repKB.One, APInt(8, 0));
 
@@ -301,7 +301,7 @@ TEST(KnownBitsTest, ReplicateAndCallback) {
       ext,
       [&](Value v) {
         queried.insert(v);
-        return comb::computeKnownBits(v);
+        return comb::computeKnownBits(v, 3);
       },
       [&](Value v) { return v == cat.getResult(); });
   EXPECT_EQ(cachedExt.Zero, APInt(6, 0b011100));
@@ -310,18 +310,25 @@ TEST(KnownBitsTest, ReplicateAndCallback) {
   EXPECT_FALSE(queried.contains(c10));
 
   // Extracting across a zero-width operand in comb.concat skips the i0 operand.
-  KnownBits zeroExtKB = comb::computeKnownBits(extZero);
+  KnownBits zeroExtKB = comb::computeKnownBits(extZero, 3);
   EXPECT_EQ(zeroExtKB.Zero, APInt(4, 0b0111));
   EXPECT_EQ(zeroExtKB.One, APInt(4, 0b1000));
 
-  // Memoized callback evaluates deep chains beyond maxDepth = 5.
+  ++it; // c15
+  auto x1 = cast<comb::XorOp>(*it++);
+  auto x2 = cast<comb::XorOp>(*it++);
+  EXPECT_TRUE(comb::computeKnownBits(x1).isConstant());
+  EXPECT_TRUE(comb::computeKnownBits(x2).isUnknown());
+  EXPECT_TRUE(comb::computeKnownBits(x2, 3).isConstant());
+
+  // Memoized callback evaluates deep chains beyond maxDepth = 2.
   Value lastVal;
   for (; it != mod.getBodyBlock()->end(); ++it) {
     if (auto xorOp = dyn_cast<comb::XorOp>(*it))
       lastVal = xorOp.getResult();
   }
   ASSERT_TRUE(lastVal);
-  // Default maxDepth = 5 stops early and returns unknown.
+  // Default maxDepth = 2 stops early and returns unknown.
   EXPECT_TRUE(comb::computeKnownBits(lastVal).isUnknown());
   // Memoized callback computes exact constant (7 inversions of 1010 = 0101).
   DenseMap<Value, KnownBits> cache;
