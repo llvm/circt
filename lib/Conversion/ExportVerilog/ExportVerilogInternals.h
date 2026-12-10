@@ -16,7 +16,6 @@
 #include "circt/Dialect/HW/HWVisitors.h"
 #include "circt/Dialect/SV/SVOps.h"
 #include "circt/Dialect/SV/SVVisitors.h"
-#include "circt/Support/ProceduralRegionTrait.h"
 #include "mlir/IR/Location.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -430,13 +429,6 @@ static inline bool isExpressionAlwaysInline(Operation *op) {
     return true;
 
   if (isa<sv::SampledOp>(op))
-    return true;
-
-  // A string cannot exist inside a net, so a module-level string shall never
-  // be spilled into a wire. Move it into its users instead. These are pure
-  // operations, so re-evaluating them is safe.
-  if (isa<sv::ConstantStrOp, sv::SFormatFOp, sv::ConcatStrOp>(op) &&
-      !op->getParentOp()->hasTrait<ProceduralRegion>())
     return true;
 
   return false;

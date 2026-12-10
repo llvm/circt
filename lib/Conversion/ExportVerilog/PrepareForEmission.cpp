@@ -30,7 +30,6 @@
 #include "mlir/Interfaces/CallInterfaces.h"
 #include "mlir/Pass/Pass.h"
 #include "llvm/ADT/DenseSet.h"
-#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/CommandLine.h"
@@ -229,12 +228,10 @@ static void lowerFunctionCallResults(Operation *op) {
   }
 }
 
-/// Emit an explicit wire or logic to assign operation's result. This function
-/// is used to create a temporary to legalize a verilog expression or to
-/// resolve use-before-def in a graph region. If `emitWireAtBlockBegin` is true,
-/// a temporary wire will be created at the beginning of the block. Otherwise,
-/// a wire is created just after op's position so that we can inline the
-/// assignment into its wire declaration.
+/// Spill an operation's result to a temporary wire or variable to legalize an
+/// expression or resolve use-before-def in a graph region. The declaration is
+/// placed just after the operation to allow emission with an inline assignment,
+/// or at the beginning of the block if `emitWireAtBlockBegin` is true.
 static void lowerUsersToTemporaryWire(Operation &op,
                                       bool emitWireAtBlockBegin = false) {
   Block *block = op.getBlock();
@@ -256,8 +253,11 @@ static void lowerUsersToTemporaryWire(Operation &op,
       isResultInOut = true;
     }
 
-    // If the op is in a procedural region, use logic op.
-    if (isProceduralRegion)
+    // Strings cannot be nets. In graph regions, use a continuously driven
+    // variable instead.
+    bool useVariable =
+        isProceduralRegion || isa<sv::StringType>(wireElementType);
+    if (useVariable)
       newWire = sv::VarOp::create(builder, wireElementType, name);
     else
       newWire =
@@ -282,12 +282,13 @@ static void lowerUsersToTemporaryWire(Operation &op,
     if (isResultInOut)
       resultRead = ReadInOutOp::create(builder, result);
 
+    Value src = isResultInOut ? resultRead.getResult() : result;
     if (isProceduralRegion)
-      connect = BPAssignOp::create(
-          builder, newWire, isResultInOut ? resultRead.getResult() : result);
+      connect = BPAssignOp::create(builder, newWire, src);
+    else if (useVariable)
+      connect = VarAssignOp::create(builder, newWire, src);
     else
-      connect = AssignOp::create(
-          builder, newWire, isResultInOut ? resultRead.getResult() : result);
+      connect = AssignOp::create(builder, newWire, src);
 
     connect->moveAfter(&op);
     if (resultRead)
@@ -316,50 +317,6 @@ static void lowerUsersToTemporaryWire(Operation &op,
   // If the op has multiple results, create wires for each result.
   for (auto result : op.getResults())
     createWireForResult(result, StringAttr());
-}
-
-// Give each procedural block a single clone of a string op shared by all of its
-// users, spilling it to a temporary variable if it has multiple uses. Returns
-// false if users that need a copy each remain (e.g. a variable initialiser).
-static bool lowerStringPerProceduralBlock(
-    Operation *op, function_ref<Operation *(Operation *)> skipToWireBefore,
-    function_ref<void(Operation *)> handleOperands) {
-  // A module-level string user pulls the op into its procedural block once it
-  // is moved itself, so leave the op alone until then.
-  if (llvm::any_of(op->getUsers(), [](Operation *user) {
-        return isa<sv::SFormatFOp, sv::ConcatStrOp>(user) &&
-               !user->getParentOp()->hasTrait<ProceduralRegion>();
-      }))
-    return true;
-
-  llvm::MapVector<Block *, Operation *> clones;
-  for (OpOperand &use : llvm::make_early_inc_range(op->getUses())) {
-    Operation *user = skipToWireBefore(use.getOwner());
-    Block *block = user->getBlock();
-    if (!block->getParentOp()->hasTrait<ProceduralRegion>())
-      continue;
-
-    // Keep the clone before the earliest user so it dominates all of them.
-    Operation *&clone = clones[block];
-    if (!clone)
-      clone = OpBuilder(user).clone(*op);
-    else if (user->isBeforeInBlock(clone))
-      clone->moveBefore(user);
-    use.set(clone->getResult(0));
-  }
-
-  // Erase the op before handling its operands, so they only see the clones as
-  // users.
-  bool allUsesShared = op->use_empty();
-  if (allUsesShared)
-    op->erase();
-
-  for (Operation *clone : llvm::make_second_range(clones)) {
-    handleOperands(clone);
-    if (!clone->hasOneUse())
-      lowerUsersToTemporaryWire(*clone);
-  }
-  return allUsesShared;
 }
 
 // Given a side effect free "always inline" operation, make sure that it
@@ -397,11 +354,6 @@ static void lowerAlwaysInlineOperation(Operation *op,
       return wireOp;
     return user;
   };
-
-  if (isa<sv::SFormatFOp, sv::ConcatStrOp>(op) &&
-      lowerStringPerProceduralBlock(op, skipToWireImmediatelyBefore,
-                                    recursivelyHandleOperands))
-    return;
 
   // If this operation has multiple uses, duplicate it into N-1 of them in
   // turn.
@@ -819,14 +771,14 @@ bool EmittedExpressionStateManager::shouldSpillWireBasedOnState(Operation &op) {
   // to a wire.
   if (op.hasOneUse()) {
     auto *singleUser = *op.getUsers().begin();
-    if (isa<hw::OutputOp, sv::AssignOp, sv::BPAssignOp, hw::InstanceOp>(
-            singleUser))
+    if (isa<hw::OutputOp, sv::AssignOp, sv::VarAssignOp, sv::BPAssignOp,
+            hw::InstanceOp>(singleUser))
       return false;
 
     // If the single user is bitcast, we check the same property for the bitcast
     // op since bitcast op is no-op in system verilog.
     if (singleUser->hasOneUse() && isa<hw::BitcastOp>(singleUser) &&
-        isa<hw::OutputOp, sv::AssignOp, sv::BPAssignOp>(
+        isa<hw::OutputOp, sv::AssignOp, sv::VarAssignOp, sv::BPAssignOp>(
             *singleUser->getUsers().begin()))
       return false;
   }
