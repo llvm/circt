@@ -72,6 +72,8 @@ struct SynchronousData {
   std::optional<StringAttr> comment;
 };
 
+namespace {
+
 /// The fields of a ClockDomain object.
 class ClockDomain {
 public:
@@ -91,6 +93,8 @@ private:
   static StringAttr getString(om::evaluator::ObjectValue *object,
                               StringRef fieldName);
 };
+
+} // namespace
 
 FailureOr<ClockDomain> ClockDomain::get(om::evaluator::ObjectValue *object) {
   auto cls = object->getClassOp();
@@ -253,7 +257,8 @@ public:
 
       // Add to async ports if the name matches a provided option.
       bool isAsync =
-          llvm::any_of(options::sifiveClockDomainAsync, [&](auto asyncName) {
+          llvm::any_of(options::sifiveClockDomainAsync,
+                       [&](const auto &asyncName) {
             return asyncName == name.getValue();
           });
       if (isAsync) {
@@ -268,7 +273,8 @@ public:
 
       // Add to static ports if the name matches a provided option.
       bool isStatic =
-          llvm::any_of(options::sifiveClockDomainStatic, [&](auto staticName) {
+          llvm::any_of(options::sifiveClockDomainStatic,
+                       [&](const auto &staticName) {
             return staticName == name.getValue();
           });
       if (isStatic) {

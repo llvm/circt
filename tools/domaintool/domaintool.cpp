@@ -146,6 +146,8 @@ private:
   SmallVector<Value> domains;
 };
 
+} // namespace
+
 DomainBuilder::DomainBuilder(ModuleOp module, SymbolTable &symbolTable,
                              Location loc)
     : module(module), symbolTable(symbolTable), builder(module.getContext()),
@@ -277,6 +279,8 @@ DomainBuilder::evaluate(om::ClassLike target, ArrayRef<Value> actuals) {
   return cast<om::evaluator::ObjectValue>(result->get())->getField("target");
 }
 
+namespace {
+
 class DomainTool {
 
 public:
@@ -304,6 +308,8 @@ private:
   /// An output file (or directory) where outputs will be written.
   std::optional<std::unique_ptr<ToolOutputFile>> outputFile;
 };
+
+} // namespace
 
 LogicalResult DomainTool::processSourceMgr(llvm::SourceMgr &sourceMgr) {
   auto moduleOp = parseSourceFile<ModuleOp>(sourceMgr, &context);
@@ -563,8 +569,6 @@ LogicalResult DomainTool::execute() {
 
   return success();
 }
-
-} // namespace
 
 int main(int argc, char **argv) {
   // Set the bug report message to indicate users should file issues on
