@@ -3979,6 +3979,19 @@ SimulationOp::verifySymbolUses(mlir::SymbolTableCollection &symbolTable) {
 }
 
 //===----------------------------------------------------------------------===//
+// DomainOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult DomainOp::verify() {
+  // Field names must be unique.
+  SmallPtrSet<StringAttr, 4> names;
+  for (auto field : getFields().getAsRange<DomainFieldAttr>())
+    if (!names.insert(field.getName()).second)
+      return emitOpError() << "has duplicate field name " << field.getName();
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
 // WireOp
 //===----------------------------------------------------------------------===//
 
@@ -5031,6 +5044,14 @@ void ListCreateOp::print(OpAsmPrinter &p) {
   p.printOperands(getElements());
   p.printOptionalAttrDict((*this)->getAttrs());
   p << " : " << getType();
+}
+
+LogicalResult RegistryInsertOp::verify() {
+  auto flow = foldFlow(getRegistry());
+  if (!isValidSrc(flow))
+    return emitOpError("registry has ")
+           << toString(flow) << ", expected source or duplex flow";
+  return success();
 }
 
 LogicalResult ListCreateOp::verify() {
@@ -6258,6 +6279,39 @@ FIRRTLType TailPrimOp::inferReturnType(FIRRTLType input, int64_t amount,
 // VerbatimExprOp
 //===----------------------------------------------------------------------===//
 
+/// Verify that every inner reference in a verbatim op's symbols resolves.
+static LogicalResult verifyVerbatimSymbols(Operation *op, ArrayAttr symbols,
+                                           hw::InnerRefNamespace &ns) {
+  for (auto symbol : symbols)
+    if (auto innerRef = dyn_cast<hw::InnerRefAttr>(symbol))
+      if (!ns.lookup(innerRef))
+        return op->emitError() << "inner symbol reference " << innerRef
+                               << " could not be found";
+  return success();
+}
+
+/// Verify that every symbol reference in a verbatim op's symbols resolves.
+static LogicalResult
+verifyVerbatimFlatSymbolRefs(Operation *op, ArrayAttr symbols,
+                             SymbolTableCollection &symbolTable) {
+  for (auto symbol : symbols)
+    if (auto flatRef = dyn_cast<FlatSymbolRefAttr>(symbol))
+      if (!symbolTable.lookupNearestSymbolFrom(op, flatRef))
+        return op->emitOpError("references nonexistent symbol '")
+               << flatRef.getValue() << "'";
+  return success();
+}
+
+LogicalResult VerbatimExprOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
+  return verifyVerbatimSymbols(getOperation(), getSymbols(), ns);
+}
+
+LogicalResult
+VerbatimExprOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  return verifyVerbatimFlatSymbolRefs(getOperation(), getSymbols(),
+                                      symbolTable);
+}
+
 void VerbatimExprOp::getAsmResultNames(
     function_ref<void(Value, StringRef)> setNameFn) {
   // If the text is macro like, then use a pretty name.  We only take the
@@ -6276,6 +6330,16 @@ void VerbatimExprOp::getAsmResultNames(
 //===----------------------------------------------------------------------===//
 // VerbatimWireOp
 //===----------------------------------------------------------------------===//
+
+LogicalResult VerbatimWireOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
+  return verifyVerbatimSymbols(getOperation(), getSymbols(), ns);
+}
+
+LogicalResult
+VerbatimWireOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  return verifyVerbatimFlatSymbolRefs(getOperation(), getSymbols(),
+                                      symbolTable);
+}
 
 void VerbatimWireOp::getAsmResultNames(
     function_ref<void(Value, StringRef)> setNameFn) {
@@ -7150,6 +7214,16 @@ LogicalResult LayerBlockOp::verify() {
 
   // Verify the body of the region.
   FieldRefCache fieldRefCache;
+
+  // Find the underlying declaration containing a value.
+  auto getDeclaration = [&](Value value) {
+    // Alternate chasing static and dynamic indexing operation kinds.
+    auto ref = fieldRefCache.getFieldRefFromValue(value);
+    while (auto subaccess = ref.getValue().getDefiningOp<SubaccessOp>())
+      ref = fieldRefCache.getFieldRefFromValue(subaccess.getInput());
+    return ref;
+  };
+
   auto result = getBody(0)->walk<mlir::WalkOrder::PreOrder>(
       [&](Operation *op) -> WalkResult {
         // Skip nested layer blocks.  Those will be verified separately.
@@ -7182,14 +7256,6 @@ LogicalResult LayerBlockOp::verify() {
             return WalkResult::advance();
 
           // Verify that connects only drive values declared in the layer block.
-          // If we see a non-passive connect destination, then verify that the
-          // source is in the same layer block so that the source is not driven.
-          auto dest =
-              fieldRefCache.getFieldRefFromValue(connect.getDest()).getValue();
-          bool passive = true;
-          if (auto type =
-                  type_dyn_cast<FIRRTLBaseType>(connect.getDest().getType()))
-            passive = type.isPassive();
           // TODO: Improve this verifier.  This is intentionally _not_ verifying
           // a non-passive ConnectLike because it is hugely annoying to do
           // so---it requires a full understanding of if the connect is driving
@@ -7197,9 +7263,12 @@ LogicalResult LayerBlockOp::verify() {
           // which requires deep inspection of the type.  Eventually, the FIRRTL
           // pass pipeline will remove all flips (e.g., canonicalize connect to
           // matchingconnect) and this hole won't exist.
-          if (!passive)
-            return WalkResult::advance();
+          if (auto type =
+                  type_dyn_cast<FIRRTLBaseType>(connect.getDest().getType()))
+            if (!type.isPassive())
+              return WalkResult::advance();
 
+          auto dest = getDeclaration(connect.getDest()).getValue();
           if (isAncestorOfValueOwner(getOperation(), dest))
             return WalkResult::advance();
 
@@ -7210,6 +7279,28 @@ LogicalResult LayerBlockOp::verify() {
           diag.attachNote(getLoc()) << "enclosing layer block is defined here";
           diag.attachNote(dest.getLoc()) << "destination is defined here";
           return WalkResult::interrupt();
+        }
+
+        // An attach drives each operand, so each must be declared within.
+        if (auto attach = dyn_cast<AttachOp>(op)) {
+          for (auto operand : attach.getAttached()) {
+            auto decl = getDeclaration(operand);
+            if (isAncestorOfValueOwner(getOperation(), decl.getValue()))
+              continue;
+
+            auto diag = attach.emitOpError() << "attaches to ";
+            auto [name, rootKnown] = getFieldName(decl);
+            if (rootKnown)
+              diag << "\"" << name << "\"";
+            else
+              diag << "an operand";
+            diag << " which is defined outside its enclosing layer block"
+                 << " for layer " << getLayerName();
+            diag.attachNote(getLoc())
+                << "enclosing layer block is defined here";
+            diag.attachNote(decl.getLoc()) << "operand is defined here";
+            return WalkResult::interrupt();
+          }
         }
 
         return WalkResult::advance();

@@ -16,6 +16,7 @@
 #include "circt/Dialect/HW/HWVisitors.h"
 #include "circt/Dialect/SV/SVOps.h"
 #include "circt/Dialect/SV/SVVisitors.h"
+#include "circt/Support/ProceduralRegionTrait.h"
 #include "mlir/IR/Location.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -301,18 +302,18 @@ public:
   }
 
   ~StringOrOpToEmit() {
-    if (const void *ptr = pointerData.dyn_cast<const void *>())
+    if (const void *ptr = llvm::dyn_cast_if_present<const void *>(pointerData))
       free(const_cast<void *>(ptr));
   }
 
   /// If the value is an Operation*, return it.  Otherwise return null.
   Operation *getOperation() const {
-    return pointerData.dyn_cast<Operation *>();
+    return llvm::dyn_cast_if_present<Operation *>(pointerData);
   }
 
   /// If the value wraps a string, return it.  Otherwise return null.
   StringRef getStringData() const {
-    if (const void *ptr = pointerData.dyn_cast<const void *>())
+    if (const void *ptr = llvm::dyn_cast_if_present<const void *>(pointerData))
       return StringRef((const char *)ptr, length);
     return StringRef();
   }
@@ -430,6 +431,13 @@ static inline bool isExpressionAlwaysInline(Operation *op) {
     return true;
 
   if (isa<sv::SampledOp>(op))
+    return true;
+
+  // A string cannot exist inside a net, so a module-level string shall never
+  // be spilled into a wire. Duplicate it into each user instead. These are
+  // pure operations, so re-evaluating them is safe.
+  if (isa<sv::ConstantStrOp, sv::SFormatFOp, sv::ConcatStrOp>(op) &&
+      !op->getParentOp()->hasTrait<ProceduralRegion>())
     return true;
 
   return false;

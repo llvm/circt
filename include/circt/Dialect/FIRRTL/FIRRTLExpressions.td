@@ -1040,7 +1040,9 @@ def Mux4CellIntrinsicOp : PrimOp<"int.mux4cell"> {
 //===----------------------------------------------------------------------===//
 
 def VerbatimExprOp : FIRRTLOp<"verbatim.expr",
-                              [Pure, HasCustomSSAName]> {
+    [Pure, HasCustomSSAName,
+     DeclareOpInterfaceMethods<InnerRefUserOpInterface>,
+     DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
   let summary = "Expression that expands to a value given SystemVerilog text";
   let description = [{
     This operation produces a typed value expressed by a string of
@@ -1073,7 +1075,9 @@ def VerbatimExprOp : FIRRTLOp<"verbatim.expr",
 }
 
 def VerbatimWireOp : FIRRTLOp<"verbatim.wire",
-                              [Pure, HasCustomSSAName]> {
+    [Pure, HasCustomSSAName,
+     DeclareOpInterfaceMethods<InnerRefUserOpInterface>,
+     DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
   let summary = "Expression with wire semantics that expands to a value given "
                 "SystemVerilog text";
   let description = [{
@@ -1363,15 +1367,41 @@ def ListConcatOp : FIRRTLOp<"list.concat", [Pure, SameOperandsAndResultType]> {
   let assemblyFormat = "$subLists attr-dict `:` type($result)";
 }
 
+def ListLengthOp : FIRRTLOp<"list.length", [Pure]> {
+  let summary = "Return the number of elements in a list";
+  let description = [{
+    Returns an Integer property value equal to the number of elements in the
+    list. The element type may be any legal property type.
+
+    Example:
+    ```mlir
+    %length = firrtl.list.length %list : !firrtl.list<string>
+    ```
+  }];
+
+  let arguments = (ins ListType:$list);
+  let results = (outs FIntegerType:$result);
+
+  let assemblyFormat = "$list attr-dict `:` type($list)";
+}
+
 def ListContainsOp : FIRRTLOp<"list.contains", [Pure,
     TypesMatchWith<"list element type should match search element type",
                    "list", "element",
                    "type_cast<ListType>($_self).getElementType()">]> {
   let summary = "Test whether a list contains a property value";
   let description = [{
-    Returns true if the list contains an element equal to the specified value.
-    Elements can only be those that support equality via `prop.eq`: strings,
-    integers, or booleans.
+    Returns true if the list contains an element equal to the specified value,
+    using the equality semantics of `prop.eq`.
+
+    Strings, integers, and booleans are compared by value. Class and AnyRef
+    elements are compared by object identity, not by structural equality of
+    object fields.
+
+    The search element and list element must have the same type. This differs
+    from what is allowed in FIRRTL syntax where domains or classes can be used
+    as the element. To bridge this syntactic difference, `object.anyref_cast`
+    and `domain.anyref_cast` are used.
 
     Example:
     ```mlir
@@ -1379,11 +1409,53 @@ def ListContainsOp : FIRRTLOp<"list.contains", [Pure,
     ```
   }];
 
-  let arguments = (ins ListType:$list,
-                       AnyTypeOf<[StringType, BoolType, FIntegerType]>:$element);
+  let arguments = (ins ListType:$list, PropEqualityType:$element);
   let results = (outs BoolType:$result);
 
   let assemblyFormat = "$list `,` $element attr-dict `:` type($list)";
+}
+
+def OptionCreateOp : FIRRTLOp<"option.create", [Pure,
+    OptionalTypesMatchWith<"option element type should match value type",
+                           "result", "value",
+                           "cast<OptionType>($_self).getElementType()">]> {
+  let summary = "Produce an optional property value";
+  let description = [{
+    Produces an empty option when no value is provided, or an option containing
+    the provided value. The value must have the option's element type.
+
+    Example:
+    ```mlir
+    %none = firrtl.option.create : !firrtl.option<integer>
+    %some = firrtl.option.create %value : !firrtl.option<integer>
+    ```
+  }];
+  let arguments = (ins Optional<PropertyType>:$value);
+  let results = (outs OptionType:$result);
+  let assemblyFormat = "($value^)? attr-dict `:` type($result)";
+}
+
+def OptionGetOrElseOp : FIRRTLOp<"option.get_or_else", [Pure,
+    TypesMatchWith<"option element type should match default value type",
+                   "option", "defaultValue",
+                   "cast<OptionType>($_self).getElementType()">,
+    TypesMatchWith<"option element type should match result type",
+                   "option", "result",
+                   "cast<OptionType>($_self).getElementType()">]> {
+  let summary = "Return an option's value or a default";
+  let description = [{
+    Returns the value contained in the option if it is not empty, and the
+    default value otherwise. The default and result have the option's element
+    type.
+
+    Example:
+    ```mlir
+    %value = firrtl.option.get_or_else %option, %default : !firrtl.option<integer>
+    ```
+  }];
+  let arguments = (ins OptionType:$option, PropertyType:$defaultValue);
+  let results = (outs PropertyType:$result);
+  let assemblyFormat = "$option `,` $defaultValue attr-dict `:` type($option)";
 }
 
 def BoolConstantOp : FIRRTLOp<"bool", [Pure, ConstantLike]> {
@@ -1577,8 +1649,11 @@ def StringConcatOp : FIRRTLOp<"string.concat", [Pure, SameOperandsAndResultType]
 def PropEqOp : FIRRTLOp<"prop.eq", [Pure, AllTypesMatch<["lhs", "rhs"]>]> {
   let summary = "Compare two property values for equality";
   let description = [{
-    Compares two property values (String, Bool, or Integer) of the same type
-    for equality, producing a boolean result.
+    Compares two property values (String, Bool, Integer, Class, or AnyRef) of the
+    same type for equality, producing a boolean result. Strings, booleans, and
+    integers are compared by value. Class and AnyRef values are compared by object
+    identity, not by structural equality of object fields. Property assignments
+    and conversion to AnyRef preserve object identity.
 
     Example:
     ```mlir
@@ -1586,35 +1661,12 @@ def PropEqOp : FIRRTLOp<"prop.eq", [Pure, AllTypesMatch<["lhs", "rhs"]>]> {
     ```
   }];
 
-  let arguments = (ins AnyTypeOf<[StringType, BoolType, FIntegerType]>:$lhs,
-                       AnyTypeOf<[StringType, BoolType, FIntegerType]>:$rhs);
+  let arguments = (ins PropEqualityType:$lhs, PropEqualityType:$rhs);
   let results = (outs BoolType:$result);
 
   let assemblyFormat = "$lhs `,` $rhs attr-dict `:` type($lhs)";
 
   let hasFolder = 1;
-}
-
-def ObjectEqOp : FIRRTLOp<"object.eq", [Pure]> {
-  let summary = "Compare two object references for identity equality";
-  let description = [{
-    Returns true if the operands refer to the same object, and false otherwise.
-    This compares object identity, not the structural equality of object fields.
-    Each operand can be a class type or AnyRef, and the operands need not have
-    the same type. Property assignments and conversion to AnyRef preserve object
-    identity.
-
-    Example:
-    ```mlir
-    %result = firrtl.object.eq %lhs, %rhs : !firrtl.class<@Foo()>, !firrtl.anyref
-    ```
-  }];
-
-  let arguments = (ins AnyTypeOf<[ClassType, AnyRefType]>:$lhs,
-                       AnyTypeOf<[ClassType, AnyRefType]>:$rhs);
-  let results = (outs BoolType:$result);
-
-  let assemblyFormat = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs)";
 }
 
 class BoolBinaryPrimOp<string mnemonic, list<Trait> traits = []> :

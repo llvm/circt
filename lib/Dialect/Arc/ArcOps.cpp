@@ -8,8 +8,8 @@
 
 #include "circt/Dialect/Arc/ArcOps.h"
 #include "circt/Dialect/HW/HWOpInterfaces.h"
+#include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/HWTypes.h"
-#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/OpImplementation.h"
 #include "mlir/IR/PatternMatch.h"
@@ -323,24 +323,57 @@ LogicalResult ModelOp::verify() {
   return success();
 }
 
-LogicalResult ModelOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
-  auto fnAttrs = std::array{getInitialFnAttr(), getFinalFnAttr()};
-  auto nouns = std::array{"initializer", "finalizer"};
-  for (auto [fnAttr, noun] : llvm::zip(fnAttrs, nouns)) {
+/// Verify the initial, eval, and final functions referenced by a model op.
+///
+/// Each function must exist, take arguments of the `expectedArgs` types, and
+/// return nothing. `argsMismatch` describes the expected arguments in the error
+/// emitted on a mismatch.
+static LogicalResult
+verifyModelFunctions(Operation *op, SymbolTableCollection &symbolTable,
+                     std::array<FlatSymbolRefAttr, 3> fnAttrs,
+                     TypeRange expectedArgs, StringRef argsMismatch) {
+  auto nouns = std::array{"initializer", "eval function", "finalizer"};
+  for (unsigned i = 0; i < fnAttrs.size(); ++i) {
+    auto fnAttr = fnAttrs[i];
+    StringRef noun = nouns[i];
     if (!fnAttr)
       continue;
-    auto fn = symbolTable.lookupNearestSymbolFrom<func::FuncOp>(*this, fnAttr);
+    auto fn =
+        symbolTable.lookupNearestSymbolFrom<FunctionOpInterface>(op, fnAttr);
     if (!fn)
-      return emitOpError() << noun << " '" << fnAttr.getValue()
-                           << "' does not reference a valid function";
-    if (!llvm::equal(fn.getArgumentTypes(), getBody().getArgumentTypes())) {
-      auto diag = emitError() << noun << " '" << fnAttr.getValue()
-                              << "' arguments must match arguments of model";
+      return op->emitOpError() << noun << " '" << fnAttr.getValue()
+                               << "' does not reference a valid function";
+    auto emitFnError = [&](StringRef message) {
+      auto diag = op->emitOpError()
+                  << noun << " '" << fnAttr.getValue() << "' " << message;
       diag.attachNote(fn.getLoc()) << noun << " declared here:";
       return diag;
-    }
+    };
+    if (!llvm::equal(fn.getArgumentTypes(), expectedArgs))
+      return emitFnError(argsMismatch);
+    if (fn.getNumResults() != 0)
+      return emitFnError("must return nothing");
   }
   return success();
+}
+
+LogicalResult ModelOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  return verifyModelFunctions(
+      *this, symbolTable,
+      {getInitialFnAttr(), getEvalFnAttr(), getFinalFnAttr()},
+      getBody().getArgumentTypes(), "arguments must match arguments of model");
+}
+
+//===----------------------------------------------------------------------===//
+// RuntimeModelOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult
+RuntimeModelOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  return verifyModelFunctions(
+      *this, symbolTable,
+      {getInitialFnAttr(), getEvalFnAttr(), getFinalFnAttr()},
+      StorageType::get(getContext()), "must take a single storage argument");
 }
 
 //===----------------------------------------------------------------------===//

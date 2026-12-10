@@ -314,7 +314,8 @@ SmallVector<Value> CompressorTree::compressUsingTiming(OpBuilder &builder,
   return columnsToAddends(builder, targetHeight);
 }
 
-void CompressorTree::dump() const {
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+LLVM_DUMP_METHOD void CompressorTree::dump() const {
   llvm::dbgs() << "Compressor Tree: Height = " << getMaxHeight()
                << ", Number of FA = " << numFullAdders
                << ", Number of Stages = " << numStages
@@ -345,6 +346,7 @@ void CompressorTree::dump() const {
     llvm::dbgs() << "]\n";
   }
 }
+#endif
 
 //===----------------------------------------------------------------------===//
 // TableGen generated logic.

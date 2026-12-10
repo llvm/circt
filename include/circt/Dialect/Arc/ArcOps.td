@@ -435,27 +435,23 @@ def MemoryWriteOp : ArcOp<"memory_write", [
   }];
 }
 
-//===----------------------------------------------------------------------===//
-// (Pseudo) Clock Trees
-//===----------------------------------------------------------------------===//
-
-class ClockTreeLikeOp<string mnemonic, list<Trait> traits = []>:
-  ArcOp<mnemonic, !listconcat(traits, [
+def InitialOp : ArcOp<"initial", [
     RecursiveMemoryEffects, NoTerminator, NoRegionArguments, SingleBlock,
     HasParent<"ModelOp">
-])> {
-  let regions = (region SizedRegion<1>:$body);
-}
-
-def InitialOp : ClockTreeLikeOp<"initial"> {
+]> {
   let summary = "Region to be executed at the start of simulation";
+  let regions = (region SizedRegion<1>:$body);
   let assemblyFormat = [{
     attr-dict-with-keyword $body
   }];
 }
 
-def FinalOp : ClockTreeLikeOp<"final"> {
+def FinalOp : ArcOp<"final", [
+    RecursiveMemoryEffects, NoTerminator, NoRegionArguments, SingleBlock,
+    HasParent<"ModelOp">
+]> {
   let summary = "Region to be executed at the end of simulation";
+  let regions = (region SizedRegion<1>:$body);
   let assemblyFormat = [{
     attr-dict-with-keyword $body
   }];
@@ -1046,9 +1042,10 @@ def SimInstantiateOp : ArcOp<"sim.instantiate",
    DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
   let summary = "Instantiates an Arc model for simulation";
   let description = [{
-    Creates an instance of an Arc model in scope, in order to simulate it.
-    The model can be used from within the associated region, modelling its
-    lifetime.
+    Creates an instance of an Arc model in scope, in order to simulate it. The
+    model can be used from within the associated region, modelling its lifetime.
+    The model's initial procedures run before the region, and its final
+    procedures run after the region.
   }];
   let regions = (region SizedRegion<1>:$body);
 
@@ -1177,6 +1174,13 @@ def ModelOp : ArcOp<"model", [
   let description = [{
     A model with stratified clocks. The `io` optional attribute
     specifies the I/O of the module associated to this model.
+
+    Initially, the body contains the model's entire behavior. State allocation
+    assigns storage offsets to the state and memory allocations in the body.
+    Afterwards, the initial, eval, and final behavior of the model can be
+    extracted into separate functions, which are then referenced through the
+    `initial`, `eval`, and `final` attributes. Once extracted, the body
+    only describes the model's storage layout.
   }];
   let arguments = (ins
     SymbolNameAttr:$sym_name,
@@ -1184,6 +1188,7 @@ def ModelOp : ArcOp<"model", [
     TypeAttrOf<ModuleType>:$io,
     OptionalAttr<UI32Attr>:$storageBytes,
     OptionalAttr<FlatSymbolRefAttr>:$initialFn,
+    OptionalAttr<FlatSymbolRefAttr>:$evalFn,
     OptionalAttr<FlatSymbolRefAttr>:$finalFn,
     OptionalAttr<TraceTapArrayAttr>:$traceTaps);
   let regions = (region SizedRegion<1>:$body);
@@ -1191,8 +1196,9 @@ def ModelOp : ArcOp<"model", [
   let assemblyFormat = [{
     $sym_name `io` $io
     (`storageBytes` $storageBytes^)?
-    (`initializer` $initialFn^)?
-    (`finalizer` $finalFn^)?
+    (`initial` $initialFn^)?
+    (`eval` $evalFn^)?
+    (`final` $finalFn^)?
     (`traceTaps` $traceTaps^)?
     attr-dict-with-keyword $body
   }];
@@ -1408,7 +1414,8 @@ def VectorizeReturnOp : ArcOp<"vectorize.return", [
 }
 
 def RuntimeModelOp : ArcOp<"runtime.model", [
-  HasParent<"::mlir::ModuleOp">, Pure, SymbolName, SymbolVisibility, Symbol
+  HasParent<"::mlir::ModuleOp">, Pure, SymbolName, SymbolVisibility, Symbol,
+  DeclareOpInterfaceMethods<SymbolUserOpInterface>
 ]> {
   let summary = "Provides static metadata of an Arc model used by the runtime";
   let description = [{
@@ -1417,16 +1424,28 @@ def RuntimeModelOp : ArcOp<"runtime.model", [
     - name: Name of the model
     - numStateBytes: Number of bytes required to store the model's internal
         state
+    - initialFn: Optional function that runs the model's initial procedures
+    - evalFn: Function that evaluates the model
+    - finalFn: Optional function that runs the model's final procedures
     - traceTaps: Traced signal metadata
+
+    The model functions take a pointer to the model's storage as their only
+    argument.
   }];
   let arguments = (ins
     SymbolNameAttr:$sym_name,
     OptionalAttr<StrAttr>:$sym_visibility,
     StrAttr:$modelName,
     I64Attr:$numStateBytes,
+    OptionalAttr<FlatSymbolRefAttr>:$initialFn,
+    FlatSymbolRefAttr:$evalFn,
+    OptionalAttr<FlatSymbolRefAttr>:$finalFn,
     OptionalAttr<TraceTapArrayAttr>:$traceTaps);
   let assemblyFormat = [{
     $sym_name $modelName `numStateBytes` $numStateBytes
+    (`initial` $initialFn^)?
+    `eval` $evalFn
+    (`final` $finalFn^)?
     (`traceTaps` $traceTaps^)? attr-dict
   }];
 }

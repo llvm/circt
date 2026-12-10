@@ -38,6 +38,82 @@ om.class @SimpleList() -> (result: !om.list<!om.integer>) {
   om.class.fields %list : !om.list<!om.integer>
 }
 
+om.class private @LengthParameter(%values: !om.list<!om.integer>) -> (length: !om.integer) {
+  %length = om.list_length %values : !om.list<!om.integer>
+  om.class.fields %length : !om.integer
+}
+
+// CHECK-LABEL: om.class @LengthTests
+// CHECK-DAG:     %[[ONE:.+]] = om.constant #om.integer<1 : si64>
+// CHECK-DAG:     %[[TWO:.+]] = om.constant #om.integer<2 : si64>
+// CHECK-DAG:     %[[UNKNOWN:.+]] = om.unknown : !om.integer
+// CHECK:         om.class.fields %[[TWO]], %[[ONE]], %[[UNKNOWN]]
+om.class @LengthTests(
+  %a: !om.integer,
+  %b: !om.integer
+) -> (
+  concatenated: !om.integer,
+  unknownElement: !om.integer,
+  unknownList: !om.integer
+) {
+  %head = om.list_create %a : !om.integer
+  %tail = om.list_create %b : !om.integer
+  %empty = om.constant #om.list<!om.integer, []> : !om.list<!om.integer>
+
+  %joined = om.list_concat %head, %empty, %tail : !om.list<!om.integer>
+  %child = om.object @LengthParameter(%joined) : (!om.list<!om.integer>) -> !om.class.type<@LengthParameter>
+  %length = om.object.field %child["length"] : (!om.class.type<@LengthParameter>) -> !om.integer
+
+  %unknownString = om.unknown : !om.string
+  %constructed = om.list_create %unknownString : !om.string
+  %knownLength = om.list_length %constructed : !om.list<!om.string>
+
+  %unknownList = om.unknown : !om.list<!om.integer>
+  %unknownLength = om.list_length %unknownList : !om.list<!om.integer>
+
+  om.class.fields %length, %knownLength, %unknownLength : !om.integer, !om.integer, !om.integer
+}
+
+om.class private @OptionParameter(%option: !om.option<!om.string>) -> (option: !om.option<!om.string>) {
+  om.class.fields %option : !om.option<!om.string>
+}
+
+// Options survive object inlining.
+// CHECK-LABEL: om.class @OptionTests
+// CHECK-DAG:     %[[VALUE:.+]] = om.constant "value" : !om.string
+// CHECK-DAG:     %[[DEFAULT:.+]] = om.constant "default" : !om.string
+// CHECK-DAG:     %[[SOME:.+]] = om.option_create %[[VALUE]] : <!om.string>
+// CHECK-DAG:     %[[NONE:.+]] = om.option_create : <!om.string>
+// CHECK:         %[[UNKNOWN_OPTION_RESULT:.+]] = om.unknown : !om.string
+// CHECK-NEXT:    %[[UNKNOWN_DEFAULT_RESULT:.+]] = om.unknown : !om.string
+// CHECK-NEXT:    om.class.fields %[[SOME]], %[[NONE]], %[[VALUE]], %[[DEFAULT]], %[[UNKNOWN_OPTION_RESULT]], %[[UNKNOWN_DEFAULT_RESULT]]
+om.class @OptionTests(%option: !om.option<!om.string>) -> (
+  some: !om.option<!om.string>,
+  none: !om.option<!om.string>,
+  present: !om.string,
+  empty: !om.string,
+  unknownOption: !om.string,
+  unknownDefault: !om.string
+) {
+  %value = om.constant "value" : !om.string
+  %default = om.constant "default" : !om.string
+  %some = om.option_create %value : !om.option<!om.string>
+  %none = om.option_create : !om.option<!om.string>
+  %someChild = om.object @OptionParameter(%some) : (!om.option<!om.string>) -> !om.class.type<@OptionParameter>
+  %noneChild = om.object @OptionParameter(%none) : (!om.option<!om.string>) -> !om.class.type<@OptionParameter>
+  %someField = om.object.field %someChild["option"] : (!om.class.type<@OptionParameter>) -> !om.option<!om.string>
+  %noneField = om.object.field %noneChild["option"] : (!om.class.type<@OptionParameter>) -> !om.option<!om.string>
+  %present = om.option_get_or_else %someField, %default : !om.option<!om.string>
+  %empty = om.option_get_or_else %noneField, %default : !om.option<!om.string>
+  %unknownOption = om.unknown : !om.option<!om.string>
+  %unknownOptionResult = om.option_get_or_else %unknownOption, %default : !om.option<!om.string>
+
+  // Use an unresolved option so get_or_else cannot fold before propagation.
+  %unknownDefaultResult = om.option_get_or_else %option, %unknownOptionResult : !om.option<!om.string>
+
+  om.class.fields %someField, %noneField, %present, %empty, %unknownOptionResult, %unknownDefaultResult : !om.option<!om.string>, !om.option<!om.string>, !om.string, !om.string, !om.string, !om.string
+}
+
 // Test direct list membership folding across list construction, concatenation,
 // and constant list attributes.
 // CHECK-LABEL: om.class @ContainsTests
@@ -107,13 +183,13 @@ om.class @ContainsParameterTop() -> (found: i1) {
   om.class.fields %found : i1
 }
 
-// Unknown inputs use the existing pure-op propagation policy.
+// Empty lists return false even for unknown elements.
+// Unknown lists return unknown.
 // CHECK-LABEL: om.class @ContainsUnknown() -> (elementResult: i1, listResult: i1) {
-// CHECK:   %0 = om.unknown : !om.string
-// CHECK-NEXT:   %1 = om.unknown : i1
-// CHECK-NEXT:   %2 = om.unknown : !om.list<!om.string>
-// CHECK-NEXT:   %3 = om.unknown : i1
-// CHECK-NEXT:   om.class.fields %1, %3 : i1, i1
+// CHECK:   %[[FALSE:.+]] = om.constant false
+// CHECK:   %{{.+}} = om.unknown : !om.list<!om.string>
+// CHECK-NEXT:   %[[RESULT:.+]] = om.unknown : i1
+// CHECK-NEXT:   om.class.fields %[[FALSE]], %[[RESULT]] : i1, i1
 // CHECK: }
 om.class @ContainsUnknown() -> (elementResult: i1, listResult: i1) {
   %unknownElement = om.unknown : !om.string
@@ -149,66 +225,62 @@ om.class @ContainsUnknownMembers() -> (foo: i1, bar: i1, baz: i1) {
   om.class.fields %4, %5, %7 : i1, i1, i1
 }
 
-om.class private @ObjectEqValue() {
+om.class private @PropEqValue() {
   om.class.fields
 }
 
 // Compare identities after inlining, including a field-projected alias.
 // Distinct objects with identical fields are not equal.
-// CHECK-LABEL: om.class @ObjectEqTests
+// CHECK-LABEL: om.class @PropEqTests
 // CHECK-DAG:   %[[TRUE:.+]] = om.constant true
 // CHECK-DAG:   %[[FALSE:.+]] = om.constant false
-// CHECK:   om.class.fields %[[FALSE]], %[[FALSE]], %[[TRUE]] : i1, i1, i1
+// CHECK:   om.class.fields %[[FALSE]], %[[FALSE]], %[[TRUE]], %[[FALSE]] : i1, i1, i1, i1
 // CHECK-NEXT: }
-om.class @ObjectEqTests() -> (not_equal: i1, different_class: i1, field: i1) {
-  %a = om.object @ObjectEqValue() : () -> !om.class.type<@ObjectEqValue>
-  %b = om.object @ObjectEqValue() : () -> !om.class.type<@ObjectEqValue>
-  %box = om.object @ObjectEqBox(%a) : (!om.class.type<@ObjectEqValue>) -> !om.class.type<@ObjectEqBox>
-  %field = om.object.field %box["value"] : (!om.class.type<@ObjectEqBox>) -> !om.class.type<@ObjectEqValue>
-  %notEqual = om.object.eq %a, %b : !om.class.type<@ObjectEqValue>, !om.class.type<@ObjectEqValue>
-  %differentClass = om.object.eq %a, %box : !om.class.type<@ObjectEqValue>, !om.class.type<@ObjectEqBox>
-  %fieldEqual = om.object.eq %a, %field : !om.class.type<@ObjectEqValue>, !om.class.type<@ObjectEqValue>
-  om.class.fields %notEqual, %differentClass, %fieldEqual : i1, i1, i1
+om.class @PropEqTests() -> (not_equal: i1, different_class: i1, field: i1,
+                           unknown_fields: i1) {
+  %a = om.object @PropEqValue() : () -> !om.class.type<@PropEqValue>
+  %b = om.object @PropEqValue() : () -> !om.class.type<@PropEqValue>
+  %box = om.object @PropEqBox(%a) : (!om.class.type<@PropEqValue>) -> !om.class.type<@PropEqBox>
+  %field = om.object.field %box["value"] : (!om.class.type<@PropEqBox>) -> !om.class.type<@PropEqValue>
+  %notEqual = om.prop.eq %a, %b : !om.class.type<@PropEqValue>
+  %aAny = om.any_cast %a : (!om.class.type<@PropEqValue>) -> !om.any
+  %boxAny = om.any_cast %box : (!om.class.type<@PropEqBox>) -> !om.any
+  %differentClass = om.prop.eq %aAny, %boxAny : !om.any
+  %fieldEqual = om.prop.eq %a, %field : !om.class.type<@PropEqValue>
+
+  // Unknown fields do not make an allocated object's identity unknown.
+  %unknown = om.unknown : !om.class.type<@PropEqValue>
+  %unknownBoxA = om.object @PropEqBox(%unknown) : (!om.class.type<@PropEqValue>) -> !om.class.type<@PropEqBox>
+  %unknownBoxB = om.object @PropEqBox(%unknown) : (!om.class.type<@PropEqValue>) -> !om.class.type<@PropEqBox>
+  %unknownFields = om.prop.eq %unknownBoxA, %unknownBoxB : !om.class.type<@PropEqBox>
+  om.class.fields %notEqual, %differentClass, %fieldEqual, %unknownFields : i1, i1, i1, i1
 }
 
-om.class private @ObjectEqBox(%value: !om.class.type<@ObjectEqValue>) -> (value: !om.class.type<@ObjectEqValue>) {
-  om.class.fields %value : !om.class.type<@ObjectEqValue>
+om.class private @PropEqBox(%value: !om.class.type<@PropEqValue>) -> (value: !om.class.type<@PropEqValue>) {
+  om.class.fields %value : !om.class.type<@PropEqValue>
 }
 
 // Unknown references propagate on either side of a comparison with another
 // reference, but are equal to themselves, including when cast to any.
-// CHECK-LABEL: om.class @ObjectEqUnknown
+// CHECK-LABEL: om.class @PropEqUnknown
 // CHECK-DAG:   %[[LHS:.+]] = om.unknown : i1
 // CHECK-DAG:   %[[RHS:.+]] = om.unknown : i1
 // CHECK-DAG:   %[[TRUE:.+]] = om.constant true
 // CHECK-DAG:   %[[DISTINCT:.+]] = om.unknown : i1
 // CHECK-NEXT:   om.class.fields %[[LHS]], %[[RHS]], %[[TRUE]], %[[TRUE]], %[[DISTINCT]] : i1, i1, i1, i1, i1
 // CHECK-NEXT: }
-om.class @ObjectEqUnknown() -> (lhs: i1, rhs: i1, same: i1, any: i1,
-                               distinct: i1) {
-  %known = om.object @ObjectEqValue() : () -> !om.class.type<@ObjectEqValue>
-  %unknown = om.unknown : !om.class.type<@ObjectEqValue>
-  %unknownAny = om.any_cast %unknown : (!om.class.type<@ObjectEqValue>) -> !om.any
-  %lhs = om.object.eq %unknown, %known : !om.class.type<@ObjectEqValue>, !om.class.type<@ObjectEqValue>
-  %rhs = om.object.eq %known, %unknown : !om.class.type<@ObjectEqValue>, !om.class.type<@ObjectEqValue>
-  %same = om.object.eq %unknown, %unknown : !om.class.type<@ObjectEqValue>, !om.class.type<@ObjectEqValue>
-  %any = om.object.eq %unknown, %unknownAny : !om.class.type<@ObjectEqValue>, !om.any
-  %otherUnknown = om.unknown : !om.class.type<@ObjectEqValue>
-  %distinct = om.object.eq %unknown, %otherUnknown : !om.class.type<@ObjectEqValue>, !om.class.type<@ObjectEqValue>
+om.class @PropEqUnknown() -> (lhs: i1, rhs: i1, same: i1, any: i1,
+                             distinct: i1) {
+  %known = om.object @PropEqValue() : () -> !om.class.type<@PropEqValue>
+  %unknown = om.unknown : !om.class.type<@PropEqValue>
+  %unknownAny = om.any_cast %unknown : (!om.class.type<@PropEqValue>) -> !om.any
+  %lhs = om.prop.eq %unknown, %known : !om.class.type<@PropEqValue>
+  %rhs = om.prop.eq %known, %unknown : !om.class.type<@PropEqValue>
+  %same = om.prop.eq %unknown, %unknown : !om.class.type<@PropEqValue>
+  %any = om.prop.eq %unknownAny, %unknownAny : !om.any
+  %otherUnknown = om.unknown : !om.class.type<@PropEqValue>
+  %distinct = om.prop.eq %unknown, %otherUnknown : !om.class.type<@PropEqValue>
   om.class.fields %lhs, %rhs, %same, %any, %distinct : i1, i1, i1, i1, i1
-}
-
-// Unknown fields do not make an allocated object's identity unknown.
-// CHECK-LABEL: om.class @ObjectEqUnknownFields
-// CHECK:   %[[FALSE:.+]] = om.constant false
-// CHECK:   om.class.fields %[[FALSE]] : i1
-// CHECK-NEXT: }
-om.class @ObjectEqUnknownFields() -> (not_equal: i1) {
-  %unknown = om.unknown : !om.class.type<@ObjectEqValue>
-  %a = om.object @ObjectEqBox(%unknown) : (!om.class.type<@ObjectEqValue>) -> !om.class.type<@ObjectEqBox>
-  %b = om.object @ObjectEqBox(%unknown) : (!om.class.type<@ObjectEqValue>) -> !om.class.type<@ObjectEqBox>
-  %notEqual = om.object.eq %a, %b : !om.class.type<@ObjectEqBox>, !om.class.type<@ObjectEqBox>
-  om.class.fields %notEqual : i1
 }
 
 // Test integer operations (add, mul, shr, shl)
@@ -369,4 +441,84 @@ om.class private @PrivateModeTop() -> (value: !om.integer) {
   %helper = om.object @PublicModeHelper() : () -> !om.class.type<@PublicModeHelper>
   %value = om.object.field %helper["value"] : (!om.class.type<@PublicModeHelper>) -> !om.integer
   om.class.fields %value : !om.integer
+}
+
+!items = !om.registry<!om.integer>
+
+om.class private @RegistryOwner() -> (items: !items) {
+  %items = om.registry_create : !items
+  om.class.fields %items : !items
+}
+
+// Keep the insertion even when the writer's result is unused.
+om.class private @RegistryWriter(%items: !items, %value: !om.integer) {
+  om.registry_insert %items, %value : !items
+  om.class.fields
+}
+
+// CHECK-LABEL: om.class @RegistryTop()
+// CHECK: %[[TWO:.+]] = om.constant #om.integer<2 : si8>
+// CHECK-NEXT: %[[ONE:.+]] = om.constant #om.integer<1 : si8>
+// CHECK-NEXT: %[[ITEMS:.+]] = om.registry_create %[[TWO]], %[[ONE]], %[[TWO]] : !om.registry<!om.integer>
+// CHECK-NEXT: %[[OTHER:.+]] = om.registry_create : !om.registry<!om.integer>
+// CHECK-NOT: om.registry_insert
+// CHECK-NOT: om.object @RegistryWriter
+// CHECK: om.class.fields %[[ITEMS]], %[[OTHER]]
+om.class @RegistryTop() -> (first: !items, second: !items) {
+  // Insert into the first registry through both objects and a direct insertion.
+  %firstObj = om.object @RegistryOwner() : () -> !om.class.type<@RegistryOwner>
+  %first = om.object.field %firstObj["items"] : (!om.class.type<@RegistryOwner>) -> !items
+  %one = om.constant #om.integer<1 : si8> : !om.integer
+  %two = om.constant #om.integer<2 : si8> : !om.integer
+  %a = om.object @RegistryWriter(%first, %two) : (!items, !om.integer) -> !om.class.type<@RegistryWriter>
+  %b = om.object @RegistryWriter(%first, %one) : (!items, !om.integer) -> !om.class.type<@RegistryWriter>
+  om.registry_insert %first, %two : !items
+
+  // A separate empty registry remains distinct.
+  %secondObj = om.object @RegistryOwner() : () -> !om.class.type<@RegistryOwner>
+  %second = om.object.field %secondObj["items"] : (!om.class.type<@RegistryOwner>) -> !items
+  om.class.fields %first, %second : !items, !items
+}
+
+// An unknown initial or inserted element makes the registry unknown.
+// Insertions into unknown registries are dropped.
+// CHECK-LABEL: om.class @RegistryUnknowns
+// CHECK-NOT: om.registry_create
+// CHECK-NOT: om.registry_insert
+// CHECK-DAG: %[[ITEMS:.+]] = om.unknown : !om.registry<!om.integer>
+// CHECK-DAG: %[[INITIAL:.+]] = om.unknown : !om.registry<!om.integer>
+// CHECK-DAG: %[[MISSING:.+]] = om.unknown : !om.registry<!om.integer>
+// CHECK-NOT: om.registry_insert
+// CHECK-NOT: om.registry_create
+// CHECK: om.class.fields %[[ITEMS]], %[[MISSING]], %[[INITIAL]]
+om.class @RegistryUnknowns(%value: !om.integer) -> (
+  items: !om.registry<!om.integer>, missing: !om.registry<!om.integer>, initial: !om.registry<!om.integer>
+) {
+  %unknown = om.unknown : !om.integer
+  %items = om.registry_create %value : !om.registry<!om.integer>
+  %initial = om.registry_create %value, %unknown : !om.registry<!om.integer>
+  %missing = om.unknown : !om.registry<!om.integer>
+  om.registry_insert %items, %unknown : !om.registry<!om.integer>
+  om.registry_insert %missing, %value : !om.registry<!om.integer>
+  om.registry_insert %initial, %value : !om.registry<!om.integer>
+  om.class.fields %items, %missing, %initial : !om.registry<!om.integer>, !om.registry<!om.integer>, !om.registry<!om.integer>
+}
+
+// An insertion into an unknown registry is erased during elaboration.
+// CHECK-LABEL: om.class @InsertIntoUnknown()
+// CHECK-NEXT: %[[UNKNOWN:.+]] = om.unknown : !om.registry<!om.integer>
+// CHECK-NEXT: om.class.fields %[[UNKNOWN]]
+// CHECK-NEXT: }
+om.class @InsertIntoUnknown() -> (items: !items) {
+  %items = om.unknown : !items
+  %value = om.constant #om.integer<1 : si8> : !om.integer
+  om.registry_insert %items, %value : !items
+  om.class.fields %items : !items
+}
+
+// CHECK-LABEL: om.class @RegistryParameter
+// CHECK: om.registry_insert %items, %value : !om.registry<!om.integer>
+om.class @RegistryParameter(%items: !items, %value: !om.integer) {
+  om.registry_insert %items, %value : !items
+  om.class.fields
 }

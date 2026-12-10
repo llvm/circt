@@ -7,11 +7,14 @@
 //===----------------------------------------------------------------------===//
 
 #include "ImportVerilogInternals.h"
+#include "circt/Dialect/SV/SVAttributes.h"
 #include "circt/Support/FVInt.h"
+#include "mlir/IR/ImplicitLocOpBuilder.h"
 #include "slang/ast/Compilation.h"
 #include "slang/ast/symbols/ClassSymbols.h"
 #include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/syntax/AllSyntax.h"
+#include "slang/syntax/SyntaxKind.h"
 #include "slang/syntax/SyntaxVisitor.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -389,7 +392,7 @@ struct ModuleVisitor : public BaseVisitor {
                  << net->netType.name << "`";
         auto netOp = moore::NetOp::create(
             builder, loc,
-            moore::RefType::get(cast<moore::UnpackedType>(loweredType)),
+            moore::NetType::get(cast<moore::UnpackedType>(loweredType)),
             builder.getStringAttr(Twine(prefix) + StringRef(net->name)),
             netKind, Value());
         recordMember(*net, netOp);
@@ -408,6 +411,42 @@ struct ModuleVisitor : public BaseVisitor {
         continue;
       if (!expr) {
         // Leave unconnected interface ports unresolved for now.
+        continue;
+      }
+
+      // Create storage for ports and add a continuous assignment of the value
+      // given for the port
+      Value storage;
+      if (port->internalSymbol &&
+          (port->direction == slang::ast::ArgumentDirection::In ||
+           port->direction == slang::ast::ArgumentDirection::Out))
+        storage = lowering->expandedMembers.lookup(port->internalSymbol);
+      if (storage) {
+        auto portLoc = context.convertLocation(port->location);
+        if (port->direction == slang::ast::ArgumentDirection::In) {
+          auto nestedType =
+              cast<moore::WrapperType>(storage.getType()).getNestedType();
+          Value value = context.convertRvalueExpression(*expr, nestedType);
+          if (!value)
+            return failure();
+          moore::ContinuousAssignOp::create(builder, portLoc, storage, value);
+        } else {
+          if (const auto *assign =
+                  expr->as_if<slang::ast::AssignmentExpression>())
+            expr = &assign->left();
+          Value lvalue = context.convertLvalueExpression(*expr);
+          if (!lvalue)
+            return failure();
+          Value value = moore::ReadOp::create(builder, portLoc, storage);
+          auto dstType =
+              cast<moore::WrapperType>(lvalue.getType()).getNestedType();
+          // TODO: This should honor signedness in the conversion.
+          value = context.materializeConversion(dstType, value, false, portLoc);
+          if (!value)
+            return failure();
+          moore::ContinuousAssignOp::create(builder, portLoc, lvalue, value);
+        }
+        recordMember(*port, storage);
         continue;
       }
 
@@ -504,13 +543,12 @@ struct ModuleVisitor : public BaseVisitor {
 
         switch (port->direction) {
         case ArgumentDirection::In: {
-          auto refType = moore::RefType::get(
-              cast<moore::UnpackedType>(context.convertType(port->getType())));
-
           if (const auto *net =
                   port->internalSymbol->as_if<slang::ast::NetSymbol>()) {
+            auto netType = moore::NetType::get(cast<moore::UnpackedType>(
+                context.convertType(port->getType())));
             auto netOp = moore::NetOp::create(
-                builder, loc, refType,
+                builder, loc, netType,
                 StringAttr::get(builder.getContext(), net->name),
                 convertNetKind(net->netType.netKind), nullptr);
             auto readOp = moore::ReadOp::create(builder, loc, netOp);
@@ -518,6 +556,8 @@ struct ModuleVisitor : public BaseVisitor {
           } else if (const auto *var =
                          port->internalSymbol
                              ->as_if<slang::ast::VariableSymbol>()) {
+            auto refType = moore::RefType::get(cast<moore::UnpackedType>(
+                context.convertType(port->getType())));
             auto varOp = moore::VariableOp::create(
                 builder, loc, refType,
                 StringAttr::get(builder.getContext(), var->name), nullptr);
@@ -538,19 +578,21 @@ struct ModuleVisitor : public BaseVisitor {
 
         case ArgumentDirection::InOut:
         case ArgumentDirection::Ref: {
-          auto refType = moore::RefType::get(
-              cast<moore::UnpackedType>(context.convertType(port->getType())));
 
           if (const auto *net =
                   port->internalSymbol->as_if<slang::ast::NetSymbol>()) {
+            auto netType = moore::NetType::get(cast<moore::UnpackedType>(
+                context.convertType(port->getType())));
             auto netOp = moore::NetOp::create(
-                builder, loc, refType,
+                builder, loc, netType,
                 StringAttr::get(builder.getContext(), net->name),
                 convertNetKind(net->netType.netKind), nullptr);
             portValues.insert({port, netOp});
           } else if (const auto *var =
                          port->internalSymbol
                              ->as_if<slang::ast::VariableSymbol>()) {
+            auto refType = moore::RefType::get(cast<moore::UnpackedType>(
+                context.convertType(port->getType())));
             auto varOp = moore::VariableOp::create(
                 builder, loc, refType,
                 StringAttr::get(builder.getContext(), var->name), nullptr);
@@ -587,7 +629,7 @@ struct ModuleVisitor : public BaseVisitor {
         // IEEE 1800-2017 §23.3.3 requires `inout` port connections to be direct
         // connections, which does not allow for type conversion.
         if (port->direction == ArgumentDirection::InOut) {
-          auto portType = moore::RefType::get(
+          auto portType = moore::NetType::get(
               cast<moore::UnpackedType>(context.convertType(port->getType())));
           if (value.getType() != portType)
             return mlir::emitError(loc)
@@ -618,8 +660,9 @@ struct ModuleVisitor : public BaseVisitor {
             return failure();
           Value slice = moore::ExtractRefOp::create(
               builder, loc,
-              moore::RefType::get(cast<moore::UnpackedType>(sliceType)), value,
-              offset);
+              cast<moore::WrapperType>(value.getType())
+                  .withNestedType(cast<moore::UnpackedType>(sliceType)),
+              value, offset);
           // Create the "ReadOp" for input ports.
           if (port->direction == ArgumentDirection::In)
             slice = moore::ReadOp::create(builder, loc, slice);
@@ -695,7 +738,8 @@ struct ModuleVisitor : public BaseVisitor {
       } else {
         // For input ports, if the value is a ref (from VariableOp/NetOp),
         // read it to get the rvalue, unless the port itself expects a ref.
-        if (isa<moore::RefType>(val.getType()) && !isa<moore::RefType>(fp.type))
+        if (isa<moore::WrapperType>(val.getType()) &&
+            !isa<moore::WrapperType>(fp.type))
           val = moore::ReadOp::create(builder, loc, val);
         inputValues[*fp.inputIdx] = val;
       }
@@ -762,6 +806,7 @@ struct ModuleVisitor : public BaseVisitor {
         builder.getStringAttr(instName),
         FlatSymbolRefAttr::get(module.getSymNameAttr()), inputValues,
         inputNames, outputNames);
+    context.convertAttributes(instNode, inst);
 
     // An alias belongs to this instance if the body containing its symbol is
     // nested anywhere under the instance in the elaborated tree.
@@ -793,7 +838,7 @@ struct ModuleVisitor : public BaseVisitor {
       if (!lvalue)
         continue;
       Value rvalue = output;
-      auto dstType = cast<moore::RefType>(lvalue.getType()).getNestedType();
+      auto dstType = cast<moore::WrapperType>(lvalue.getType()).getNestedType();
       // TODO: This should honor signedness in the conversion.
       rvalue = context.materializeConversion(dstType, rvalue, false, loc);
       if (!rvalue)
@@ -842,7 +887,8 @@ struct ModuleVisitor : public BaseVisitor {
                                   << netNode.name << "` is not a moore.net";
 
     if (const auto *init = netNode.getInitializer()) {
-      auto loweredType = cast<moore::RefType>(ref.getType()).getNestedType();
+      auto loweredType =
+          cast<moore::WrapperType>(ref.getType()).getNestedType();
       auto assignment = context.convertRvalueExpression(*init, loweredType);
       if (!assignment)
         return failure();
@@ -860,7 +906,7 @@ struct ModuleVisitor : public BaseVisitor {
       return failure();
 
     auto rhs = context.convertRvalueExpression(
-        expr.right(), cast<moore::RefType>(lhs.getType()).getNestedType());
+        expr.right(), cast<moore::WrapperType>(lhs.getType()).getNestedType());
     if (!rhs)
       return failure();
 
@@ -1075,7 +1121,7 @@ struct ModulePredeclaration {
 
     auto netOp = moore::NetOp::create(
         builder, loc,
-        moore::RefType::get(cast<moore::UnpackedType>(loweredType)),
+        moore::NetType::get(cast<moore::UnpackedType>(loweredType)),
         builder.getStringAttr(Twine(blockNamePrefix) + netNode.name), netkind,
         Value{});
     context.valueSymbols.insert(&netNode, netOp);
@@ -1386,6 +1432,42 @@ LogicalResult Context::convertCompilation() {
   return success();
 }
 
+void Context::convertAttributes(const slang::ast::Symbol &symbol,
+                                Operation *op) {
+  SmallVector<sv::SVAttributeAttr> svAttrs;
+  for (const slang::ast::AttributeSymbol *attr :
+       compilation.getAttributes(symbol)) {
+    StringAttr exprAttr;
+    if (const slang::syntax::SyntaxNode *syntax = attr->getSyntax()) {
+      const auto &spec = syntax->as<slang::syntax::AttributeSpecSyntax>();
+      if (spec.value) {
+        if (spec.value->expr->kind ==
+            slang::syntax::SyntaxKind::StringLiteralExpression) {
+          exprAttr = builder.getStringAttr(
+              spec.value->expr->as<slang::syntax::LiteralExpressionSyntax>()
+                  .literal.rawText());
+        } else {
+          exprAttr = builder.getStringAttr(attr->getValue().toString(
+              /*abbreviateThresholdBits=*/slang::SVInt::MAX_BITS));
+        }
+      }
+    }
+    svAttrs.push_back(sv::SVAttributeAttr::get(
+        getContext(), builder.getStringAttr(attr->name), exprAttr,
+        /*emitAsComment=*/false));
+  }
+  if (!svAttrs.empty())
+    sv::setSVAttributes(op, svAttrs);
+}
+
+// Nets are referenced through a net handle, all other values through a ref.
+static Type getHandleType(Type type, const slang::ast::ValueSymbol &sym) {
+  auto unpacked = cast<moore::UnpackedType>(type);
+  if (sym.kind == slang::ast::SymbolKind::Net)
+    return moore::NetType::get(unpacked);
+  return moore::RefType::get(unpacked);
+}
+
 ModuleLowering *
 Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
   using slang::ast::ArgumentDirection;
@@ -1442,9 +1524,9 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
         modulePorts.push_back({portName, type, hw::ModulePort::Output});
         portOutputIdx = outputIdx++;
       } else {
-        // Only the ref type wrapper exists for the time being, the net type
-        // wrapper for inout may be introduced later if necessary.
-        if (port.direction != ArgumentDirection::In)
+        if (port.direction == ArgumentDirection::InOut)
+          type = moore::NetType::get(cast<moore::UnpackedType>(type));
+        else if (port.direction != ArgumentDirection::In)
           type = moore::RefType::get(cast<moore::UnpackedType>(type));
         modulePorts.push_back({portName, type, hw::ModulePort::Input});
         arg = block->addArgument(type, portLoc);
@@ -1488,7 +1570,8 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
           } else {
             dir = hw::ModulePort::Input;
             if (mpp->direction != ArgumentDirection::In)
-              type = moore::RefType::get(cast<moore::UnpackedType>(type));
+              type = getStorageType(mpp->internalSymbol,
+                                    cast<moore::UnpackedType>(type));
             modulePorts.push_back({name, type, dir});
             arg = block->addArgument(type, portLoc);
             ifaceInputIdx = inputIdx++;
@@ -1499,7 +1582,7 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
         }
       } else {
         // No modport: iterate interface body for all variables and nets.
-        // Treat them all as inout (input with ref type).
+        // Treat them all as inout (input with ref or net type).
         const auto *instSym = connSym->as_if<slang::ast::InstanceSymbol>();
         if (!instSym) {
           mlir::emitError(portLoc)
@@ -1524,12 +1607,14 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
             return failure();
           auto name = builder.getStringAttr(Twine(portPrefix) +
                                             StringRef(bodySym->name));
-          auto refType = moore::RefType::get(cast<moore::UnpackedType>(type));
-          modulePorts.push_back({name, refType, hw::ModulePort::Input});
-          auto arg = block->addArgument(refType, portLoc);
-          lowering.ifacePorts.push_back(
-              {name, hw::ModulePort::Input, refType, portLoc, arg, &ifacePort,
-               bodySym, instSym, nullptr, std::nullopt, inputIdx++});
+          auto storageType =
+              getStorageType(bodySym, cast<moore::UnpackedType>(type));
+          modulePorts.push_back({name, storageType, hw::ModulePort::Input});
+          auto arg = block->addArgument(storageType, portLoc);
+          lowering.ifacePorts.push_back({name, hw::ModulePort::Input,
+                                         storageType, portLoc, arg, &ifacePort,
+                                         bodySym, instSym, nullptr,
+                                         std::nullopt, inputIdx++});
         }
       }
       return success();
@@ -1566,8 +1651,7 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
       return {};
 
     if (auto hierName = hierPath.hierName) {
-      // The type of all hierarchical names are marked as the "RefType".
-      hierType = moore::RefType::get(cast<moore::UnpackedType>(hierType));
+      hierType = getHandleType(hierType, *hierPath.valueSyms.front().first);
       if (hierPath.direction == ArgumentDirection::Out) {
         hierPath.idx = outputIdx++;
         modulePorts.push_back({hierName, hierType, hw::ModulePort::Output});
@@ -1594,28 +1678,7 @@ Context::convertModuleHeader(const slang::ast::InstanceBodySymbol *module) {
   // Create an empty module that corresponds to this module.
   auto moduleOp =
       moore::SVModuleOp::create(builder, loc, module->name, moduleType);
-  SmallVector<sv::SVAttributeAttr> svAttrs;
-  for (const auto *attr : compilation.getAttributes(module->getDefinition())) {
-    StringAttr exprAttr;
-    if (const auto *syntax = attr->getSyntax()) {
-      const auto &spec = syntax->as<slang::syntax::AttributeSpecSyntax>();
-      if (spec.value) {
-        if (spec.value->expr->kind ==
-            slang::syntax::SyntaxKind::StringLiteralExpression) {
-          exprAttr = builder.getStringAttr(
-              spec.value->expr->as<slang::syntax::LiteralExpressionSyntax>()
-                  .literal.rawText());
-        } else {
-          exprAttr = builder.getStringAttr(attr->getValue().toString());
-        }
-      }
-    }
-    svAttrs.push_back(sv::SVAttributeAttr::get(
-        getContext(), builder.getStringAttr(attr->name), exprAttr,
-        /*emitAsComment=*/false));
-  }
-  if (!svAttrs.empty())
-    sv::setSVAttributes(moduleOp, svAttrs);
+  convertAttributes(module->getDefinition(), moduleOp);
   orderedRootOps.insert(it, {key, moduleOp});
   moduleOp.getBodyRegion().push_back(block.release());
   lowering.op = moduleOp;
@@ -1779,7 +1842,7 @@ Context::convertModuleBody(const slang::ast::InstanceBodySymbol *module) {
 
     // Collect output port values to be returned in the terminator.
     if (port.ast.direction == slang::ast::ArgumentDirection::Out) {
-      if (isa<moore::RefType>(value.getType()))
+      if (isa<moore::WrapperType>(value.getType()))
         value = moore::ReadOp::create(builder, value.getLoc(), value);
       outputs[*port.outputIdx] = value;
       continue;
@@ -2034,8 +2097,7 @@ Context::declareCallableImpl(const slang::ast::SubroutineSymbol &subroutine,
       auto type = convertType(sym->getType());
       if (!type)
         return nullptr;
-      captureTypes.push_back(
-          moore::RefType::get(cast<moore::UnpackedType>(type)));
+      captureTypes.push_back(getHandleType(type, *sym));
     }
   }
 
@@ -2220,9 +2282,8 @@ Context::defineFunction(const slang::ast::SubroutineSymbol &subroutine) {
     auto type = convertType(sym->getType());
     if (!type)
       return failure();
-    auto refType = moore::RefType::get(cast<moore::UnpackedType>(type));
     auto loc = convertLocation(sym->location);
-    auto blockArg = block.addArgument(refType, loc);
+    auto blockArg = block.addArgument(getHandleType(type, *sym), loc);
     valueSymbols.insert(sym, blockArg);
   }
 
@@ -2402,7 +2463,7 @@ LogicalResult Context::convertNInputPrimitive(
   if (!result)
     return failure();
 
-  auto dstType = cast<moore::RefType>(outputVal.getType()).getNestedType();
+  auto dstType = cast<moore::WrapperType>(outputVal.getType()).getNestedType();
   result = materializeConversion(dstType, result, false, loc);
   if (!result)
     return failure();
@@ -2451,7 +2512,8 @@ LogicalResult Context::convertNOutputPrimitive(
     return failure();
 
   for (auto outputVal : outputVals) {
-    auto dstType = cast<moore::RefType>(outputVal.getType()).getNestedType();
+    auto dstType =
+        cast<moore::WrapperType>(outputVal.getType()).getNestedType();
     Value converted = materializeConversion(dstType, result, false, loc);
     if (!converted)
       return failure();
@@ -2509,7 +2571,7 @@ LogicalResult Context::convertPullGatePrimitive(
   Value portVal = this->convertLvalueExpression(
       portConns.front()->as<slang::ast::AssignmentExpression>().left());
 
-  auto dstType = cast<moore::RefType>(portVal.getType()).getNestedType();
+  auto dstType = cast<moore::WrapperType>(portVal.getType()).getNestedType();
   auto dstTypeWidth = dstType.getBitSize();
   // This should be caught elsewhere
   assert(dstTypeWidth &&
@@ -2580,7 +2642,7 @@ LogicalResult Context::convertThreeStateGatePrimitive(
   assert(enWidth && *enWidth == 1 &&
          "enable signal of a three-state gate primitive must be 1 bit");
 
-  auto dstType = cast<moore::RefType>(outputVal.getType()).getNestedType();
+  auto dstType = cast<moore::WrapperType>(outputVal.getType()).getNestedType();
   auto dstWidth = dstType.getBitSize();
   if (!dstWidth || *dstWidth != 1)
     return mlir::emitError(loc)
@@ -2667,7 +2729,7 @@ LogicalResult Context::convertMOSSwitchPrimitive(
       builder, loc, controlType, FVInt(1, static_cast<uint64_t>(offLevel)));
 
   controlIsOff = moore::CaseEqOp::create(builder, loc, control, offValue);
-  auto dstType = cast<moore::RefType>(outputVal.getType()).getNestedType();
+  auto dstType = cast<moore::WrapperType>(outputVal.getType()).getNestedType();
 
   auto dstIntType = dyn_cast<moore::IntType>(dstType);
   if (!dstIntType || dstIntType.getBitSize() != 1)
@@ -2732,7 +2794,7 @@ LogicalResult Context::convertCMOSSwitchPrimitive(
   assert(cast<moore::IntType>(pcontrolVal.getType()).getBitSize() == 1 &&
          "CMOS switch pcontrol must be 1 bit");
 
-  auto dstType = cast<moore::RefType>(outputVal.getType()).getNestedType();
+  auto dstType = cast<moore::WrapperType>(outputVal.getType()).getNestedType();
   auto dstIntType = dyn_cast<moore::IntType>(dstType);
   if (!dstIntType || dstIntType.getBitSize() != 1)
     return mlir::emitError(loc) << "CMOS switch output must be 1 bit";
@@ -2820,56 +2882,1002 @@ LogicalResult Context::convertCMOSSwitchPrimitive(
                                    prim.getDelay(), loc);
 }
 
-// Auxiliary functions for UDP sum-of-products conversion.
+// Auxiliary functions for UDP truth-table lowering.
 
-// Parse the input row into normalized level characters. Will be expanded to
-// support sequential UDPs.
-static void parseInputRow(StringRef inputs, SmallVectorImpl<char> &levels) {
-  levels.clear();
-  levels.reserve(inputs.size());
-  for (char c : inputs)
-    levels.push_back(llvm::toLower(c));
+namespace {
+
+/// Logic level for an input or current-state entry in a UDP truth table.
+enum class UdpLevel {
+  Zero,
+  One,
+  Unknown,
+  DontCare,
+};
+
+/// A level-sensitive truth table row (a latch transition, or an asynchronous
+/// clear/preset override in an edge-triggered UDP).
+struct AsyncRow {
+  /// Required logic levels (`Zero`, `One`, or `DontCare`) for each input port.
+  SmallVector<UdpLevel> inputs;
+  /// Required current state `q` (`Zero`, `One`, or `DontCare`).
+  UdpLevel state;
+  /// Forced output value: false for '0' (clear), true for '1' (preset).
+  bool output;
+};
+
+/// An edge-sensitive truth table row.
+struct SyncRow {
+  /// Port index of the edge-sensitive input.
+  size_t edgeIdx;
+  /// Edge transition kind (e.g. PosEdge, NegEdge, BothEdges).
+  moore::Edge edgeKind;
+  /// Required logic levels (`Zero`, `One`, or `DontCare`, with `DontCare` at
+  /// the edge-triggered port) for each input port.
+  SmallVector<UdpLevel> inputs;
+  /// Required current state `q` (`Zero`, `One`, or `DontCare`).
+  UdpLevel state;
+  /// Next output value: false for '0', true for '1'.
+  bool output;
+};
+
+/// Classified truth table entries and structural information for a sequential
+/// UDP.
+struct SequentialTableInfo {
+  /// Active asynchronous (level-sensitive) transition rows.
+  SmallVector<AsyncRow> asyncRows;
+  /// Active synchronous (edge-sensitive) transition rows.
+  SmallVector<SyncRow> syncRows;
+  /// Indices of non-edge input ports used as asynchronous controls (clear or
+  /// preset) in an edge-triggered UDP, i.e., ports other than the
+  /// edge-sensitive clock port that specify a concrete `Zero` or `One` level in
+  /// at least one level-sensitive (`asyncRows`) entry.
+  llvm::SmallDenseSet<size_t, 4> asyncPortIndices;
+};
+
+/// Synthesized boolean conditions for level-sensitive (`AsyncRow`) transitions.
+///
+/// Because a sequential UDP output is 1-bit, every active level-sensitive row
+/// either drives `'0'` (`clearCond`) or `'1'` (`presetCond`). For a
+/// level-sensitive latch, `asyncCond` is the combined enable condition and
+/// `asyncVal` is the assigned value; for an edge-triggered flip-flop,
+/// `clearCond` and `presetCond` also provide the individual asynchronous
+/// clear/preset override conditions.
+struct AsyncConditions {
+  /// Sum-of-products condition of all level-sensitive rows driving `'0'`.
+  Value clearCond;
+  /// Sum-of-products condition of all level-sensitive rows driving `'1'`.
+  Value presetCond;
+  /// Combined level-sensitive enable condition (`clearCond | presetCond`).
+  Value asyncCond;
+  /// Value assigned to state `q` when `asyncCond` is active.
+  Value asyncVal;
+};
+
+/// Edge-sensitive lowering inputs and state passed to `computeSyncNextState`.
+struct SequentialLoweringState {
+  ArrayRef<Value> seqInputVals;
+  ArrayRef<size_t> dataInputIndices;
+  moore::IntType i1Ty;
+  Value qVal;
+};
+
+} // namespace
+
+/// Decode a single UDP level character (`0`, `1`, `x`, `?`, or `b`,
+/// case-insensitive). Returns `std::nullopt` for non-level characters such as
+/// edge specifiers (`r`, `f`, `p`, `n`, `*`, `(`, `)`).
+static std::optional<UdpLevel> decodeUdpLevel(char c) {
+  switch (llvm::toLower(c)) {
+  case '0':
+    return UdpLevel::Zero;
+  case '1':
+    return UdpLevel::One;
+  case 'x':
+    return UdpLevel::Unknown;
+  case '?':
+  case 'b':
+    // In 2-state UDP lowering, 'b' (0 or 1) and '?' (0, 1, or x) are both
+    // wildcards over {0, 1}; canonicalize both to `DontCare`.
+    return UdpLevel::DontCare;
+  default:
+    return std::nullopt;
+  }
 }
 
-// Skip unsupported or non-productive table rows. Currently, only combinational
-// UDPs with 0/1/?/b inputs are supported.
-static bool
-skipUnsupportedRow(const slang::ast::PrimitiveSymbol::TableEntry &entry,
-                   ArrayRef<char> levels, size_t numInputs) {
+/// Decode an edge token (`r`, `f`, `p`, `n`, `*`, or `(ab)`) into a 2-state
+/// `moore::Edge`. Returns `std::nullopt` if the transition involves `'x'`
+/// (cannot occur in 2-state logic). Slang guarantees syntactic validity.
+static std::optional<moore::Edge> decodeEdgeToken(StringRef tok) {
+  if (tok.size() == 1) {
+    // In 4-state Verilog, 'p' includes (01), (0x), (x1) and 'n' includes
+    // (10), (1x), (x0). In 2-state logic, transitions involving 'x' cannot
+    // trigger, so 'p' collapses to PosEdge and 'n' collapses to NegEdge.
+    switch (llvm::toLower(tok[0])) {
+    case 'r':
+    case 'p':
+      return moore::Edge::PosEdge;
+    case 'f':
+    case 'n':
+      return moore::Edge::NegEdge;
+    case '*':
+      return moore::Edge::BothEdges;
+    default:
+      llvm_unreachable("unexpected single-character edge token");
+    }
+  }
+  assert(tok.size() == 4 && tok[0] == '(' && tok[3] == ')' &&
+         "unexpected edge token in UDP row");
+  std::optional<UdpLevel> l1 = decodeUdpLevel(tok[1]);
+  std::optional<UdpLevel> l2 = decodeUdpLevel(tok[2]);
+  assert(l1 && l2 && "unexpected level symbol in parenthesized edge token");
+  // Transitions involving 'x' cannot occur in 2-state simulation.
+  if (*l1 == UdpLevel::Unknown || *l2 == UdpLevel::Unknown)
+    return std::nullopt;
+
+  // In 2-state simulation, wildcards ('?'/'b') represent {0, 1}, and an edge
+  // requires an actual value change (self-transitions do not trigger).
+  auto canBe = [](UdpLevel l, UdpLevel target) {
+    return l == target || l == UdpLevel::DontCare;
+  };
+  bool rise = canBe(*l1, UdpLevel::Zero) && canBe(*l2, UdpLevel::One);
+  bool fall = canBe(*l1, UdpLevel::One) && canBe(*l2, UdpLevel::Zero);
+  if (rise && fall)
+    return moore::Edge::BothEdges;
+  if (rise)
+    return moore::Edge::PosEdge;
+  assert(fall && "edge token must represent a value change");
+  return moore::Edge::NegEdge;
+}
+
+/// Parse a UDP input row string into per-port `UdpLevel` entries (`DontCare`
+/// at any edge position), and optionally record raw `{colIdx, token}` pairs for
+/// edge transitions in `edgeTokens`. Returns false if any level token is `'x'`
+/// or if an edge token appears when `edgeTokens` is null.
+static bool parseInputRow(
+    StringRef inputs, SmallVectorImpl<UdpLevel> &levels,
+    SmallVectorImpl<std::pair<size_t, StringRef>> *edgeTokens = nullptr) {
+  levels.clear();
+  if (edgeTokens)
+    edgeTokens->clear();
+
+  for (size_t colIdx = 0; !inputs.empty(); ++colIdx) {
+    // Each input column is either a 4-character parenthesized edge transition
+    // "(ab)" or a single-character level/edge-shorthand symbol.
+    size_t tokLen = inputs.front() == '(' ? 4 : 1;
+    assert(inputs.size() >= tokLen && (tokLen == 1 || inputs[3] == ')') &&
+           "malformed edge token in UDP row");
+    StringRef tok = inputs.take_front(tokLen);
+    inputs = inputs.drop_front(tokLen);
+
+    // Try decoding single-character level tokens ('0', '1', '?', 'b', 'x').
+    // Literal 'x' cannot match in 2-state logic, so reject the row immediately.
+    if (tokLen == 1) {
+      if (std::optional<UdpLevel> level = decodeUdpLevel(tok[0])) {
+        if (*level == UdpLevel::Unknown)
+          return false;
+        levels.push_back(*level);
+        continue;
+      }
+    }
+
+    // Remaining tokens are edge specifiers: either parenthesized "(ab)" or
+    // single-character shorthands ('r', 'f', 'p', 'n', '*') where
+    // `decodeUdpLevel` returned std::nullopt. Reject them on level-only rows;
+    // otherwise record the raw token for later edge classification and use
+    // `DontCare` in `levels` since the edge port triggers the transition rather
+    // than serving as a steady-state level guard.
+    if (!edgeTokens)
+      return false;
+    edgeTokens->emplace_back(colIdx, tok);
+    levels.push_back(UdpLevel::DontCare);
+  }
+  return true;
+}
+
+/// Skip unsupported or non-productive combinational table rows. Currently,
+/// only combinational UDPs with 0/1/?/b inputs are supported.
+static bool skipUnsupportedCombinationalRow(
+    const slang::ast::PrimitiveSymbol::TableEntry &entry,
+    ArrayRef<UdpLevel> levels, size_t numInputs) {
   // In the sum-of-products (SOP) representation below, only rows producing '1'
   // generate product terms in the disjunction; other outputs (e.g., '0' or 'x')
   // do not contribute. Also skip edge-sensitive entries and rows with
   // mismatched input counts.
-  if (entry.isEdgeSensitive || entry.output != '1' ||
-      levels.size() != numInputs)
-    return true;
-  return llvm::any_of(levels, [](char c) {
-    return c != '0' && c != '1' && c != '?' && c != 'b';
-  });
+  assert(!llvm::is_contained(levels, UdpLevel::Unknown) &&
+         "unknown UDP levels must be rejected by parseInputRow");
+  return entry.output != '1' || levels.size() != numInputs ||
+         entry.isEdgeSensitive;
+}
+
+/// Helper to accumulate binary boolean operations (moore::AndOp, moore::OrOp).
+/// Folds `acc = acc ? OpT::create(builder, acc, term) : term`.
+template <typename OpT>
+static Value accumulate(ImplicitLocOpBuilder &builder, Value acc, Value term) {
+  if (!acc)
+    return term;
+  return OpT::create(builder, acc, term);
+}
+
+/// Materialize a 2-state literal (`val` for `One`, `~val` for `Zero`) or null
+/// for `DontCare`, caching the negation in `notVal`.
+static Value buildLevelLiteral(ImplicitLocOpBuilder &builder, UdpLevel level,
+                               Value val, Value &notVal) {
+  switch (level) {
+  case UdpLevel::One:
+    return val;
+  case UdpLevel::Zero:
+    if (!notVal)
+      notVal = moore::NotOp::create(builder, val);
+    return notVal;
+  case UdpLevel::DontCare:
+    return {};
+  case UdpLevel::Unknown:
+    llvm_unreachable("unknown level should be filtered before building term");
+  }
 }
 
 /// Build the productive AND-term for this row. Returns nullptr if the row is
 /// unproductive (all don't cares).
-static Value buildProductiveTerm(OpBuilder &builder, Location loc,
-                                 ArrayRef<char> levels, ValueRange inputVals,
+static Value buildProductiveTerm(ImplicitLocOpBuilder &builder,
+                                 ArrayRef<UdpLevel> inputs,
+                                 ValueRange inputVals,
                                  SmallVectorImpl<Value> &notVars) {
   Value term;
   for (size_t i = 0, e = inputVals.size(); i < e; ++i) {
-    char c = levels[i];
-    Value lit;
-    if (c == '1') {
-      lit = inputVals[i];
-    } else if (c == '0') {
-      if (!notVars[i])
-        notVars[i] = moore::NotOp::create(builder, loc, inputVals[i]);
-      lit = notVars[i];
-    } else {
-      continue; // '?' or 'b' don't care
-    }
-
-    term = term ? moore::AndOp::create(builder, loc, term, lit) : lit;
+    if (Value lit =
+            buildLevelLiteral(builder, inputs[i], inputVals[i], notVars[i]))
+      term = accumulate<moore::AndOp>(builder, term, lit);
   }
   return term;
+}
+
+/// Classify sequential UDP truth table rows into synchronous (edge-sensitive)
+/// transitions and asynchronous (level-sensitive) transitions.
+///
+/// Sequential UDPs in hardware are modeled either as edge-triggered flip-flops
+/// (where edge-sensitive rows `syncRows` describe clocked transitions on the
+/// edge-sensitive port and level-sensitive rows `asyncRows` describe
+/// asynchronous clear/preset overrides on asynchronous control ports) or as
+/// level-sensitive latches (where only `asyncRows` are present).
+///
+/// Safe Filtering and Benign Hold Rules:
+/// Truth tables may include entries that do not produce active 2-state
+/// transitions and are skipped before lowering:
+/// - Unknown ('x') rows: Like combinational UDP lowering
+///   (`skipUnsupportedCombinationalRow`), sequential UDP lowering models
+///   transitions in 2-state `i1` logic (matching `MooreToCore`'s 2-state
+///   lowering rather than 4-state `X` propagation). In IEEE 1800-2017 Table
+///   29-1, `'x'` in inputs or state only matches literal unknown `x` (unlike
+///   `'?'`, which matches `0`, `1`, or `x`) so it cannot trigger in 2-state
+///   logic, and `'x'` next-state outputs have no 2-state value, so rows
+///   containing `'x'` are skipped.
+/// - Explicit hold rows: Rows specifying '-' as next-state explicitly indicate
+///   retaining the current state (e.g. on inactive clock edges `(10) : -`).
+///   Because the lowered `moore.procedure` only assigns to the state variable
+///   when an active transition condition holds, the state variable naturally
+///   retains its value when no active transition matches.
+/// - Idempotent hold rows: Rows where next-state matches current state
+///   (`state == output`, e.g. steady-state hold rows `0 : 0 : 0` or
+///   `1 : 1 : 1`) preserve state and do not create active transitions.
+///
+/// Structural Lowering Requirements:
+/// Pure level-sensitive UDPs (latches) have no structural restrictions beyond
+/// Slang's table validation. For edge-triggered UDPs, while IEEE 1800-2017
+/// Section 29.6 syntactically permits arbitrary combinations of level-sensitive
+/// and edge-sensitive rows, lowering to a structured flip-flop procedure (with
+/// outer asynchronous clear/preset priority branches and an inner clocked data
+/// branch) requires surviving active transitions to satisfy:
+/// 1. Well-formed edge transitions (guaranteed by Slang and asserted here):
+///    a. At most one edge transition per table row.
+///    b. Supported transition specifiers: each edge transition must specify a
+///       recognized 2-state edge token.
+/// 2. Single edge-sensitive port: all active edge transitions must share the
+///    same edge-sensitive input port.
+/// 3. No mixed sensitivity on edge-sensitive port: an input cannot have both
+///    edge and level sensitivity (in an edge-triggered model, all active level
+///    rows must specify '?' on the edge-sensitive port).
+/// 4. Pure asynchronous control: in an edge-triggered UDP, level-sensitive
+///    (asynchronous clear/preset) rows must not depend on the current state q
+///    (all active level rows must specify '?' on state).
+/// 5. Separation of asynchronous control and synchronous data (lowering terms
+///    for port roles within an edge-triggered UDP: an "asynchronous control
+///    port" is a non-edge input specifying '0' or '1' in a level-sensitive
+///    `asyncRows` override, such as `rst`/`pre`, whereas "synchronous data"
+///    inputs only take concrete '0'/'1' levels in clocked `syncRows`):
+///    a. Asynchronous control ports (`info.asyncPortIndices`) may appear as '?'
+///       or at a single inactive level in `syncRows`, but cannot take both '0'
+///       and '1' across `syncRows` (which would make them act as synchronous
+///       data inputs).
+///    b. Synchronous transitions (`syncRows`) cannot be conditioned on an
+///       active asynchronous control level from `asyncRows`.
+static LogicalResult
+classifySequentialTableRows(const slang::ast::PrimitiveSymbol &primitiveType,
+                            size_t numInputs, Location loc,
+                            SequentialTableInfo &info) {
+  SmallVector<AsyncRow> rawLevelRows;
+  std::optional<size_t> edgePortIdx;
+
+  for (const auto &row : primitiveType.table) {
+    // Skip rows containing 'x': UDP lowering here models transitions in 2-state
+    // (`i1`) logic rather than 4-state `X` propagation (matching
+    // `skipUnsupportedCombinationalRow`), so literal-'x' matchers cannot
+    // trigger and 'x' outputs cannot be represented.
+    if (row.output == 'x')
+      continue;
+    if (row.state == 'x')
+      continue;
+    if (llvm::any_of(row.inputs, [](char c) { return c == 'x'; }))
+      continue;
+
+    // Benign Hold Rule: skip explicit hold ('-') and idempotent hold
+    // (state == output) rows, since the state variable is only assigned when
+    // an active transition condition holds.
+    if (row.output == '-' || row.state == row.output)
+      continue;
+
+    assert((row.output == '0' || row.output == '1') &&
+           "active UDP transition must specify binary output '0' or '1'");
+
+    std::optional<UdpLevel> stateLevel = decodeUdpLevel(row.state);
+    assert(stateLevel && *stateLevel != UdpLevel::Unknown &&
+           "unexpected sequential UDP state symbol");
+
+    SmallVector<UdpLevel> inputLevels;
+    SmallVector<std::pair<size_t, StringRef>, 1> edgeTokens;
+    [[maybe_unused]] bool parsed = parseInputRow(
+        row.inputs, inputLevels, row.isEdgeSensitive ? &edgeTokens : nullptr);
+    assert(parsed && "unexpected sequential UDP input token");
+    assert(inputLevels.size() == numInputs &&
+           "UDP row input count must match numInputs");
+
+    if (!row.isEdgeSensitive) {
+      rawLevelRows.push_back(
+          {std::move(inputLevels), *stateLevel, row.output == '1'});
+      continue;
+    }
+
+    // Requirement 1a: At most one edge transition per table row.
+    // Slang's UdpDupTransition already guarantees exactly one edge per row.
+    assert(edgeTokens.size() == 1 &&
+           "edge-sensitive row must have exactly one edge transition");
+    auto [edgeIdx, edgeTok] = edgeTokens.front();
+
+    // Requirement 1b: Supported transition specifiers.
+    // Transitions involving 'x' were already skipped above.
+    std::optional<moore::Edge> edgeKind = decodeEdgeToken(edgeTok);
+    assert(edgeKind && "unexpected transition involving 'x' in edge token");
+
+    // Requirement 2 (Single edge-sensitive port):
+    // After benign hold filtering, all surviving active edge transitions must
+    // share the same edge-sensitive input port.
+    if (!edgePortIdx.has_value()) {
+      edgePortIdx = edgeIdx;
+    } else if (*edgePortIdx != edgeIdx) {
+      return mlir::emitError(loc)
+             << "unsupported sequential UDP `" << primitiveType.name
+             << "` with multiple distinct edge-sensitive signals";
+    }
+
+    info.syncRows.push_back({edgeIdx, *edgeKind, std::move(inputLevels),
+                             *stateLevel, row.output == '1'});
+  }
+
+  // Merge level rows that differ only on the edge-sensitive column
+  // (cell-library idiom where an asynchronous clear or preset is enumerated for
+  // both clock levels: e.g. '0 0 ? ? : ? : 0' and '1 0 ? ? : ? : 0'). In
+  // 2-state logic, matching '0' and '1' clock levels combine into a single
+  // unconditional `DontCare` level row.
+  if (edgePortIdx.has_value()) {
+    size_t clkIdx = *edgePortIdx;
+    SmallVector<AsyncRow> mergedLevelRows;
+    for (auto &asyncRow : rawLevelRows) {
+      auto *matchIt =
+          llvm::find_if(mergedLevelRows, [&](const AsyncRow &existing) {
+            if (existing.output != asyncRow.output ||
+                existing.state != asyncRow.state)
+              return false;
+            return llvm::all_of(
+                llvm::enumerate(asyncRow.inputs), [&](const auto &item) {
+                  return item.index() == clkIdx ||
+                         existing.inputs[item.index()] == item.value();
+                });
+          });
+
+      if (matchIt == mergedLevelRows.end()) {
+        mergedLevelRows.push_back(std::move(asyncRow));
+      } else if (matchIt->inputs[clkIdx] != asyncRow.inputs[clkIdx]) {
+        matchIt->inputs[clkIdx] = UdpLevel::DontCare;
+      }
+    }
+    rawLevelRows = std::move(mergedLevelRows);
+  }
+
+  for (auto &asyncRow : rawLevelRows) {
+    if (edgePortIdx.has_value()) {
+      // Requirement 3 (No mixed sensitivity on edge-sensitive port):
+      // An input cannot have both edge and level sensitivity. In an
+      // edge-triggered primitive, active level-sensitive rows must specify
+      // `DontCare` ('?') on the edge-sensitive port or enumerate both '0' and
+      // '1' clock levels (merged above). Any surviving row specifying a fixed
+      // level on this port means the input has both edge and level
+      // sensitivity (e.g. transparent latch behavior or level override while
+      // the edge signal is stationary), which cannot be lowered to an
+      // `always_ff`-style clocked/async-reset procedure for register
+      // extraction (`llhd-deseq`) and simulation in `arcilator`.
+      if (asyncRow.inputs[*edgePortIdx] != UdpLevel::DontCare) {
+        return mlir::emitError(loc)
+               << "sequential UDP `" << primitiveType.name
+               << "` specifies input `"
+               << primitiveType.ports[*edgePortIdx + 1]->name
+               << "` with both edge and level sensitivity; mixed "
+                  "latch/flip-flop models are not supported";
+      }
+
+      // Requirement 4 (Pure asynchronous control without state feedback):
+      // Asynchronous clear/preset rows must not depend on the current state q;
+      // feedback loops in asynchronous control are not supported.
+      if (asyncRow.state != UdpLevel::DontCare) {
+        return mlir::emitError(loc)
+               << "sequential UDP `" << primitiveType.name
+               << "` specifies asynchronous row depending on internal state; "
+                  "feedback loops in asynchronous control are not supported";
+      }
+
+      // Record which input ports act as asynchronous controls (i.e. specify a
+      // `Zero` or `One` level in an asynchronous row).
+      for (auto [i, level] : llvm::enumerate(asyncRow.inputs)) {
+        if (i != *edgePortIdx && level != UdpLevel::DontCare)
+          info.asyncPortIndices.insert(i);
+      }
+    }
+    info.asyncRows.push_back(std::move(asyncRow));
+  }
+
+  // Requirement 5 (Separation of asynchronous control and synchronous data):
+  // Here `*edgePortIdx` is the edge-sensitive clock port, while
+  // `info.asyncPortIndices` holds non-edge ports that specify `Zero` or `One`
+  // in `asyncRows` (asynchronous clear/preset pins such as `rst`, e.g.,
+  // `? 1 ? : ? : 0` for `input clk, rst, d`).
+  if (edgePortIdx.has_value()) {
+    // Requirement 5a: In `syncRows` (e.g., `(01) 0 0 : ? : 0`), an asynchronous
+    // control port `aIdx` may only be `DontCare` or held at its single inactive
+    // level (such as `rst = 0`). If `aIdx` takes both `Zero` and `One` across
+    // `syncRows` (`variesInSync`), it is also acting as a synchronous data
+    // input, which is not supported.
+    for (size_t aIdx : info.asyncPortIndices) {
+      // Tracks whether port `aIdx` takes both `Zero` and `One` across
+      // `syncRows` (acting as synchronous data rather than held inactive).
+      bool variesInSync = false;
+      std::optional<UdpLevel> firstSyncLevel;
+      for (const auto &srow : info.syncRows) {
+        UdpLevel l = srow.inputs[aIdx];
+        if (l == UdpLevel::Zero || l == UdpLevel::One) {
+          if (!firstSyncLevel)
+            firstSyncLevel = l;
+          else if (*firstSyncLevel != l)
+            variesInSync = true;
+        }
+      }
+      if (variesInSync) {
+        return mlir::emitError(loc)
+               << "sequential UDP `" << primitiveType.name
+               << "` specifies asynchronous control on data input port; "
+                  "only dedicated clear/preset lines are supported";
+      }
+    }
+
+    // Requirement 5b: Verify that synchronous transitions are not conditioned
+    // on an active asynchronous clear/preset row (i.e. a `syncRow` cannot
+    // match an `asyncRow` on its specified control port levels without
+    // contradicting it on another control port).
+    for (const auto &asyncRow : info.asyncRows) {
+      for (const auto &srow : info.syncRows) {
+        bool matchesAny = false;
+        bool contradicts = false;
+        for (size_t aIdx : info.asyncPortIndices) {
+          if (asyncRow.inputs[aIdx] == UdpLevel::DontCare ||
+              srow.inputs[aIdx] == UdpLevel::DontCare)
+            continue;
+          if (srow.inputs[aIdx] == asyncRow.inputs[aIdx])
+            matchesAny = true;
+          else
+            contradicts = true;
+        }
+        if (matchesAny && !contradicts) {
+          return mlir::emitError(loc)
+                 << "sequential UDP `" << primitiveType.name
+                 << "` defines synchronous transitions conditioned on "
+                    "active asynchronous clear/preset";
+        }
+      }
+    }
+  }
+
+  return success();
+}
+
+/// Construct boolean conditions from level-sensitive (`AsyncRow`) rows by
+/// partitioning them into rows driving `'0'` (`clearCond`) and rows driving
+/// `'1'` (`presetCond`).
+///
+/// Because Slang's table conflict check (`BitTrie`) guarantees that
+/// `'0'`-output and `'1'`-output rows are mutually exclusive for any 2-state
+/// input/state combination, when both `'0'` and `'1'` rows exist (e.g. D or SR
+/// latches, or dual clear/preset SR flip-flops), they combine into a single
+/// enable condition (`asyncCond = clearCond | presetCond`) with dynamic value
+/// (`asyncVal = presetCond`). For edge-triggered flip-flops, this allows
+/// downstream synthesis and Deseq to infer a single `seq.firreg ... reset
+/// async (clear | preset), preset`. When only `'0'` or only `'1'` rows exist,
+/// `asyncVal` is a constant 0 or 1.
+///
+/// Trade-off for dual clear/preset: triggering on `posedge asyncCond` in
+/// `emitSequentialEdgeSensitiveProcedure` means if `clearCond` deasserts while
+/// `presetCond` remains active (or vice versa), `asyncCond` stays high without
+/// a new posedge so `q` will not update until the next clock edge. This matches
+/// `seq.firreg`'s single async reset representation for Deseq.
+static AsyncConditions buildAsyncConditions(ImplicitLocOpBuilder &builder,
+                                            ArrayRef<AsyncRow> asyncRows,
+                                            ArrayRef<Value> inputVals,
+                                            Value qVal, moore::IntType i1Ty) {
+  AsyncConditions result;
+  SmallVector<Value> notVars(inputVals.size(), Value{});
+  Value notQ;
+  for (const auto &asyncRow : asyncRows) {
+    Value term =
+        buildProductiveTerm(builder, asyncRow.inputs, inputVals, notVars);
+    if (Value stateLit = buildLevelLiteral(builder, asyncRow.state, qVal, notQ))
+      term = accumulate<moore::AndOp>(builder, term, stateLit);
+    if (!term)
+      term = moore::ConstantOp::create(builder, i1Ty, 1, false);
+    if (!asyncRow.output) {
+      result.clearCond =
+          accumulate<moore::OrOp>(builder, result.clearCond, term);
+    } else {
+      result.presetCond =
+          accumulate<moore::OrOp>(builder, result.presetCond, term);
+    }
+  }
+
+  if (result.clearCond && result.presetCond) {
+    result.asyncCond =
+        moore::OrOp::create(builder, result.clearCond, result.presetCond);
+    result.asyncVal = result.presetCond;
+  } else if (result.clearCond) {
+    result.asyncCond = result.clearCond;
+    result.asyncVal = moore::ConstantOp::create(builder, i1Ty, 0, false);
+  } else if (result.presetCond) {
+    result.asyncCond = result.presetCond;
+    result.asyncVal = moore::ConstantOp::create(builder, i1Ty, 1, false);
+  }
+  return result;
+}
+
+/// Detect inputs that are held constant across all synchronous rows (e.g.,
+/// clock enable lines) and build a combined enable term (`syncEn`).
+/// Non-constant inputs are classified as data inputs.
+static Value computeSyncEnable(ImplicitLocOpBuilder &builder,
+                               ArrayRef<SyncRow> syncRows,
+                               ArrayRef<Value> seqInputVals,
+                               ArrayRef<size_t> syncInputIndices,
+                               SmallVectorImpl<size_t> &dataInputIndices) {
+  dataInputIndices.clear();
+  SmallVector<Value> enTerms;
+  for (size_t idx : syncInputIndices) {
+    std::optional<UdpLevel> commonLevel;
+    bool isConstant = true;
+    for (const auto &srow : syncRows) {
+      UdpLevel l = srow.inputs[idx];
+      if (l != UdpLevel::Zero && l != UdpLevel::One) {
+        isConstant = false;
+        break;
+      }
+      if (!commonLevel) {
+        commonLevel = l;
+      } else if (*commonLevel != l) {
+        isConstant = false;
+        break;
+      }
+    }
+    if (isConstant && commonLevel) {
+      if (*commonLevel == UdpLevel::One)
+        enTerms.push_back(seqInputVals[idx]);
+      else
+        enTerms.push_back(moore::NotOp::create(builder, seqInputVals[idx]));
+    } else {
+      bool hasMeaningfulLevel = llvm::any_of(syncRows, [idx](const SyncRow &r) {
+        return r.inputs[idx] == UdpLevel::Zero ||
+               r.inputs[idx] == UdpLevel::One;
+      });
+      if (hasMeaningfulLevel)
+        dataInputIndices.push_back(idx);
+    }
+  }
+
+  return llvm::accumulate(enTerms, Value{}, [&](Value acc, Value term) {
+    return accumulate<moore::AndOp>(builder, acc, term);
+  });
+}
+
+/// Build a `moore.conditional` selecting between `trueVal` and `falseVal`.
+static Value createConditional(ImplicitLocOpBuilder &builder, Type type,
+                               Value cond, Value trueVal, Value falseVal) {
+  auto condOp = moore::ConditionalOp::create(builder, type, cond);
+  Block &trueBlk = condOp.getTrueRegion().emplaceBlock();
+  Block &falseBlk = condOp.getFalseRegion().emplaceBlock();
+  OpBuilder::InsertionGuard g(builder);
+  builder.setInsertionPointToStart(&trueBlk);
+  moore::YieldOp::create(builder, trueVal);
+  builder.setInsertionPointToStart(&falseBlk);
+  moore::YieldOp::create(builder, falseVal);
+  return condOp.getResult();
+}
+
+/// Compute the next-state value expression (`syncVal`) to assign to the state
+/// variable on each active clock edge.
+static Value computeSyncNextState(ImplicitLocOpBuilder &builder,
+                                  ArrayRef<SyncRow> syncRows,
+                                  const SequentialLoweringState &state,
+                                  Value qVar) {
+  // Fast-path for simple D or ~D pass-through when behavior is symmetric
+  // across active edges and there is a single data input:
+  // 1. No synchronous row depends on the current state (`DontCare`).
+  // 2. Every synchronous row tests an explicit `Zero` or `One` on the data
+  //    input.
+  // 3. Both `Zero` and `One` input levels are present, consistent across rows,
+  //    and produce complementary outputs.
+  if (state.dataInputIndices.size() == 1) {
+    size_t dIdx = state.dataInputIndices[0];
+    std::optional<bool> outFor0;
+    std::optional<bool> outFor1;
+    bool validPassThrough = true;
+    for (const auto &srow : syncRows) {
+      if (srow.state != UdpLevel::DontCare) {
+        validPassThrough = false;
+        break;
+      }
+      UdpLevel dLevel = srow.inputs[dIdx];
+      if (dLevel == UdpLevel::Zero) {
+        if (outFor0 && *outFor0 != srow.output) {
+          validPassThrough = false;
+          break;
+        }
+        outFor0 = srow.output;
+      } else if (dLevel == UdpLevel::One) {
+        if (outFor1 && *outFor1 != srow.output) {
+          validPassThrough = false;
+          break;
+        }
+        outFor1 = srow.output;
+      } else {
+        validPassThrough = false;
+        break;
+      }
+    }
+    if (validPassThrough && outFor0 && outFor1 && *outFor0 != *outFor1) {
+      return *outFor0 ? Value(moore::NotOp::create(builder,
+                                                   state.seqInputVals[dIdx]))
+                      : state.seqInputVals[dIdx];
+    }
+  }
+
+  // Evaluate synchronous rows as a priority chain of `moore.conditional` ops
+  // with current state `q` as the default fallback to preserve hold semantics
+  // for stripped hold rows and unenumerated input combinations. If an
+  // unconditional row (all data inputs and state are DontCare) exists, it
+  // shadows all later rows and replaces `q` as the fallback, avoiding an unused
+  // `moore.read`.
+  Value zeroVal;
+  Value oneVal;
+  std::function<Value(bool)> getConst = [&](bool val) {
+    if (val) {
+      if (!oneVal)
+        oneVal = moore::ConstantOp::create(builder, state.i1Ty, 1, false);
+      return oneVal;
+    }
+    if (!zeroVal)
+      zeroVal = moore::ConstantOp::create(builder, state.i1Ty, 0, false);
+    return zeroVal;
+  };
+
+  Value qVal = state.qVal;
+  std::function<Value()> getQVal = [&]() {
+    if (!qVal)
+      qVal = moore::ReadOp::create(builder, qVar);
+    return qVal;
+  };
+
+  const SyncRow *uncondIt = llvm::find_if(syncRows, [&](const SyncRow &srow) {
+    return srow.state == UdpLevel::DontCare &&
+           llvm::none_of(state.dataInputIndices, [&](size_t dIdx) {
+             return srow.inputs[dIdx] != UdpLevel::DontCare;
+           });
+  });
+  ArrayRef<SyncRow> activeRows =
+      syncRows.take_front(uncondIt - syncRows.begin());
+  Value syncVal =
+      uncondIt != syncRows.end() ? getConst(uncondIt->output) : getQVal();
+
+  SmallVector<Value> notVars(state.seqInputVals.size(), Value{});
+  Value notQ;
+  for (const SyncRow &srow : llvm::reverse(activeRows)) {
+    Value rowOut = getConst(srow.output);
+
+    // Build the guard over dataInputIndices only, excluding clkIdx,
+    // asyncPortIndices, and common enables already factored into syncEn.
+    Value term;
+    for (size_t dIdx : state.dataInputIndices) {
+      if (Value lit =
+              buildLevelLiteral(builder, srow.inputs[dIdx],
+                                state.seqInputVals[dIdx], notVars[dIdx]))
+        term = accumulate<moore::AndOp>(builder, term, lit);
+    }
+    if (srow.state != UdpLevel::DontCare) {
+      Value stateLit = buildLevelLiteral(builder, srow.state, getQVal(), notQ);
+      term = accumulate<moore::AndOp>(builder, term, stateLit);
+    }
+    assert(term && "active synchronous row must have at least one condition");
+
+    syncVal = createConditional(builder, state.i1Ty, term, rowOut, syncVal);
+  }
+  return syncVal;
+}
+
+/// Emit an edge-sensitive `moore.procedure always` for a sequential UDP.
+static void emitSequentialEdgeSensitiveProcedure(
+    ImplicitLocOpBuilder &builder, size_t clkIdx, moore::Edge clkEdge,
+    const SequentialTableInfo &table, ArrayRef<Value> seqInputVals,
+    const AsyncConditions &asyncConditions, Value qVal, Value qVar) {
+  auto i1RefTy = cast<moore::RefType>(qVar.getType());
+  auto i1Ty = cast<moore::IntType>(i1RefTy.getNestedType());
+
+  // Collect non-clock and non-async input port indices.
+  SmallVector<size_t> syncInputIndices;
+  for (auto [i, _] : llvm::enumerate(seqInputVals)) {
+    if (i != clkIdx && !table.asyncPortIndices.contains(i))
+      syncInputIndices.push_back(i);
+  }
+
+  // Compute synchronous enable terms and identify data inputs.
+  SmallVector<size_t, 4> dataInputIndices;
+  Value syncEn = computeSyncEnable(builder, table.syncRows, seqInputVals,
+                                   syncInputIndices, dataInputIndices);
+
+  // Construct synchronous next-state value expression.
+  SequentialLoweringState state{
+      .seqInputVals = seqInputVals,
+      .dataInputIndices = dataInputIndices,
+      .i1Ty = i1Ty,
+      .qVal = qVal,
+  };
+  Value syncVal = computeSyncNextState(builder, table.syncRows, state, qVar);
+
+  // Emit clock net (and async condition net, if present) and
+  // `moore.procedure always`.
+  auto i1NetTy = moore::NetType::get(i1Ty);
+  auto clkNet =
+      moore::NetOp::create(builder, i1NetTy, StringAttr{}, moore::NetKind::Wire,
+                           seqInputVals[clkIdx]);
+  moore::NetOp asyncCondNet;
+  if (asyncConditions.asyncCond) {
+    asyncCondNet =
+        moore::NetOp::create(builder, i1NetTy, StringAttr{},
+                             moore::NetKind::Wire, asyncConditions.asyncCond);
+  }
+
+  auto procOp =
+      moore::ProcedureOp::create(builder, moore::ProcedureKind::Always);
+  OpBuilder::InsertionGuard guard(builder);
+  Block &entryBlock = procOp.getBody().emplaceBlock();
+  builder.setInsertionPointToEnd(&entryBlock);
+
+  // Wait for the clock edge event (or async trigger event).
+  auto waitOp = moore::WaitEventOp::create(builder);
+  builder.setInsertionPointToStart(&waitOp.getBody().emplaceBlock());
+  Value clkTrig = moore::ReadOp::create(builder, clkNet);
+  moore::DetectEventOp::create(builder, clkEdge, clkTrig, Value{});
+  if (asyncCondNet) {
+    // Triggering on `posedge asyncCond` matches `seq.firreg`'s single async
+    // reset; see `buildAsyncConditions` for the overlap deassertion trade-off.
+    Value asyncTrig = moore::ReadOp::create(builder, asyncCondNet);
+    moore::DetectEventOp::create(builder, moore::Edge::PosEdge, asyncTrig,
+                                 Value{});
+  }
+  builder.setInsertionPointAfter(waitOp);
+
+  auto emitSyncUpdate = [&]() {
+    if (!syncEn) {
+      moore::NonBlockingAssignOp::create(builder, qVar, syncVal);
+      return;
+    }
+    Value syncEnI1 = moore::ToBuiltinIntOp::create(builder, syncEn);
+    Block &syncTrueBlock = procOp.getBody().emplaceBlock();
+    Block &syncExitBlock = procOp.getBody().emplaceBlock();
+    mlir::cf::CondBranchOp::create(builder, syncEnI1, &syncTrueBlock,
+                                   &syncExitBlock);
+    builder.setInsertionPointToEnd(&syncTrueBlock);
+    moore::NonBlockingAssignOp::create(builder, qVar, syncVal);
+    mlir::cf::BranchOp::create(builder, &syncExitBlock);
+    builder.setInsertionPointToEnd(&syncExitBlock);
+  };
+
+  if (asyncCondNet) {
+    Value acondRead = moore::ReadOp::create(builder, asyncCondNet);
+    Value acondI1 = moore::ToBuiltinIntOp::create(builder, acondRead);
+    Block &asyncBlock = procOp.getBody().emplaceBlock();
+    Block &syncBlock = procOp.getBody().emplaceBlock();
+    Block &exitBlock = procOp.getBody().emplaceBlock();
+    mlir::cf::CondBranchOp::create(builder, acondI1, &asyncBlock, &syncBlock);
+
+    // Async block:
+    builder.setInsertionPointToEnd(&asyncBlock);
+    moore::NonBlockingAssignOp::create(builder, qVar, asyncConditions.asyncVal);
+    mlir::cf::BranchOp::create(builder, &exitBlock);
+
+    // Sync block:
+    builder.setInsertionPointToEnd(&syncBlock);
+    emitSyncUpdate();
+    mlir::cf::BranchOp::create(builder, &exitBlock);
+
+    builder.setInsertionPointToEnd(&exitBlock);
+  } else {
+    emitSyncUpdate();
+  }
+
+  moore::ReturnOp::create(builder);
+}
+
+/// Emit a level-sensitive `moore.procedure always_latch` for a latch UDP.
+static void emitSequentialLevelSensitiveProcedure(ImplicitLocOpBuilder &builder,
+                                                  Value asyncCond,
+                                                  Value asyncVal, Value qVar) {
+  auto procOp =
+      moore::ProcedureOp::create(builder, moore::ProcedureKind::AlwaysLatch);
+  OpBuilder::InsertionGuard guard(builder);
+  Block &entryBlock = procOp.getBody().emplaceBlock();
+  builder.setInsertionPointToEnd(&entryBlock);
+
+  Value acondI1 = moore::ToBuiltinIntOp::create(builder, asyncCond);
+  Block &trueBlock = procOp.getBody().emplaceBlock();
+  Block &exitBlock = procOp.getBody().emplaceBlock();
+
+  mlir::cf::CondBranchOp::create(builder, acondI1, &trueBlock, &exitBlock);
+  builder.setInsertionPointToEnd(&trueBlock);
+  moore::BlockingAssignOp::create(builder, qVar, asyncVal);
+  mlir::cf::BranchOp::create(builder, &exitBlock);
+
+  builder.setInsertionPointToEnd(&exitBlock);
+  moore::ReturnOp::create(builder);
+}
+
+FailureOr<moore::SVModuleOp>
+Context::convertCombinationalUserDefinedPrimitiveDef(
+    moore::SVModuleOp moduleOp, const slang::ast::PrimitiveSymbol &primitive) {
+  auto loc = convertLocation(primitive.location);
+  auto l1Ty = moore::IntType::getLogic(getContext(), 1);
+  auto *block = &moduleOp.getBodyRegion().front();
+  auto locBuilder = ImplicitLocOpBuilder::atBlockEnd(loc, block);
+
+  auto inputVals = block->getArguments();
+  size_t numInputs = inputVals.size();
+
+  Value sum;
+  SmallVector<UdpLevel> levels;
+  SmallVector<Value> notVars(numInputs, Value{});
+  for (const auto &entry : primitive.table) {
+    if (!parseInputRow(entry.inputs, levels) ||
+        skipUnsupportedCombinationalRow(entry, levels, numInputs))
+      continue;
+
+    Value term = buildProductiveTerm(locBuilder, levels, inputVals, notVars);
+    if (!term) {
+      // All inputs were don't cares ('?'): row unconditionally evaluates to 1.
+      sum = moore::ConstantOp::create(locBuilder, l1Ty, 1);
+      break;
+    }
+    sum = accumulate<moore::OrOp>(locBuilder, sum, term);
+  }
+  if (!sum)
+    sum = moore::ConstantOp::create(locBuilder, l1Ty, 0);
+
+  moore::OutputOp::create(locBuilder, sum);
+  return moduleOp;
+}
+
+FailureOr<moore::SVModuleOp> Context::convertSequentialUserDefinedPrimitiveDef(
+    moore::SVModuleOp moduleOp, const slang::ast::PrimitiveSymbol &primitive) {
+  auto loc = convertLocation(primitive.location);
+  auto *block = &moduleOp.getBodyRegion().front();
+  builder.setInsertionPointToEnd(block);
+  ImplicitLocOpBuilder locBuilder(loc, builder);
+
+  auto inputArgs = block->getArguments();
+  size_t numInputs = inputArgs.size();
+
+  // Classify the truth table rows into edge-sensitive (sync) and
+  // level-sensitive (async), and record asynchronous control ports.
+  SequentialTableInfo table;
+  if (failed(classifySequentialTableRows(primitive, numInputs, loc, table)))
+    return failure();
+
+  // Determine clock port and clock edge(s).
+  std::optional<size_t> clkIdx;
+  std::optional<moore::Edge> clkEdge;
+  for (const auto &srow : table.syncRows) {
+    if (!clkIdx.has_value()) {
+      clkIdx = srow.edgeIdx;
+      clkEdge = srow.edgeKind;
+    } else if (srow.edgeKind == moore::Edge::BothEdges ||
+               *clkEdge != srow.edgeKind) {
+      clkEdge = moore::Edge::BothEdges;
+    }
+  }
+
+  if (clkEdge.has_value() && *clkEdge == moore::Edge::BothEdges) {
+    return mlir::emitError(loc) << "dual-edge sequential UDP `"
+                                << primitive.name << "` is not supported yet";
+  }
+
+  // Instantiate the state variable.
+  auto i1Ty = moore::IntType::getInt(getContext(), 1);
+  auto i1RefTy = moore::RefType::get(i1Ty);
+  Value initVal;
+  if (primitive.initVal && primitive.initVal->isInteger()) {
+    const auto &svInt = primitive.initVal->integer();
+    if (!svInt.hasUnknown())
+      initVal = moore::ConstantOp::create(locBuilder, i1Ty, svInt == 1 ? 1 : 0,
+                                          false);
+  }
+  StringAttr qName = locBuilder.getStringAttr(primitive.ports[0]->name);
+  auto qVar = moore::VariableOp::create(locBuilder, i1RefTy, qName, initVal);
+
+  // Convert all input arguments to 2-state boolean values.
+  SmallVector<Value> seqInputVals;
+  seqInputVals.reserve(numInputs);
+  for (Value arg : inputArgs) {
+    auto boolVal = convertToBool(arg, Domain::TwoValued);
+    if (!boolVal)
+      return failure();
+    seqInputVals.push_back(boolVal);
+  }
+
+  // Read internal state q only if any active row depends on it.
+  bool usesState = llvm::any_of(table.syncRows,
+                                [](const SyncRow &r) {
+                                  return r.state != UdpLevel::DontCare;
+                                }) ||
+                   llvm::any_of(table.asyncRows, [](const AsyncRow &r) {
+                     return r.state != UdpLevel::DontCare;
+                   });
+  Value qVal;
+  if (usesState)
+    qVal = moore::ReadOp::create(locBuilder, qVar);
+
+  // Build level-sensitive clear/preset conditions from table.asyncRows.
+  AsyncConditions asyncConditions = buildAsyncConditions(
+      locBuilder, table.asyncRows, seqInputVals, qVal, i1Ty);
+
+  if (clkIdx.has_value()) {
+    emitSequentialEdgeSensitiveProcedure(locBuilder, *clkIdx, *clkEdge, table,
+                                         seqInputVals, asyncConditions, qVal,
+                                         qVar);
+  } else if (asyncConditions.asyncCond) {
+    emitSequentialLevelSensitiveProcedure(locBuilder, asyncConditions.asyncCond,
+                                          asyncConditions.asyncVal, qVar);
+  } else {
+    return mlir::emitError(loc)
+           << "unsupported sequential UDP `" << primitive.name
+           << "` without active transitions";
+  }
+
+  Value qOut = moore::ReadOp::create(locBuilder, qVar);
+
+  auto l1Ty = moore::IntType::getLogic(getContext(), 1);
+  Value converted = materializeConversion(l1Ty, qOut, false, loc);
+  if (!converted)
+    return failure();
+
+  moore::OutputOp::create(locBuilder, converted);
+  return moduleOp;
 }
 
 FailureOr<moore::SVModuleOp> Context::convertUserDefinedPrimitiveDef(
@@ -2881,9 +3889,6 @@ FailureOr<moore::SVModuleOp> Context::convertUserDefinedPrimitiveDef(
   // The first port of UDP is the output, the remaining ports should have at
   // least one input.
   auto loc = convertLocation(primitive.location);
-  if (primitive.isSequential)
-    return mlir::emitError(loc)
-           << "sequential user-defined primitives are not supported yet";
   assert(primitive.ports.size() >= 2 &&
          "user-defined primitives must have at least 2 ports");
 
@@ -2917,33 +3922,9 @@ FailureOr<moore::SVModuleOp> Context::convertUserDefinedPrimitiveDef(
   orderedRootOps.insert(upperIt, {key, moduleOp});
   symbolTable.insert(moduleOp);
 
-  auto inputVals = block->getArguments();
-  size_t numInputs = inputVals.size();
-
-  // Memoization cache for cross-row moore.not deduplication.
-  SmallVector<Value> notVars(numInputs, Value{});
-
-  // Construct Disjunctive Normal Form (sum-of-products) boolean logic from
-  // the UDP truth table.
-  Value sum;
-  SmallVector<char> levels;
-  for (const auto &entry : primitive.table) {
-    parseInputRow(entry.inputs, levels);
-    if (skipUnsupportedRow(entry, levels, numInputs))
-      continue;
-    Value term = buildProductiveTerm(builder, loc, levels, inputVals, notVars);
-    if (!term) {
-      // All inputs were don't cares ('?'): row unconditionally evaluates to 1.
-      sum = moore::ConstantOp::create(builder, loc, l1Ty, 1);
-      break;
-    }
-    sum = sum ? moore::OrOp::create(builder, loc, sum, term) : term;
-  }
-  if (!sum)
-    sum = moore::ConstantOp::create(builder, loc, l1Ty, 0);
-
-  moore::OutputOp::create(builder, loc, sum);
-  return moduleOp;
+  if (primitive.isSequential)
+    return convertSequentialUserDefinedPrimitiveDef(moduleOp, primitive);
+  return convertCombinationalUserDefinedPrimitiveDef(moduleOp, primitive);
 }
 
 LogicalResult Context::convertUserDefinedPrimitiveInstance(
@@ -2993,7 +3974,7 @@ LogicalResult Context::convertUserDefinedPrimitiveInstance(
       outputNames);
 
   // Connect output port and emit moore.assign or moore.delayed_assign.
-  auto dstType = cast<moore::RefType>(outputVal.getType()).getNestedType();
+  auto dstType = cast<moore::WrapperType>(outputVal.getType()).getNestedType();
   Value converted =
       materializeConversion(dstType, inst.getResult(0), false, loc);
   if (!converted)

@@ -171,12 +171,12 @@ hw.module @TESTSIMPLE(in %a: i4, in %b: i4, in %c: i2, in %cond: i1,
 // CHECK-NEXT:      assign r2 = a - b;
 // CHECK-NEXT:      assign r4 = a * b;
 // CHECK-NEXT:      assign r6 = a / b;
-// CHECK-NEXT:      assign r7 = $unsigned($signed($signed(a) / $signed(b)));
+// CHECK-NEXT:      assign r7 = $unsigned($signed(a) / $signed(b));
 // CHECK-NEXT:      assign r8 = a % b;
-// CHECK-NEXT:      assign r9 = $unsigned($signed($signed(a) % $signed(b)));
+// CHECK-NEXT:      assign r9 = $unsigned($signed(a) % $signed(b));
 // CHECK-NEXT:      assign r10 = a << b;
 // CHECK-NEXT:      assign r11 = a >> b;
-// CHECK-NEXT:      assign r12 = $unsigned($signed($signed(a) >>> b));
+// CHECK-NEXT:      assign r12 = $unsigned($signed(a) >>> b);
 // CHECK-NEXT:      assign r13 = a | b;
 // CHECK-NEXT:      assign r14 = a & b;
 // CHECK-NEXT:      assign r15 = a ^ b;
@@ -349,8 +349,8 @@ hw.module @shl(in %a: i1, out b: i1) {
 // CHECK-NEXT: endmodule
 
 
-hw.module @inout_0(in %a: !hw.inout<i42>, out out: i42) {
-  %aget = sv.read_inout %a: !hw.inout<i42>
+hw.module @inout_0(in %a: !sv.net<i42>, out out: i42) {
+  %aget = sv.read_inout %a: !sv.net<i42>
   hw.output %aget : i42
 }
 // CHECK-LABEL:  module inout_0(
@@ -390,41 +390,41 @@ hw.module @wires(in %in4: i4, in %in8: i8, out a: i4, out b: i8, out c: i8) {
 
   // Wires.
   // CHECK-NEXT: wire [3:0]            myWire = in4;
-  %myWire = sv.wire : !hw.inout<i4>
+  %myWire = sv.wire : !sv.net<i4>
 
   // Packed arrays.
 
   // CHECK-NEXT: wire [41:0][7:0]      myArray1;
-  %myArray1 = sv.wire : !hw.inout<array<42 x i8>>
+  %myArray1 = sv.wire : !sv.net<!hw.array<42 x i8>>
   // CHECK-NEXT: wire [2:0][41:0][3:0] myWireArray2;
-  %myWireArray2 = sv.wire : !hw.inout<array<3 x array<42 x i4>>>
+  %myWireArray2 = sv.wire : !sv.net<!hw.array<3 x !hw.array<42 x i4>>>
 
   // Unpacked arrays, and unpacked arrays of packed arrays.
 
   // CHECK-NEXT: wire [7:0]            myUArray1[0:41];
-  %myUArray1 = sv.wire : !hw.inout<uarray<42 x i8>>
+  %myUArray1 = sv.wire : !sv.net<!hw.uarray<42 x i8>>
 
   // CHECK-NEXT: wire [9:0][7:0]       myUArray2[0:13][0:11];
-  %myUArray2 = sv.wire : !hw.inout<uarray<14 x uarray<12 x array<10 x i8>>>>
+  %myUArray2 = sv.wire : !sv.net<!hw.uarray<14 x !hw.uarray<12 x !hw.array<10 x i8>>>>
 
   // Wires.
-  sv.assign %myWire, %in4 : i4
-  %wireout = sv.read_inout %myWire : !hw.inout<i4>
+  sv.assign %myWire, %in4 : !sv.net<i4>, i4
+  %wireout = sv.read_inout %myWire : !sv.net<i4>
 
   // Packed arrays.
 
-  %subscript = sv.array_index_inout %myArray1[%in4] : !hw.inout<array<42 x i8>>, i4
+  %subscript = sv.array_index_inout %myArray1[%in4] : !sv.net<!hw.array<42 x i8>>, i4
   // CHECK-NEXT: assign myArray1[in4] = in8;
-  sv.assign %subscript, %in8 : i8
+  sv.assign %subscript, %in8 : !sv.net<i8>, i8
 
-  %memout1 = sv.read_inout %subscript : !hw.inout<i8>
+  %memout1 = sv.read_inout %subscript : !sv.net<i8>
 
     // Unpacked arrays, and unpacked arrays of packed arrays.
-  %subscriptu = sv.array_index_inout %myUArray1[%in4] : !hw.inout<uarray<42 x i8>>, i4
+  %subscriptu = sv.array_index_inout %myUArray1[%in4] : !sv.net<!hw.uarray<42 x i8>>, i4
   // CHECK-NEXT: assign myUArray1[in4] = in8;
-  sv.assign %subscriptu, %in8 : i8
+  sv.assign %subscriptu, %in8 : !sv.net<i8>, i8
 
-  %memout2 = sv.read_inout %subscriptu : !hw.inout<i8>
+  %memout2 = sv.read_inout %subscriptu : !sv.net<i8>
 
   // CHECK-NEXT: assign a = myWire;
   // CHECK-NEXT: assign b = myArray1[in4];
@@ -434,16 +434,14 @@ hw.module @wires(in %in4: i4, in %in8: i8, out a: i4, out b: i8, out c: i8) {
 
 // CHECK-LABEL: module signs
 hw.module @signs(in %in1: i4, in %in2: i4, in %in3: i4, in %in4: i4)  {
-  %awire = sv.wire : !hw.inout<i4>
+  %awire = sv.wire : !sv.net<i4>
   // CHECK: wire [3:0] awire;
 
-  // CHECK:      assign awire =
-  // CHECK-NEXT:   $unsigned($signed($signed(in1) / $signed(in2)))
-  // CHECK-NEXT:   / $unsigned($signed($signed(in3) / $signed(in4)));
+  // CHECK:      assign awire = $unsigned($signed(in1) / $signed(in2)) / $unsigned($signed(in3) / $signed(in4));
   %a1 = comb.divs %in1, %in2: i4
   %a2 = comb.divs %in3, %in4: i4
   %a3 = comb.divu %a1, %a2: i4
-  sv.assign %awire, %a3: i4
+  sv.assign %awire, %a3 : !sv.net<i4>, i4
 
   // CHECK:       assign awire =
   // CHECK-NEXT:    $unsigned($signed($signed(in1) / $signed(in2)) + $signed($signed(in1) / $signed(in2)))
@@ -455,14 +453,14 @@ hw.module @signs(in %in1: i4, in %in2: i4, in %in3: i4, in %in4: i4)  {
   %b2 = comb.add %b1a, %b1b: i4
   %b3 = comb.mul %b1c, %b1d: i4
   %b4 = comb.divu %b2, %b3: i4
-  sv.assign %awire, %b4: i4
+  sv.assign %awire, %b4 : !sv.net<i4>, i4
 
   // https://github.com/llvm/circt/issues/369
-  // CHECK: assign awire = $unsigned($signed(4'sh5 / -4'sh3));
+  // CHECK: assign awire = $unsigned(4'sh5 / -4'sh3);
   %c5_i4 = hw.constant 5 : i4
   %c-3_i4 = hw.constant -3 : i4
   %divs = comb.divs %c5_i4, %c-3_i4 : i4
-  sv.assign %awire, %divs: i4
+  sv.assign %awire, %divs : !sv.net<i4>, i4
 
   hw.output
 }
@@ -683,7 +681,7 @@ hw.module @longvariadic(in %a: i8, out b: i8) {
 // CHECK-NEXT:    input clock
 // CHECK-NEXT:  );
 // CHECK-EMPTY:
-// CHECK-NEXT:   reg memory_r_en_pipe[0:0];
+// CHECK-NEXT:   var logic memory_r_en_pipe[0:0];
 // CHECK:        always_ff @(posedge clock)
 // CHECK-NEXT:     memory_r_en_pipe[1'h0] <= 1'h0;
 // CHECK-NEXT:   initial
@@ -691,13 +689,13 @@ hw.module @longvariadic(in %a: i8, out b: i8) {
 // CHECK-NEXT: endmodule
 hw.module @ArrayLHS(in %clock: i1) {
   %false = hw.constant false
-  %memory_r_en_pipe = sv.reg  : !hw.inout<uarray<1xi1>>
-  %3 = sv.array_index_inout %memory_r_en_pipe[%false] : !hw.inout<uarray<1xi1>>, i1
+  %memory_r_en_pipe = sv.var  : !sv.var<!hw.uarray<1xi1>>
+  %3 = sv.array_index_inout %memory_r_en_pipe[%false] : !sv.var<!hw.uarray<1xi1>>, i1
   sv.alwaysff(posedge %clock)  {
-    sv.passign %3, %false : i1
+    sv.passign %3, %false : !sv.var<i1>, i1
   }
   sv.initial  {
-    sv.bpassign %3, %false : i1
+    sv.bpassign %3, %false : !sv.var<i1>, i1
   }
 }
 
@@ -715,8 +713,8 @@ hw.module @noTemporaryIfReadInOutIsAfterUse(in %clock: i1, in %x: i1) {
   }
 
   // CHECK: end // always_ff @(posedge)
-  %aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = sv.wire  : !hw.inout<i1>
-  %1 = sv.read_inout %aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa : !hw.inout<i1>
+  %aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = sv.wire  : !sv.net<i1>
+  %1 = sv.read_inout %aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa : !sv.net<i1>
 }
 
 // CHECK-LABEL: module largeConstant
@@ -763,8 +761,8 @@ hw.module @StrurctExtractInline(in %a: !hw.struct<v: i1>, out b: i1, out c: i1) 
 hw.module @NoExtraTemporaryWireForAssign(in %a: i2, in %b: i4) {
   // CHECK: wire struct packed {logic [1:0] foo; logic [3:0] bar; } _GEN = '{foo: a, bar: b};
   %0 = hw.struct_create (%a, %b) : !hw.struct<foo: i2, bar: i4>
-  %1 = sv.wire : !hw.inout<!hw.struct<foo: i2, bar: i4>>
-  sv.assign %1, %0: !hw.struct<foo: i2, bar: i4>
+  %1 = sv.wire : !sv.net<!hw.struct<foo: i2, bar: i4>>
+  sv.assign %1, %0 : !sv.net<!hw.struct<foo: i2, bar: i4>>, !hw.struct<foo: i2, bar: i4>
 }
 
 hw.module.extern @DifferentResultMod(out out1: i1, out out2: i2)
@@ -791,11 +789,11 @@ hw.module @instance_result_reuse_wires(out b: i3) {
   // CHECK-NEXT:  .res (some_wire)
   // CHECK-NEXT:  );
   // CHECK-NEXT:  assign b = some_wire;
-  %some_wire = sv.wire : !hw.inout<i3>
-  %read = sv.read_inout %some_wire : !hw.inout<i3>
+  %some_wire = sv.wire : !sv.net<i3>
+  %read = sv.read_inout %some_wire : !sv.net<i3>
 
   %out1 = hw.instance "b1" @single_result() -> (res: i3)
-  sv.assign %some_wire, %out1 : i3
+  sv.assign %some_wire, %out1 : !sv.net<i3>, i3
 
   hw.output %read : i3
 }
@@ -805,8 +803,8 @@ hw.module @InternalDestMod(in %a: i1, in %b: i3, in %c: i1) {}
 // CHECK-LABEL: module ABC
 hw.module @ABC(in %a: i1, in %b: i2, out c: i4) {
   %0,%1 = hw.instance "whatever" sym @a1 @ExternDestMod(a: %a: i1, b: %b: i2) -> (c: i3, d: i4) {doNotPrint}
-  %2 = sv.xmr "whatever", "a" : !hw.inout<i1>
-  %3 = sv.read_inout %2: !hw.inout<i1>
+  %2 = sv.xmr "whatever", "a" : !sv.net<i1>
+  %3 = sv.read_inout %2: !sv.net<i1>
   hw.instance "yo" sym @b1 @InternalDestMod(a: %a: i1, b: %0: i3, c: %3: i1) -> () {doNotPrint}
   hw.output %1 : i4
 }
@@ -972,7 +970,7 @@ hw.module @ShiftAmountZext(in %a: i8, in %b1: i4, in %b2: i4, in %b3: i4,
   // CHECK: assign o2 = a >> b2;
   %r2 = comb.shru %a, %B2 : i8
 
-  // CHECK: assign o3 = $unsigned($signed($signed(a) >>> b3));
+  // CHECK: assign o3 = $unsigned($signed(a) >>> b3);
   %r3 = comb.shrs %a, %B3 : i8
   hw.output %r1, %r2, %r3 : i8, i8, i8
 }
@@ -995,9 +993,9 @@ hw.module @SignedshiftResultSign(in %a: i18, out b: i18) {
   %3 = comb.xor %2, %c2856_i18 : i18
   hw.output %3 : i18
 }
-// CHECK-LABEL: module SignedShiftRightPrecendence
-hw.module @SignedShiftRightPrecendence(in %p: i1, in %x: i45, out o: i45) {
-  // CHECK: assign o = $unsigned($signed($signed(x) >>> (p ? 45'h5 : 45'h8)))
+// CHECK-LABEL: module SignedShiftRightPrecedence
+hw.module @SignedShiftRightPrecedence(in %p: i1, in %x: i45, out o: i45) {
+  // CHECK: assign o = $unsigned($signed(x) >>> (p ? 45'h5 : 45'h8))
   %c5_i45 = hw.constant 5 : i45
   %c8_i45 = hw.constant 8 : i45
   %0 = comb.mux %p, %c5_i45, %c8_i45 : i45
@@ -1092,8 +1090,8 @@ hw.module @renameKeyword(in %a: !hw.struct<repeat: i1, repeat_0: i1>, out r1: !h
 // CHECK-NEXT:  output struct packed {logic repeat_0; logic repeat_0_0; } r3,
 // CHECK-NEXT:                                                            r4
 // CHECK-NEXT:  );
-hw.module @useRenamedStruct(in %a: !hw.inout<!hw.struct<repeat: i1, repeat_0: i1>>, out r1: i1, out r2: i1, out r3: !hw.struct<repeat: i1, repeat_0: i1>, out r4: !hw.struct<repeat: i1, repeat_0: i1>) {
-  %read = sv.read_inout %a : !hw.inout<struct<repeat: i1, repeat_0: i1>>
+hw.module @useRenamedStruct(in %a: !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>, out r1: i1, out r2: i1, out r3: !hw.struct<repeat: i1, repeat_0: i1>, out r4: !hw.struct<repeat: i1, repeat_0: i1>) {
+  %read = sv.read_inout %a : !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>
 
   %i0 = hw.instance "inst1" @renameKeyword(a: %read: !hw.struct<repeat: i1, repeat_0: i1>) -> (r1: !hw.struct<repeat: i1, repeat_0: i1>)
   // CHECK:      renameKeyword inst1 (
@@ -1101,8 +1099,8 @@ hw.module @useRenamedStruct(in %a: !hw.inout<!hw.struct<repeat: i1, repeat_0: i1
   // CHECK-NEXT:   .r1 (r4)
   // CHECK-NEXT: )
 
-  %0 = sv.struct_field_inout %a["repeat"] : !hw.inout<struct<repeat: i1, repeat_0: i1>>
-  %1 = sv.read_inout %0 : !hw.inout<i1>
+  %0 = sv.struct_field_inout %a["repeat"] : !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>
+  %1 = sv.read_inout %0 : !sv.net<i1>
   // CHECK: assign r1 = a.repeat_0;
   %2 = hw.struct_extract %read["repeat_0"] : !hw.struct<repeat: i1, repeat_0: i1>
   // CHECK: assign r2 = a.repeat_0_0
@@ -1165,9 +1163,9 @@ hw.module @addParenthesesToSuccessiveOperators(in %a: i4, in %b: i1, in %c: i4, 
 hw.module @parameters<p1: i42 = 17, p2: i1>(in %arg0: i8, out out: i8) {
   // Local values should not conflict with output or parameter names.
   // CHECK: wire [3:0] p1_0;
-  %p1 = sv.wire : !hw.inout<i4>
+  %p1 = sv.wire : !sv.net<i4>
 
-  %out = sv.wire : !hw.inout<i4>
+  %out = sv.wire : !sv.net<i4>
   // CHECK: wire [3:0] out_0;
   hw.output %arg0 : i8
 }
@@ -1294,7 +1292,7 @@ hw.module @parameterizedTypes<param: i32 = 1, wire: i32 = 2>
 
   // Check that the parameter name renamification propagates.
   // CHECK: wire [wire_0 - 1:0] paramWire;
-  %paramWire = sv.wire : !hw.inout<!hw.int<#hw.param.decl.ref<"wire">>>
+  %paramWire = sv.wire : !sv.net<!hw.int<#hw.param.decl.ref<"wire">>>
 
 }
 
@@ -1377,7 +1375,7 @@ hw.module @ParamsParensPrecedence<param: i32>(out a:i32, out b:i32, out c:i32) {
 }
 
 // CHECK-LABEL: module ArrayGetInline
-hw.module @ArrayGetInline(in %a: !hw.array<4xstruct<a: i32>>, in %b: !hw.array<4xi1>, in %idx: i2, in %idx_port: !hw.inout<i2>,
+hw.module @ArrayGetInline(in %a: !hw.array<4xstruct<a: i32>>, in %b: !hw.array<4xi1>, in %idx: i2, in %idx_port: !sv.net<i2>,
                           out out: i32, out out2: i1, out out3: i1, out out4: i1, out out5: i1) {
   %c0_i2 = hw.constant 0 : i2
   %x = hw.array_get %a[%c0_i2] : !hw.array<4xstruct<a: i32>>, i2
@@ -1388,7 +1386,7 @@ hw.module @ArrayGetInline(in %a: !hw.array<4xstruct<a: i32>>, in %b: !hw.array<4
   // CHECK-NEXT: assign out4 = b[idx_port];
   // CHECK-NEXT: assign out5 = b[idx_port];
   %array_get_idx = hw.array_get %b[%idx] : !hw.array<4xi1>, i2
-  %read = sv.read_inout %idx_port : !hw.inout<i2>
+  %read = sv.read_inout %idx_port : !sv.net<i2>
   %array_get_idx_port = hw.array_get %b[%read] : !hw.array<4xi1>, i2
   hw.output %y, %array_get_idx, %array_get_idx, %array_get_idx_port, %array_get_idx_port : i32, i1, i1, i1, i1
 }
@@ -1503,7 +1501,7 @@ hw.module @Issue6275(out z: !hw.struct<a: !hw.array<2xstruct<b: i1>>>) {
 
 // CHECK-LABEL: module ArrayInjectStructural(
 hw.module @ArrayInjectStructural(in %a: !hw.array<4xi42>, in %b: i42, in %i: i2, out z: !hw.array<4xi42>) {
-  // CHECK: reg [3:0][41:0] [[TMP:.+]];
+  // CHECK: var logic [3:0][41:0] [[TMP:.+]];
   // CHECK-NEXT: always_comb begin
   // CHECK-NEXT:   [[TMP]] = a;
   // CHECK-NEXT:   [[TMP]][i] = b;
@@ -1515,8 +1513,8 @@ hw.module @ArrayInjectStructural(in %a: !hw.array<4xi42>, in %b: i42, in %i: i2,
 
 // CHECK-LABEL: module ArrayInjectProcedural(
 hw.module @ArrayInjectProcedural(in %a: !hw.array<4xi42>, in %b: i42, in %i: i2) {
-  // CHECK: reg [3:0][41:0] z;
-  %z = sv.reg : !hw.inout<array<4xi42>>
+  // CHECK: var logic [3:0][41:0] z;
+  %z = sv.var : !sv.var<!hw.array<4xi42>>
   // CHECK-NEXT: always_comb begin
   sv.alwayscomb {
     // CHECK-NEXT: automatic logic [3:0][41:0] [[TMP:.+]];
@@ -1524,7 +1522,7 @@ hw.module @ArrayInjectProcedural(in %a: !hw.array<4xi42>, in %b: i42, in %i: i2)
     // CHECK-NEXT: [[TMP]][i] = b;
     %0 = hw.array_inject %a[%i], %b : !hw.array<4xi42>, i2
     // CHECK-NEXT: z = [[TMP]];
-    sv.bpassign %z, %0 : !hw.array<4xi42>
+    sv.bpassign %z, %0 : !sv.var<!hw.array<4xi42>>, !hw.array<4xi42>
   }
   // CHECK-NEXT: end
 }
@@ -1582,4 +1580,36 @@ hw.module @PortWithSVAttributesAndZeroWidth(
     in %z : i0,
     out out : i1) {
   hw.output %a : i1
+}
+
+// Verify that comb.shrs does not emit a redundant outer $signed(...) inside
+// self-determined $unsigned(...), while preserving $signed(...) barriers in
+// non-unsigned contexts and propagating LHS signedness across shift operators
+// (SV 11.8.1).
+// CHECK-LABEL: module ShrSSignednessPropagation(
+// CHECK-NOT:   $unsigned($signed($signed(
+// CHECK:       assign out_shrs = $unsigned($signed(a) >>> b);
+// CHECK-NEXT:  assign out_shl_of_shrs = $unsigned($signed($signed(a) >>> b) << c);
+// CHECK-NEXT:  assign out_shru_of_shrs = $unsigned($signed($signed(a) >>> b) >> c);
+// CHECK-NEXT:  assign out_slt = $signed($signed(a) >>> b) < $signed(d);
+// CHECK-NEXT:  assign out_slt_of_shru = $signed($signed(a) >>> b) >> c < $signed(d);
+// CHECK-NEXT:  assign out_ult = $unsigned($signed(a) >>> b) < $unsigned($signed(d) >>> c);
+hw.module @ShrSSignednessPropagation(
+    in %a : i8, in %b : i8, in %c : i8, in %d : i8,
+    out out_shrs : i8, out out_shl_of_shrs : i8, out out_shru_of_shrs : i8,
+    out out_slt : i1, out out_slt_of_shru : i1, out out_ult : i1) {
+  %s1 = comb.shrs %a, %b : i8
+  %s2 = comb.shrs %a, %b : i8
+  %s3 = comb.shrs %a, %b : i8
+  %s4 = comb.shrs %a, %b : i8
+  %s5 = comb.shrs %d, %c : i8
+  %s6 = comb.shrs %a, %b : i8
+  %s7 = comb.shrs %a, %b : i8
+  %shl = comb.shl %s6, %c : i8
+  %shru = comb.shru %s2, %c : i8
+  %shru_for_slt = comb.shru %s7, %c : i8
+  %slt = comb.icmp slt %s3, %d : i8
+  %slt_of_shru = comb.icmp slt %shru_for_slt, %d : i8
+  %ult = comb.icmp ult %s4, %s5 : i8
+  hw.output %s1, %shl, %shru, %slt, %slt_of_shru, %ult : i8, i8, i8, i1, i1, i1
 }

@@ -33,10 +33,10 @@ def InlineCallsPass : Pass<"llhd-inline-calls", "ModuleOp"> {
 }
 
 def Sig2RegPass : Pass<"llhd-sig2reg", "hw::HWModuleOp"> {
-  let summary = "Promote LLHD signals to SSA values.";
+  let summary = "Promote LLHD signals and nets to SSA values.";
   let description = [{
-    Replace probes of singly-driven signals with the driven value, and remove
-    unprobed signals.
+    Replace probes of singly-driven signals and nets (with appropriate net
+    kinds) with the driven value, and remove unprobed signals and nets.
 
     This pass assumes that CombineDrives has already done the heavy lifting of
     combining multiple partial drives into single whole-signal drives.
@@ -64,6 +64,10 @@ def Mem2RegPass : Pass<"llhd-mem2reg"> {
 def HoistSignalsPass : Pass<"llhd-hoist-signals"> {
   let summary = "Hoist probes and promote drives to process results";
   let dependentDialects = ["mlir::arith::ArithDialect"];
+}
+
+def HoistNetsPass : Pass<"llhd-hoist-nets", "hw::HWModuleOp"> {
+  let summary = "Hoist probes of nets";
 }
 
 def LowerProcessesPass : Pass<"llhd-lower-processes", "hw::HWModuleOp"> {

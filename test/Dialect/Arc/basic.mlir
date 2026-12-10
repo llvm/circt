@@ -297,7 +297,13 @@ func.func @with_attr() {
   return
 }
 
-arc.runtime.model @rtFooModel "FooModel" numStateBytes 123
+// CHECK-LABEL: arc.runtime.model @rtFooModel "FooModel" numStateBytes 123 eval @FooEval{{$}}
+arc.runtime.model @rtFooModel "FooModel" numStateBytes 123 eval @FooEval
+// CHECK-LABEL: arc.runtime.model @rtFooModel2 "FooModel" numStateBytes 123 initial @FooInitial eval @FooEval final @FooFinal{{$}}
+arc.runtime.model @rtFooModel2 "FooModel" numStateBytes 123 initial @FooInitial eval @FooEval final @FooFinal
+func.func private @FooInitial(!arc.storage)
+func.func private @FooEval(!arc.storage)
+func.func private @FooFinal(!arc.storage)
 
 // CHECK-LABEL: func.func @with_rt
 func.func @with_rt() {
@@ -471,4 +477,21 @@ func.func @StorageAsContext(%storage: !arc.storage) -> (!arc.context) {
   // CHECK: arc.as_context %{{.+}} : !arc.storage
   %ctxt  = arc.as_context %storage : !arc.storage
   return %ctxt : !arc.context
+}
+
+// Models accept any function-like op as their initializer, eval function,
+// and finalizer.
+// CHECK-LABEL: arc.model @ModelWithArcFuncs
+// CHECK-SAME: initial @ArcInitial eval @ArcEval final @ArcFinal
+arc.model @ModelWithArcFuncs io !hw.modty<> initial @ArcInitial eval @ArcEval final @ArcFinal {
+^bb0(%arg0: !arc.storage):
+}
+arc.define @ArcInitial(%arg0: !arc.storage) {
+  arc.output
+}
+arc.define @ArcEval(%arg0: !arc.storage) {
+  arc.output
+}
+arc.define @ArcFinal(%arg0: !arc.storage) {
+  arc.output
 }

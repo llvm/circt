@@ -125,9 +125,6 @@ private:
   /// instance.
   DenseMap<InstanceOp, SmallVector<hw::HierPathOp>> instanceToHierPaths;
 
-  /// Hierpath to its users (=non-local annotation targets).
-  DenseMap<hw::HierPathOp, SetVector<ElementType>> hierPathToElements;
-
   /// A cache for a (inner)symbol lookp.
   circt::hw::InnerRefNamespace *innerRefNamespace;
   mlir::SymbolTable *symbolTable;
@@ -180,9 +177,6 @@ void IMDeadCodeElimPass::visitHierPathOp(hw::HierPathOp hierPathOp) {
       if (auto instance = dyn_cast_or_null<InstanceOp>(op))
         markAlive(instance);
     }
-
-  for (auto elem : hierPathToElements[hierPathOp])
-    markAlive(elem);
 }
 
 void IMDeadCodeElimPass::markDeclaration(Operation *op) {
@@ -366,29 +360,17 @@ void IMDeadCodeElimPass::forwardConstantOutputPort(FModuleOp module) {
 void IMDeadCodeElimPass::runOnOperation() {
   CIRCT_DEBUG_SCOPED_PASS_LOGGER(this);
 
-  auto circuits = getOperation().getOps<CircuitOp>();
-  if (circuits.empty())
-    return;
+  auto circuit = getOperation();
 
-  auto circuit = *circuits.begin();
-
-  if (!llvm::hasSingleElement(circuits)) {
-    mlir::emitError(circuit.getLoc(),
-                    "cannot process multiple circuit operations")
-            .attachNote((*std::next(circuits.begin())).getLoc())
-        << "second circuit here";
-    return signalPassFailure();
-  }
-
-  instanceGraph = &getChildAnalysis<InstanceGraph>(circuit);
-  symbolTable = &getChildAnalysis<SymbolTable>(circuit);
-  auto &istc = getChildAnalysis<hw::InnerSymbolTableCollection>(circuit);
+  instanceGraph = &getAnalysis<InstanceGraph>();
+  symbolTable = &getAnalysis<SymbolTable>();
+  auto &istc = getAnalysis<hw::InnerSymbolTableCollection>();
 
   circt::hw::InnerRefNamespace theInnerRefNamespace{*symbolTable, istc};
   innerRefNamespace = &theInnerRefNamespace;
 
   // Walk attributes and find unknown uses of inner symbols or hierpaths.
-  getOperation().walk([&](Operation *op) {
+  circuit.walk([&](Operation *op) {
     if (isa<FModuleOp>(op)) // Port or module annotations are ok to ignore.
       return;
 
@@ -535,7 +517,6 @@ void IMDeadCodeElimPass::runOnOperation() {
   executableBlocks.clear();
   liveElements.clear();
   instanceToHierPaths.clear();
-  hierPathToElements.clear();
 }
 
 void IMDeadCodeElimPass::visitValue(Value value) {

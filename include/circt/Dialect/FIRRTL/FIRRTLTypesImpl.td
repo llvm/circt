@@ -587,14 +587,28 @@ def ListImpl : PropImplType<"List"> {
   let typeName = "firrtl.propList";
 }
 
-def RegistryImpl : PropImplType<"Registry"> {
-  let summary = [{
-    An unordered mutable collection of property values for domain asset tracking.
+def OptionImpl : PropImplType<"Option"> {
+  let summary = "An optional property value. Not representable in hardware.";
+  let description = [{
+    An option is either empty or contains one value of its element type, which
+    may be any legal property type, including lists, classes, and other options.
 
-    Registry types may only appear as fields of domain definitions. Values are
-    accumulated with `firrtl.domain.insert` rather than normal property
-    assignment. Downstream consumers must treat registry contents as
-    order-independent.
+    Example:
+    ```mlir
+    !firrtl.option<integer>
+    ```
+  }];
+  let parameters = (ins TypeParameter<"circt::firrtl::PropertyType", "element type">:$elementType);
+  let genStorageClass = true;
+  let genAccessors = true;
+  let typeName = "firrtl.propOption";
+}
+
+def RegistryImpl : PropImplType<"Registry"> {
+  let summary = "An unordered, append-only registry of property values.";
+  let description = [{
+    Registries retain duplicate values and have no defined insertion order.
+    Property programs can pass registries but cannot read their contents.
   }];
   let parameters = (ins TypeParameter<"circt::firrtl::PropertyType",
                                       "element type">:$elementType);

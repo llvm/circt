@@ -1770,11 +1770,59 @@ circuit PropEq :
   public module PropEq :
     input a : String
     input b : String
+    input boolA : Bool
+    input boolB : Bool
+    input integerA : Integer
+    input integerB : Integer
     output eq : Bool
+    output boolEq : Bool
+    output integerEq : Bool
 
     ; CHECK: [[EQ:%.+]] = firrtl.prop.eq %a, %b : !firrtl.string
     ; CHECK: firrtl.propassign %eq, [[EQ]]
     propassign eq, prop_eq(a, b)
+
+    ; CHECK: [[BOOL_EQ:%.+]] = firrtl.prop.eq %boolA, %boolB : !firrtl.bool
+    ; CHECK: firrtl.propassign %boolEq, [[BOOL_EQ]]
+    propassign boolEq, prop_eq(boolA, boolB)
+
+    ; CHECK: [[INTEGER_EQ:%.+]] = firrtl.prop.eq %integerA, %integerB : !firrtl.integer
+    ; CHECK: firrtl.propassign %integerEq, [[INTEGER_EQ]]
+    propassign integerEq, prop_eq(integerA, integerB)
+
+;// -----
+FIRRTL version 7.0.0
+
+; CHECK-LABEL: firrtl.circuit "PropEqReferences"
+circuit PropEqReferences :
+  class Foo:
+    skip
+
+  public module PropEqReferences :
+    input obj : Inst<Foo>
+    input ref : AnyRef
+    output classEq : Bool
+    output anyRefEq : Bool
+    output classAnyRefEq : Bool
+    output anyRefClassEq : Bool
+
+    ; CHECK: [[CLASS_EQ:%.+]] = firrtl.prop.eq %obj, %obj : !firrtl.class<@Foo()>
+    ; CHECK: firrtl.propassign %classEq, [[CLASS_EQ]]
+    propassign classEq, prop_eq(obj, obj)
+
+    ; CHECK: [[ANYREF_EQ:%.+]] = firrtl.prop.eq %ref, %ref : !firrtl.anyref
+    ; CHECK: firrtl.propassign %anyRefEq, [[ANYREF_EQ]]
+    propassign anyRefEq, prop_eq(ref, ref)
+
+    ; CHECK: [[CLASS_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Foo()>
+    ; CHECK-NEXT: [[CLASS_ANYREF_EQ:%.+]] = firrtl.prop.eq [[CLASS_REF]], %ref : !firrtl.anyref
+    ; CHECK-NEXT: firrtl.propassign %classAnyRefEq, [[CLASS_ANYREF_EQ]]
+    propassign classAnyRefEq, prop_eq(obj, ref)
+
+    ; CHECK: [[CLASS_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Foo()>
+    ; CHECK-NEXT: [[ANYREF_CLASS_EQ:%.+]] = firrtl.prop.eq %ref, [[CLASS_REF]] : !firrtl.anyref
+    ; CHECK-NEXT: firrtl.propassign %anyRefClassEq, [[ANYREF_CLASS_EQ]]
+    propassign anyRefClassEq, prop_eq(ref, obj)
 
 ;// -----
 FIRRTL version 5.0.0
@@ -1791,40 +1839,52 @@ circuit PropEqVersionError :
 ;// -----
 FIRRTL version 7.0.0
 
-; CHECK-LABEL: firrtl.circuit "ObjectEq"
-circuit ObjectEq :
+; CHECK-LABEL: firrtl.circuit "ListLength"
+circuit ListLength :
+  public module ListLength :
+    input strings : List<String>
+    output length : Integer
+
+    ; CHECK: firrtl.list.length %strings : !firrtl.list<string>
+    propassign length, list_length(strings)
+
+;// -----
+FIRRTL version 7.0.0
+
+; CHECK-LABEL: firrtl.circuit "OptionOps"
+circuit OptionOps :
   class Foo:
     skip
 
-  public module ObjectEq :
+  public module OptionOps :
+    input integer : Integer
     input obj : Inst<Foo>
-    input ref : AnyRef
-    output classClass : Bool
-    output classAnyRef : Bool
-    output anyRefClass : Bool
-    output anyRefAnyRef : Bool
+    output empty : Option<Integer>
+    output present : Option<Integer>
+    output value : Integer
+    output ref : AnyRef
 
-    ; CHECK: [[CLASS_CLASS:%.+]] = firrtl.object.eq %obj, %obj : !firrtl.class<@Foo()>, !firrtl.class<@Foo()>{{$}}
-    ; CHECK-NEXT: firrtl.propassign %classClass, [[CLASS_CLASS]] : !firrtl.bool{{$}}
-    propassign classClass, object_eq(obj, obj)
-
-    ; CHECK: [[CLASS_ANYREF:%.+]] = firrtl.object.eq %obj, %ref : !firrtl.class<@Foo()>, !firrtl.anyref{{$}}
-    ; CHECK-NEXT: firrtl.propassign %classAnyRef, [[CLASS_ANYREF]] : !firrtl.bool{{$}}
-    propassign classAnyRef, object_eq(obj, ref)
-
-    ; CHECK: [[ANYREF_CLASS:%.+]] = firrtl.object.eq %ref, %obj : !firrtl.anyref, !firrtl.class<@Foo()>{{$}}
-    ; CHECK-NEXT: firrtl.propassign %anyRefClass, [[ANYREF_CLASS]] : !firrtl.bool{{$}}
-    propassign anyRefClass, object_eq(ref, obj)
-
-    ; CHECK: [[ANYREF_ANYREF:%.+]] = firrtl.object.eq %ref, %ref : !firrtl.anyref, !firrtl.anyref{{$}}
-    ; CHECK-NEXT: firrtl.propassign %anyRefAnyRef, [[ANYREF_ANYREF]] : !firrtl.bool{{$}}
-    propassign anyRefAnyRef, object_eq(ref, ref)
+    ; CHECK: firrtl.option.create : !firrtl.option<integer>
+    propassign empty, Option<Integer>()
+    ; CHECK: firrtl.option.create %integer : !firrtl.option<integer>
+    propassign present, Option <Integer>(integer)
+    ; CHECK: [[NONE:%.+]] = firrtl.option.create : !firrtl.option<integer>
+    ; CHECK: firrtl.option.get_or_else [[NONE]], %integer : !firrtl.option<integer>
+    propassign value, option_get_or_else(Option<Integer>(), integer)
+    ; CHECK: [[REF:%.+]] = firrtl.object.anyref_cast %obj
+    ; CHECK: [[SOME:%.+]] = firrtl.option.create [[REF]] : !firrtl.option<anyref>
+    ; CHECK: [[DEFAULT:%.+]] = firrtl.object.anyref_cast %obj
+    ; CHECK: firrtl.option.get_or_else [[SOME]], [[DEFAULT]] : !firrtl.option<anyref>
+    propassign ref, option_get_or_else(Option<AnyRef>(obj), obj)
 
 ;// -----
 FIRRTL version 7.0.0
 
 ; CHECK-LABEL: firrtl.circuit "ListContains"
 circuit ListContains :
+  class Foo:
+    skip
+
   public module ListContains :
     input strings : List<String>
     input string : String
@@ -1832,9 +1892,16 @@ circuit ListContains :
     input integer : Integer
     input booleans : List<Bool>
     input boolean : Bool
+    input objects : List<Inst<Foo>>
+    input obj : Inst<Foo>
+    input refs : List<AnyRef>
+    input ref : AnyRef
     output stringFound : Bool
     output integerFound : Bool
     output booleanFound : Bool
+    output objectFound : Bool
+    output refFound : Bool
+    output objectRefFound : Bool
 
     ; CHECK: [[STRING_FOUND:%.+]] = firrtl.list.contains %strings, %string : !firrtl.list<string>{{$}}
     ; CHECK: firrtl.propassign %stringFound, [[STRING_FOUND]]
@@ -1847,6 +1914,19 @@ circuit ListContains :
     ; CHECK: [[BOOLEAN_FOUND:%.+]] = firrtl.list.contains %booleans, %boolean : !firrtl.list<bool>{{$}}
     ; CHECK: firrtl.propassign %booleanFound, [[BOOLEAN_FOUND]]
     propassign booleanFound, list_contains(booleans, boolean)
+
+    ; CHECK: [[OBJECT_FOUND:%.+]] = firrtl.list.contains %objects, %obj : !firrtl.list<class<@Foo()>>{{$}}
+    ; CHECK: firrtl.propassign %objectFound, [[OBJECT_FOUND]]
+    propassign objectFound, list_contains(objects, obj)
+
+    ; CHECK: [[REF_FOUND:%.+]] = firrtl.list.contains %refs, %ref : !firrtl.list<anyref>{{$}}
+    ; CHECK: firrtl.propassign %refFound, [[REF_FOUND]]
+    propassign refFound, list_contains(refs, ref)
+
+    ; CHECK: [[OBJECT_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Foo()>{{$}}
+    ; CHECK-NEXT: [[OBJECT_REF_FOUND:%.+]] = firrtl.list.contains %refs, [[OBJECT_REF]] : !firrtl.list<anyref>{{$}}
+    ; CHECK-NEXT: firrtl.propassign %objectRefFound, [[OBJECT_REF_FOUND]] : !firrtl.bool
+    propassign objectRefFound, list_contains(refs, obj)
 
 ;// -----
 FIRRTL version 7.0.0
@@ -2532,8 +2612,10 @@ circuit DomainAnyRef:
   ; CHECK-LABEL: firrtl.module @DomainAnyRef
   public module DomainAnyRef:
     input A: Domain of ClockDomain
+    input values: List<AnyRef>
     output ref: AnyRef
     output refs: List<AnyRef>
+    output found: Bool
 
     ; CHECK: %[[CAST:.+]] = firrtl.domain.anyref_cast %A : !firrtl.domain<@ClockDomain()>
     ; CHECK-NEXT: %B = firrtl.domain.create(%[[CAST]]) : !firrtl.domain<@DomainContainer(source: !firrtl.anyref)>
@@ -2547,6 +2629,11 @@ circuit DomainAnyRef:
     ; CHECK-NEXT: %[[LIST:.+]] = firrtl.list.create %[[CAST]] : !firrtl.list<anyref>
     ; CHECK-NEXT: firrtl.propassign %refs, %[[LIST]] : !firrtl.list<anyref>
     propassign refs, List<AnyRef>(A)
+
+    ; CHECK: %[[CAST:.+]] = firrtl.domain.anyref_cast %A : !firrtl.domain<@ClockDomain()>
+    ; CHECK-NEXT: %[[FOUND:.+]] = firrtl.list.contains %values, %[[CAST]] : !firrtl.list<anyref>
+    ; CHECK-NEXT: firrtl.propassign %found, %[[FOUND]] : !firrtl.bool
+    propassign found, list_contains(values, A)
 
 ;// -----
 FIRRTL version 7.0.0
@@ -2627,9 +2714,30 @@ circuit WireDomains:
 ;// -----
 FIRRTL version 7.0.0
 circuit RegistryType:
+  ; CHECK-LABEL: firrtl.class private @Item
+  class Item:
+    output items: Registry<Integer>
+    ; CHECK: [[CLASS_ITEMS:%.+]] = firrtl.registry.create : !firrtl.registry<integer>
+    ; CHECK: firrtl.propassign %items, [[CLASS_ITEMS]] : !firrtl.registry<integer>
+    registry local : Registry<Integer>
+    propassign items, local
+
   ; CHECK-LABEL: firrtl.domain @RegistryDomain
   ; CHECK-SAME:    #firrtl.domain.field<"clockGates", !firrtl.registry<path>>
   domain RegistryDomain:
     clockGates: Registry<Path>
 
+  ; CHECK-LABEL: firrtl.module @RegistryType
   public module RegistryType:
+    input ref: AnyRef
+    input obj: Inst<Item>
+    output objects: Registry<AnyRef>
+    ; CHECK: [[ITEMS:%.+]] = firrtl.registry.create : !firrtl.registry<anyref>
+    ; CHECK: firrtl.propassign %objects, [[ITEMS]] : !firrtl.registry<anyref>
+    registry local : Registry<AnyRef>
+    propassign objects, local
+    ; CHECK: firrtl.registry.insert [[ITEMS]], %ref
+    registry_insert local, ref
+    ; CHECK: [[OBJECT_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Item(out items: !firrtl.registry<integer>)>
+    ; CHECK-NEXT: firrtl.registry.insert [[ITEMS]], [[OBJECT_REF]] : !firrtl.registry<anyref>
+    registry_insert local, obj

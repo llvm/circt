@@ -1,4 +1,3 @@
-// RUN: arcilator %s --run --jit-entry=main --no-runtime                      | FileCheck --match-full-lines --check-prefixes=CHECK,DBGOFF %s
 // RUN: arcilator %s --run --jit-entry=main                                   | FileCheck --match-full-lines --check-prefixes=CHECK,DBGOFF %s
 // RUN: arcilator %s --run --jit-entry=main --extra-runtime-args="foo"        | FileCheck --match-full-lines --check-prefixes=CHECK,DBGOFF %s
 // RUN: arcilator %s --run --jit-entry=main --extra-runtime-args="debug"      | FileCheck --match-full-lines --check-prefixes=CHECK,DBGON  %s
@@ -17,6 +16,8 @@
 // CHECK:      d0 = 00
 // CHECK-NEXT: d0 = ca
 
+// DBGOFF-NOT: [ArcRuntime] Instance with ID 0 finalized
+// DBGON-NEXT: [ArcRuntime] Instance with ID 0 finalized
 // DBGOFF-NOT: [ArcRuntime] Deleting instance of model "flipflop" with ID 0 after 1 step(s)
 // DBGON-NEXT: [ArcRuntime] Deleting instance of model "flipflop" with ID 0 after 1 step(s)
 
@@ -29,6 +30,8 @@
 // CHECK:      d1 = 00
 // CHECK-NEXT: d1 = fe
 
+// DBGOFF-NOT: [ArcRuntime] Instance with ID 1 finalized
+// DBGON-NEXT: [ArcRuntime] Instance with ID 1 finalized
 // DBGOFF-NOT: [ArcRuntime] Deleting instance of model "flipflop" with ID 1 after 3 step(s)
 // DBGON-NEXT: [ArcRuntime] Deleting instance of model "flipflop" with ID 1 after 3 step(s)
 

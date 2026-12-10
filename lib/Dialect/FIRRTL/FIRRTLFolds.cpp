@@ -1865,7 +1865,9 @@ static void replaceWithBits(Operation *op, Value value, unsigned hiBit,
 template <typename OpTy>
 static OpFoldResult foldMux(OpTy op, typename OpTy::FoldAdaptor adaptor) {
   // mux : UInt<0> -> 0
-  if (op.getType().getBitWidthOrSentinel() == 0)
+  // Integers only, other zero-width types have no constant form.
+  if (type_isa<IntType>(op.getType()) &&
+      op.getType().getBitWidthOrSentinel() == 0)
     return getIntAttr(op.getType(),
                       APInt(0, 0, op.getType().isSignedInteger()));
 

@@ -392,6 +392,82 @@ void testOddWidthArray() {
               "U24Arr");
 }
 
+void testByteArrayAtByteOffset() {
+  // `4 x si8` at byte offset 1: the whole-array accessors copy bytes.
+  S8Arr a;
+  a.tag(0xAB);
+  const std::array<int8_t, 4> vals = {-1, -128, 127, 0x12};
+  a.vals(vals);
+  auto whole = a.vals();
+  for (std::size_t i = 0; i < 4; ++i) {
+    assert(whole[i] == vals[i]);
+    assert(a.vals(i) == vals[i]);
+  }
+  assert(a.tag() == 0xAB);
+  expectBytes(a, std::array<uint8_t, 5>{0xAB, 0xFF, 0x80, 0x7F, 0x12}, "S8Arr");
+}
+
+void testByteArrayMisaligned() {
+  // `4 x ui8` at bit 3: whole bytes in C++, but each element straddles two
+  // wire bytes.
+  U8ArrMis a;
+  a.tag(5);
+  const std::array<uint8_t, 4> vals = {0x81, 0x7E, 0xFF, 0x00};
+  a.vals(vals);
+  auto whole = a.vals();
+  for (std::size_t i = 0; i < 4; ++i) {
+    assert(whole[i] == vals[i]);
+    assert(a.vals(i) == vals[i]);
+  }
+  assert(a.tag() == 5);
+  expectBytes(a, std::array<uint8_t, 5>{0x0D, 0xF4, 0xFB, 0x07, 0x00},
+              "U8ArrMis");
+}
+
+void testWideIntArray() {
+  // `3 x ui16` at byte offset 1: a byte copy on little-endian hosts.
+  U16Arr a;
+  a.tag(0xAB);
+  const std::array<uint16_t, 3> vals = {0x1234, 0xBEEF, 0x00FF};
+  a.vals(vals);
+  auto whole = a.vals();
+  for (std::size_t i = 0; i < 3; ++i) {
+    assert(whole[i] == vals[i]);
+    assert(a.vals(i) == vals[i]);
+  }
+  expectBytes(a,
+              std::array<uint8_t, 7>{0xAB, 0x34, 0x12, 0xEF, 0xBE, 0xFF, 0x00},
+              "U16Arr");
+}
+
+void testByteStructArray() {
+  // `2 x {ui8 a, ui16 b}` at byte offset 1: each 3-byte `Pair` is its wire
+  // bytes, `b` first.
+  PairArr a;
+  a.tag(0xAB);
+  const std::array<Pair, 2> pairs = {Pair(0x11, 0x2233), Pair(0x44, 0x5566)};
+  a.pairs(pairs);
+  auto whole = a.pairs();
+  for (std::size_t i = 0; i < 2; ++i) {
+    assert(whole[i].a() == pairs[i].a() && whole[i].b() == pairs[i].b());
+    assert(a.pairs(i).a() == pairs[i].a() && a.pairs(i).b() == pairs[i].b());
+  }
+  expectBytes(a,
+              std::array<uint8_t, 7>{0xAB, 0x33, 0x22, 0x11, 0x66, 0x55, 0x44},
+              "PairArr");
+}
+
+void testNestedByteArray() {
+  // `2 x 3 x ui8` at byte offset 1.
+  Nested8 a;
+  a.tag(0xAB);
+  const std::array<std::array<uint8_t, 3>, 2> m = {{{1, 2, 3}, {4, 5, 6}}};
+  a.m(m);
+  assert(a.m() == m);
+  assert(a.m(1) == m[1]);
+  expectBytes(a, std::array<uint8_t, 7>{0xAB, 1, 2, 3, 4, 5, 6}, "Nested8");
+}
+
 void testSubByteStructArray() {
   // `4 x {ui3 hi, ui2 lo}`: each element is 5 wire bits (20 bits = 3 bytes)
   // but a padded 1-byte `SbCell` in memory, so the whole-array accessor must
@@ -979,6 +1055,11 @@ int main() {
   testSubByteBoolArray();
   testSubByteSignedArray();
   testOddWidthArray();
+  testByteArrayAtByteOffset();
+  testByteArrayMisaligned();
+  testWideIntArray();
+  testByteStructArray();
+  testNestedByteArray();
   testSubByteStructArray();
   testNestedIntArray();
   testNestedStructArray();

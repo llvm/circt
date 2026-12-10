@@ -588,7 +588,7 @@ def ConvertHWToLLVM : Pass<"convert-hw-to-llvm", "mlir::ModuleOp"> {
 // ConvertToLLVM
 //===----------------------------------------------------------------------===//
 
-def ConvertToLLVM : Pass<"convert-to-llvm", "mlir::ModuleOp"> {
+def ConvertToLLVM : Pass<"circt-convert-to-llvm", "mlir::ModuleOp"> {
   let summary = "Convert Comb and HW to LLVM";
   let description = [{
     This pass translates Comb and HW operations inside func.func to LLVM IR.
@@ -853,7 +853,7 @@ def LowerSeqToSV: Pass<"lower-seq-to-sv",  "mlir::ModuleOp"> {
     Option<"lowerToAlwaysFF", "lower-to-always-ff", "bool", "true",
            "Place assignments to registers into `always_ff` blocks if possible">,
     Option<"emitPresetAsInlineInit", "emit-preset-as-inline-init", "bool", "true",
-           "Emit register preset values as inline `sv.reg` initializers instead "
+           "Emit register preset values as inline `sv.var` initializers instead "
            "of a guarded `initial` block">
   ];
   let statistics = [

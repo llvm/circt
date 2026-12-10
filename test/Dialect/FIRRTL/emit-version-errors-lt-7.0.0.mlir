@@ -63,6 +63,30 @@ firrtl.circuit "SimulationTest" {
 
 // -----
 
+// list_length requires >= 7.0.0.
+firrtl.circuit "ListLength" {
+  firrtl.module @ListLength(in %list : !firrtl.list<string>,
+                           out %length : !firrtl.integer) {
+    // expected-error @below {{'firrtl.list.length' op list length requires FIRRTL 7.0.0}}
+    %0 = firrtl.list.length %list : !firrtl.list<string>
+    firrtl.propassign %length, %0 : !firrtl.integer
+  }
+}
+
+// -----
+
+firrtl.circuit "OptionGetOrElse" {
+  firrtl.module @OptionGetOrElse(out %value : !firrtl.integer) {
+    %0 = firrtl.option.create : !firrtl.option<integer>
+    %1 = firrtl.integer 0
+    // expected-error @below {{'firrtl.option.get_or_else' op option get or else requires FIRRTL 7.0.0}}
+    %2 = firrtl.option.get_or_else %0, %1 : !firrtl.option<integer>
+    firrtl.propassign %value, %2 : !firrtl.integer
+  }
+}
+
+// -----
+
 // Non-literal expressions cause an error in FIRRTL < 7.0.0.
 firrtl.circuit "ListContains" {
   firrtl.module @ListContains(in %list : !firrtl.list<string>,
@@ -76,12 +100,14 @@ firrtl.circuit "ListContains" {
 
 // -----
 
-// object.eq expression requires >= 7.0.0.
-firrtl.circuit "ObjectEq" {
-  firrtl.module @ObjectEq(in %ref : !firrtl.anyref, out %out : !firrtl.bool) {
-    // expected-error @below {{'firrtl.object.eq' op object equality requires FIRRTL 7.0.0}}
-    %eq = firrtl.object.eq %ref, %ref : !firrtl.anyref, !firrtl.anyref
-    firrtl.propassign %out, %eq : !firrtl.bool
+// AnyRef property equality requires >= 7.0.0.
+firrtl.circuit "PropEqAnyRef" {
+  firrtl.module @PropEqAnyRef(in %a : !firrtl.anyref,
+                             in %b : !firrtl.anyref,
+                             out %eq : !firrtl.bool) {
+    // expected-error @below {{'firrtl.prop.eq' op property equality with AnyRef or Class types requires FIRRTL 7.0.0}}
+    %0 = firrtl.prop.eq %a, %b : !firrtl.anyref
+    firrtl.propassign %eq, %0 : !firrtl.bool
   }
 }
 

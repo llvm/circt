@@ -139,11 +139,6 @@ module Cosim_Endpoint_FromHost
   /// Useful constants.
 
   localparam int FROM_HOST_SIZE_BYTES = int'((FROM_HOST_SIZE_BITS+7)/8);
-  // The number of bits over a byte.
-  localparam int FROM_HOST_SIZE_BITS_DIFF = FROM_HOST_SIZE_BITS % 8;
-  localparam int FROM_HOST_SIZE_BYTES_FLOOR = int'(FROM_HOST_SIZE_BITS/8);
-  localparam int FROM_HOST_SIZE_BYTES_FLOOR_IN_BITS
-      = FROM_HOST_SIZE_BYTES_FLOOR * 8;
 
   // Buffer to hold incoming data directly from the DPI calls.
   byte unsigned DataOutBuffer[FROM_HOST_SIZE_BYTES-1:0];
@@ -152,7 +147,7 @@ module Cosim_Endpoint_FromHost
   // DataOut_a_valid is asserted when a complete message is available in
   // DataOut_a buffer and waiting to be accepted by the skid buffer.
   logic DataOut_a_valid;
-  // Packed representation of the byte buffer to feed the skid input.
+  // The message, packed, to feed the skid input.
   logic [FROM_HOST_SIZE_BITS-1:0] DataOut_a;
   // Ready/valid wires between this module and the skid buffer.
   wire DataOut_a_ready;
@@ -171,6 +166,7 @@ module Cosim_Endpoint_FromHost
       if (!DataOut_a_valid && DataOut_a_ready) begin
         int data_limit;
         int rc;
+        logic [FROM_HOST_SIZE_BYTES*8-1:0] packed_bytes;
 
         data_limit = FROM_HOST_SIZE_BYTES;
         rc = cosim_ep_tryget(ENDPOINT_ID, DataOutBuffer, data_limit);
@@ -181,9 +177,16 @@ module Cosim_Endpoint_FromHost
           $error("cosim_ep_tryget(%s, *, %d -> %d) had data left over! (%d)",
             ENDPOINT_ID, FROM_HOST_SIZE_BYTES, data_limit, rc);
         end else if (rc == 0) begin
-          if (data_limit == FROM_HOST_SIZE_BYTES)
+          if (data_limit == FROM_HOST_SIZE_BYTES) begin
+            // Pack the message here, right after the DPI call fills the byte
+            // array. Continuous assignments from the array need not see the
+            // DPI write: under Questa, the last byte of a type which isn't a
+            // multiple of 8 bits (copied with a part-select) went stale.
+            for (int i = 0; i < FROM_HOST_SIZE_BYTES; i++)
+              packed_bytes[i*8 +: 8] = DataOutBuffer[i];
+            DataOut_a <= packed_bytes[FROM_HOST_SIZE_BITS-1:0];
             DataOut_a_valid <= 1'b1;
-          else if (data_limit == 0)
+          end else if (data_limit == 0)
             begin end // No message.
           else
             $error(
@@ -195,21 +198,6 @@ module Cosim_Endpoint_FromHost
       DataOut_a_valid <= 1'b0;
     end
   end
-
-  // Pack the byte array into a single vector that will be handed to the
-  // skid buffer as its input payload.
-  genvar iOut;
-  generate
-    for (iOut=0; iOut<FROM_HOST_SIZE_BYTES_FLOOR; iOut++)
-      assign DataOut_a[((iOut+1)*8)-1:iOut*8] = DataOutBuffer[iOut];
-    if (FROM_HOST_SIZE_BITS_DIFF != 0)
-      // If the type is not a multiple of 8, copy the extra bits.
-      assign DataOut_a[(FROM_HOST_SIZE_BYTES_FLOOR_IN_BITS +
-                        FROM_HOST_SIZE_BITS_DIFF - 1) :
-                          FROM_HOST_SIZE_BYTES_FLOOR_IN_BITS]
-             = DataOutBuffer[FROM_HOST_SIZE_BYTES - 1]
-                            [FROM_HOST_SIZE_BITS_DIFF - 1 : 0];
-  endgenerate
 
   /// *******************
   /// Data out management.

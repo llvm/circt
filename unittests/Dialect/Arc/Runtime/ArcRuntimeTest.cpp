@@ -34,11 +34,14 @@ TEST(ArcRuntimeTest, InstanceLifecycle) {
     notZero |= (state1->modelState[i] != 0);
   EXPECT_FALSE(notZero);
 
-  arcRuntimeOnInitialized(state1);
-  arcRuntimeOnInitialized(state0);
+  arcRuntimeInitialize(state1);
+  arcRuntimeInitialize(state0);
 
   for (auto i = 0; i < 24; ++i)
-    arcRuntimeOnEval(state0);
+    arcRuntimeEval(state0);
+
+  arcRuntimeFinalize(state0);
+  arcRuntimeFinalize(state1);
 
   arcRuntimeDeleteInstance(state0);
   arcRuntimeDeleteInstance(state1);
@@ -92,9 +95,10 @@ TEST(ArcRuntimeTest, InstanceLifecycleIR) {
   for (uint64_t i = 0; i < bogusStateBytes; ++i)
     notZero |= (state->modelState[i] != 0);
   EXPECT_FALSE(notZero);
-  api.fnOnInitialized(modelState);
+  api.fnInitialize(modelState);
   for (auto i = 0; i < 128; ++i)
-    api.fnOnEval(modelState);
+    api.fnEval(modelState);
+  api.fnFinalize(modelState);
   api.fnDeleteInstance(modelState);
 }
 
@@ -102,7 +106,7 @@ TEST(ArcRuntimeTest, InstanceLifecycleIR) {
 TEST(ArcRuntimeTest, SwapTraceBuffer) {
   auto &api = circt::arc::runtime::getArcRuntimeAPICallbacks();
 
-  ArcRuntimeModelInfo bogusModel;
+  ArcRuntimeModelInfo bogusModel{};
   ArcModelTraceInfo traceInfo;
   ArcTraceTap traceTap;
 
@@ -137,7 +141,7 @@ TEST(ArcRuntimeTest, SwapTraceBuffer) {
 TEST(ArcRuntimeTest, TraceBufferOverflow) {
   auto &api = circt::arc::runtime::getArcRuntimeAPICallbacks();
 
-  ArcRuntimeModelInfo bogusModel;
+  ArcRuntimeModelInfo bogusModel{};
   ArcModelTraceInfo traceInfo;
   ArcTraceTap traceTap;
 
@@ -170,7 +174,7 @@ TEST(ArcRuntimeTest, TraceBufferOverflow) {
 TEST(ArcRuntimeTest, TraceBufferExceededCapacity) {
   auto &api = circt::arc::runtime::getArcRuntimeAPICallbacks();
 
-  ArcRuntimeModelInfo bogusModel;
+  ArcRuntimeModelInfo bogusModel{};
   ArcModelTraceInfo traceInfo;
   ArcTraceTap traceTap;
 
@@ -198,3 +202,110 @@ TEST(ArcRuntimeTest, TraceBufferExceededCapacity) {
   state->traceBufferSize = traceInfo.traceBufferCapacity + 1;
   EXPECT_DEATH(api.fnSwapTraceBuffer(state->modelState), "");
 }
+
+//===----------------------------------------------------------------------===//
+// Model Functions
+//===----------------------------------------------------------------------===//
+//
+// The following tests use a fake model whose initial, eval, and final
+// functions count how often they run in the model state.
+
+namespace {
+enum FakeModelByte : unsigned {
+  kNumInitial,
+  kNumEval,
+  kNumFinal,
+  kFakeModelStateBytes,
+};
+} // namespace
+
+static void fakeInitial(uint8_t *modelState) { ++modelState[kNumInitial]; }
+static void fakeEval(uint8_t *modelState) { ++modelState[kNumEval]; }
+static void fakeFinal(uint8_t *modelState) { ++modelState[kNumFinal]; }
+
+static ArcRuntimeModelInfo getFakeModel() {
+  ArcRuntimeModelInfo model{};
+  model.apiVersion = ARC_RUNTIME_API_VERSION;
+  model.modelName = "fake";
+  model.numStateBytes = kFakeModelStateBytes;
+  model.initialFn = fakeInitial;
+  model.evalFn = fakeEval;
+  model.finalFn = fakeFinal;
+  return model;
+}
+
+namespace {
+
+// The runtime calls the model's initial and final functions exactly once, and
+// its eval function once per step.
+TEST(ArcRuntimeTest, ModelFunctions) {
+  auto model = getFakeModel();
+  ArcState *state = arcRuntimeAllocateInstance(&model, nullptr);
+  uint8_t *s = state->modelState;
+
+  arcRuntimeInitialize(state);
+  arcRuntimeInitialize(state);
+  EXPECT_EQ(s[kNumInitial], 1);
+  EXPECT_EQ(s[kNumEval], 0);
+
+  for (int i = 0; i < 5; ++i)
+    arcRuntimeEval(state);
+  EXPECT_EQ(s[kNumEval], 5);
+  EXPECT_EQ(s[kNumFinal], 0);
+
+  arcRuntimeFinalize(state);
+  arcRuntimeFinalize(state);
+  EXPECT_EQ(s[kNumInitial], 1);
+  EXPECT_EQ(s[kNumEval], 5);
+  EXPECT_EQ(s[kNumFinal], 1);
+
+  arcRuntimeDeleteInstance(state);
+}
+
+TEST(ArcRuntimeTest, ModelFunctionsIR) {
+  auto &api = circt::arc::runtime::getArcRuntimeAPICallbacks();
+  auto model = getFakeModel();
+  uint8_t *s = api.fnAllocInstance(&model, nullptr);
+
+  api.fnInitialize(s);
+  api.fnEval(s);
+  api.fnEval(s);
+  api.fnFinalize(s);
+  EXPECT_EQ(s[kNumInitial], 1);
+  EXPECT_EQ(s[kNumEval], 2);
+  EXPECT_EQ(s[kNumFinal], 1);
+
+  api.fnDeleteInstance(s);
+}
+
+// All model functions are optional.
+TEST(ArcRuntimeTest, NoModelFunctions) {
+  auto model = getFakeModel();
+  model.initialFn = nullptr;
+  model.evalFn = nullptr;
+  model.finalFn = nullptr;
+  ArcState *state = arcRuntimeAllocateInstance(&model, nullptr);
+  arcRuntimeInitialize(state);
+  arcRuntimeEval(state);
+  arcRuntimeFinalize(state);
+  arcRuntimeDeleteInstance(state);
+}
+
+TEST(ArcRuntimeTest, DieOnEvalBeforeInitialize) {
+  auto model = getFakeModel();
+  ArcState *state = arcRuntimeAllocateInstance(&model, nullptr);
+  EXPECT_DEATH(arcRuntimeEval(state), "");
+  EXPECT_DEATH(arcRuntimeFinalize(state), "");
+  arcRuntimeDeleteInstance(state);
+}
+
+TEST(ArcRuntimeTest, DieOnEvalAfterFinalize) {
+  auto model = getFakeModel();
+  ArcState *state = arcRuntimeAllocateInstance(&model, nullptr);
+  arcRuntimeInitialize(state);
+  arcRuntimeFinalize(state);
+  EXPECT_DEATH(arcRuntimeEval(state), "");
+  arcRuntimeDeleteInstance(state);
+}
+
+} // namespace

@@ -102,6 +102,15 @@ getListElements(const evaluator::EvaluatorValuePtr &value) {
 
 class EvaluatorTests : public ::testing::Test {
 protected:
+  static SmallVector<int64_t>
+  getRegistryIntegers(const EvaluatorValuePtr &value) {
+    SmallVector<int64_t> values;
+    for (const auto &element : getListElements(value))
+      values.push_back(getInteger(element));
+    llvm::sort(values);
+    return values;
+  }
+
   OwningOpRef<ModuleOp> parseModule(StringRef moduleText) {
     return test.parseModule(moduleText);
   }
@@ -528,6 +537,56 @@ module {
   ASSERT_EQ(42u, getBuiltinInteger(getField(fieldValue, "field")));
 }
 
+TEST_F(EvaluatorTests, Option) {
+  StringRef mod = R"MLIR(
+!option = !om.option<!om.integer>
+om.class @Option() -> (
+  empty: !option,
+  present: !option,
+  unknown: !option,
+  cycle: !om.option<!om.any>
+) {
+  %empty = om.option_create : !option
+  %value = om.constant #om.integer<42 : i32> : !om.integer
+  %present = om.option_create %value : !option
+  %unknown = om.unknown : !option
+  %cycle = om.option_create %payload : !om.option<!om.any>
+  %payload = om.any_cast %cycle : (!om.option<!om.any>) -> !om.any
+  om.class.fields %empty, %present, %unknown, %cycle : !option, !option, !option, !om.option<!om.any>
+}
+)MLIR";
+  auto owning = parseModule(mod);
+  ASSERT_TRUE(owning);
+  Evaluator evaluator(owning.get());
+  auto result = evaluator.instantiate(StringAttr::get(&context, "Option"), {});
+  ASSERT_TRUE(succeeded(result));
+
+  auto *empty = cast<evaluator::OptionValue>(getField(*result, "empty").get());
+  auto *present =
+      cast<evaluator::OptionValue>(getField(*result, "present").get());
+  auto *unknown =
+      cast<evaluator::OptionValue>(getField(*result, "unknown").get());
+  auto optionType = OptionType::get(OMIntegerType::get(&context));
+  for (auto *option : {empty, present, unknown}) {
+    ASSERT_TRUE(option->isFullyEvaluated());
+    EXPECT_EQ(option->getType(), optionType);
+  }
+
+  ASSERT_FALSE(empty->isUnknown());
+  EXPECT_FALSE(empty->hasValue());
+  ASSERT_FALSE(present->isUnknown());
+  ASSERT_TRUE(present->hasValue());
+  EXPECT_EQ(getInteger(present->getValue()), 42);
+  EXPECT_TRUE(unknown->isUnknown());
+
+  // A cyclic option must reuse its placeholder.
+  auto *cycle = cast<evaluator::OptionValue>(getField(*result, "cycle").get());
+  ASSERT_TRUE(cycle->isFullyEvaluated());
+  ASSERT_FALSE(cycle->isUnknown());
+  ASSERT_TRUE(cycle->hasValue());
+  EXPECT_EQ(cycle->getValue().get(), cycle);
+}
+
 TEST_F(EvaluatorTests, InstantiateGraphRegion) {
   StringRef mod = R"MLIR(
 !ty = !om.class.type<@LinkedList>
@@ -934,6 +993,79 @@ om.class @IntegerBinaryArithmeticWidthMismatch() -> (result: !om.integer) {
 
   ASSERT_TRUE(succeeded(result));
   ASSERT_EQ(3, getInteger(getField(result.value(), "result")));
+}
+
+TEST_F(EvaluatorTests, RegistryFieldInObjectInput) {
+  auto mod = parseModule(R"MLIR(
+    !items = !om.registry<!om.integer>
+    om.class @Holder(%items: !items) -> (items: !items) {
+      om.class.fields %items : !items
+    }
+    om.class @Create() -> (holder: !om.class.type<@Holder>) {
+      %one = om.constant #om.integer<1 : si8> : !om.integer
+      %items = om.registry_create %one : !items
+      %holder = om.object @Holder(%items) : (!items) -> !om.class.type<@Holder>
+      om.class.fields %holder : !om.class.type<@Holder>
+    }
+    om.class @Use(%holder: !om.class.type<@Holder>) -> (items: !items) {
+      %items = om.object.field %holder["items"] : (!om.class.type<@Holder>) -> !items
+      %two = om.constant #om.integer<2 : si8> : !om.integer
+      om.registry_insert %items, %two : !items
+      om.class.fields %items : !items
+    }
+  )MLIR");
+  ASSERT_TRUE(mod);
+  Evaluator evaluator(*mod);
+  auto created = evaluator.instantiate(StringAttr::get(&context, "Create"), {});
+  ASSERT_TRUE(succeeded(created));
+  auto holder = getField(*created, "holder");
+  auto result =
+      evaluator.instantiate(StringAttr::get(&context, "Use"), {holder});
+  ASSERT_TRUE(succeeded(result));
+  EXPECT_EQ(getRegistryIntegers(getField(*result, "items")),
+            (SmallVector<int64_t>{1, 2}));
+  EXPECT_EQ(getRegistryIntegers(getField(holder, "items")),
+            (SmallVector<int64_t>{1}));
+}
+
+TEST_F(EvaluatorTests, RegistryInputs) {
+  auto mod = parseModule(R"MLIR(
+    !items = !om.registry<!om.integer>
+    !list = !om.list<!om.integer>
+    om.class @Use(%list: !list, %items: !items) -> (items: !items, list: !list) {
+      %one = om.constant #om.integer<1 : si8> : !om.integer
+      om.registry_insert %items, %one : !items
+      om.class.fields %items, %list : !items, !list
+    }
+  )MLIR");
+  ASSERT_TRUE(mod);
+  Evaluator evaluator(*mod);
+  // The same list may be passed both as a registry and as a list.
+  auto input = std::make_shared<evaluator::ListValue>(
+      ListType::get(OMIntegerType::get(&context)),
+      SmallVector<EvaluatorValuePtr>{makeIntegerValue(&context, 2)},
+      UnknownLoc::get(&context));
+  auto result =
+      evaluator.instantiate(StringAttr::get(&context, "Use"), {input, input});
+  ASSERT_TRUE(succeeded(result));
+  EXPECT_EQ(getRegistryIntegers(getField(*result, "items")),
+            (SmallVector<int64_t>{1, 2}));
+  EXPECT_EQ(getRegistryIntegers(getField(*result, "list")),
+            (SmallVector<int64_t>{2}));
+  EXPECT_EQ(getRegistryIntegers(input), (SmallVector<int64_t>{2}));
+
+  // Unknown registries are accepted as inputs.
+  auto listType = ListType::get(OMIntegerType::get(&context));
+  auto unknown = evaluator::AttributeValue::get(
+      RegistryType::get(&context, OMIntegerType::get(&context)),
+      UnknownLoc::get(&context));
+  EXPECT_EQ(unknown->getType(), listType);
+  unknown->markUnknown();
+  result =
+      evaluator.instantiate(StringAttr::get(&context, "Use"), {input, unknown});
+  ASSERT_TRUE(succeeded(result));
+  EXPECT_TRUE(getField(*result, "items")->isUnknown());
+  EXPECT_EQ(getField(*result, "items")->getType(), listType);
 }
 
 TEST_F(EvaluatorTests, ListConcat) {
@@ -1589,40 +1721,56 @@ om.class @ChainedDomainAssert(%basepath: !om.frozenbasepath) -> () {
 
 TEST_F(EvaluatorTests, PropEqTests) {
   StringRef mod = R"MLIR(
-om.class @PropEqString(%s: !om.string) -> (equal: i1, not_equal: i1, unknown: i1) {
+om.class @PropEqString(%s: !om.string) -> (equal: i1, not_equal: i1, unknown: i1, unknown_self: i1) {
   %a    = om.constant "hello" : !om.string
   %b    = om.constant "hello" : !om.string
   %c    = om.constant "world" : !om.string
   %eq   = om.prop.eq %a, %b : !om.string
   %neq  = om.prop.eq %a, %c : !om.string
   %unk  = om.prop.eq %a, %s : !om.string
-  om.class.fields %eq, %neq, %unk : i1, i1, i1
+  %self = om.prop.eq %s, %s : !om.string
+  om.class.fields %eq, %neq, %unk, %self : i1, i1, i1, i1
 }
 
-om.class @PropEqBool(%b: i1) -> (equal: i1, not_equal: i1, unknown: i1) {
+om.class @PropEqBool(%b: i1) -> (equal: i1, not_equal: i1, unknown: i1, unknown_self: i1) {
   %t    = om.constant true
   %f    = om.constant false
   %eq   = om.prop.eq %t, %t : i1
   %neq  = om.prop.eq %t, %f : i1
   %unk  = om.prop.eq %t, %b : i1
-  om.class.fields %eq, %neq, %unk : i1, i1, i1
+  %self = om.prop.eq %b, %b : i1
+  om.class.fields %eq, %neq, %unk, %self : i1, i1, i1, i1
 }
 
-om.class @PropEqInteger(%n: !om.integer) -> (equal: i1, not_equal: i1, unknown: i1) {
+om.class @PropEqInteger(%n: !om.integer) -> (equal: i1, not_equal: i1, unknown: i1, unknown_self: i1) {
   %a    = om.constant #om.integer<42 : si64> : !om.integer
   %b    = om.constant #om.integer<42 : si64> : !om.integer
   %c    = om.constant #om.integer<0 : si64> : !om.integer
   %eq   = om.prop.eq %a, %b : !om.integer
   %neq  = om.prop.eq %a, %c : !om.integer
   %unk  = om.prop.eq %a, %n : !om.integer
-  om.class.fields %eq, %neq, %unk : i1, i1, i1
+  %self = om.prop.eq %n, %n : !om.integer
+  om.class.fields %eq, %neq, %unk, %self : i1, i1, i1, i1
+}
+
+om.class @PropEqLeaf() {
+  om.class.fields
+}
+
+om.class @PropEqClassParams(%lhs: !om.class.type<@PropEqLeaf>,
+                            %rhs: !om.class.type<@PropEqLeaf>) -> (equal: i1, equal_any: i1) {
+  %equal = om.prop.eq %lhs, %rhs : !om.class.type<@PropEqLeaf>
+  %lhsAny = om.any_cast %lhs : (!om.class.type<@PropEqLeaf>) -> !om.any
+  %rhsAny = om.any_cast %rhs : (!om.class.type<@PropEqLeaf>) -> !om.any
+  %equalAny = om.prop.eq %lhsAny, %rhsAny : !om.any
+  om.class.fields %equal, %equalAny : i1, i1
 }
 )MLIR";
 
   OwningOpRef<ModuleOp> owning = parseModule(mod);
   ASSERT_TRUE(owning);
 
-  Evaluator evaluator(owning.release());
+  Evaluator evaluator(owning.get());
 
   auto unknownLoc = LocationAttr(UnknownLoc::get(&context));
 
@@ -1644,54 +1792,42 @@ om.class @PropEqInteger(%n: !om.integer) -> (equal: i1, not_equal: i1, unknown: 
     ASSERT_EQ(1ul, getInt(result.value(), "equal"));
     ASSERT_EQ(0ul, getInt(result.value(), "not_equal"));
     ASSERT_TRUE(getField(result.value(), "unknown")->isUnknown());
+    ASSERT_TRUE(getField(result.value(), "unknown_self")->isUnknown());
   }
-}
 
-TEST_F(EvaluatorTests, ObjectEqImportedIdentity) {
-  StringRef mod = R"MLIR(
-om.class @ObjectEqLeaf() {
-  om.class.fields
-}
-
-om.class @ObjectEqClassParams(%lhs: !om.class.type<@ObjectEqLeaf>,
-                             %rhs: !om.class.type<@ObjectEqLeaf>) -> (equal: i1) {
-  %equal = om.object.eq %lhs, %rhs : !om.class.type<@ObjectEqLeaf>, !om.class.type<@ObjectEqLeaf>
-  om.class.fields %equal : i1
-}
-)MLIR";
-
-  OwningOpRef<ModuleOp> owning = parseModule(mod);
-  ASSERT_TRUE(owning);
-  Evaluator evaluator(owning.get());
-  auto cls = owning->lookupSymbol<ClassLike>("ObjectEqLeaf");
+  auto cls = owning->lookupSymbol<ClassLike>("PropEqLeaf");
   ASSERT_TRUE(cls);
   auto loc = UnknownLoc::get(&context);
   auto first = std::make_shared<evaluator::ObjectValue>(
       cls, evaluator::ObjectFields{}, loc);
   auto second = std::make_shared<evaluator::ObjectValue>(
       cls, evaluator::ObjectFields{}, loc);
-  auto className = StringAttr::get(&context, "ObjectEqClassParams");
+  auto className = StringAttr::get(&context, "PropEqClassParams");
 
   // Importing the same runtime object twice must preserve aliasing.
   auto same = evaluator.instantiate(className, {first, first});
   ASSERT_TRUE(succeeded(same));
   EXPECT_EQ(1ul, getBuiltinInteger(getField(same.value(), "equal")));
+  EXPECT_EQ(1ul, getBuiltinInteger(getField(same.value(), "equal_any")));
 
   // Distinct runtime objects with identical fields must stay distinct.
   auto distinct = evaluator.instantiate(className, {first, second});
   ASSERT_TRUE(succeeded(distinct));
   EXPECT_EQ(0ul, getBuiltinInteger(getField(distinct.value(), "equal")));
+  EXPECT_EQ(0ul, getBuiltinInteger(getField(distinct.value(), "equal_any")));
 
   auto unknown = std::make_shared<evaluator::ObjectValue>(cls, loc);
   unknown->markUnknown();
   auto unknownResult = evaluator.instantiate(className, {unknown, first});
   ASSERT_TRUE(succeeded(unknownResult));
   EXPECT_TRUE(getField(unknownResult.value(), "equal")->isUnknown());
+  EXPECT_TRUE(getField(unknownResult.value(), "equal_any")->isUnknown());
 
   // Importing the same unknown runtime object preserves its SSA identity.
   auto sameUnknown = evaluator.instantiate(className, {unknown, unknown});
   ASSERT_TRUE(succeeded(sameUnknown));
   EXPECT_EQ(1ul, getBuiltinInteger(getField(sameUnknown.value(), "equal")));
+  EXPECT_EQ(1ul, getBuiltinInteger(getField(sameUnknown.value(), "equal_any")));
 
   // Distinct unknown references are not necessarily equal or unequal.
   auto otherUnknown = std::make_shared<evaluator::ObjectValue>(cls, loc);
@@ -1700,6 +1836,7 @@ om.class @ObjectEqClassParams(%lhs: !om.class.type<@ObjectEqLeaf>,
       evaluator.instantiate(className, {unknown, otherUnknown});
   ASSERT_TRUE(succeeded(distinctUnknown));
   EXPECT_TRUE(getField(distinctUnknown.value(), "equal")->isUnknown());
+  EXPECT_TRUE(getField(distinctUnknown.value(), "equal_any")->isUnknown());
 }
 
 TEST_F(EvaluatorTests, IntegerBitwiseTests) {

@@ -176,6 +176,38 @@ endmodule
 // -----
 module Foo;
   logic a, clk;
+  // expected-error @below {{second argument for `$rose` is not yet supported}}
+  assert property (@(posedge clk) $rose(a, @(posedge clk)));
+endmodule
+
+// -----
+module Foo;
+  logic a, clk;
+  // expected-remark @below {{declared here}}
+  int n;
+  // NOTE: We expect Slang to error out on this condition
+  // expected-error @below {{reference to non-constant variable 'n' is not allowed in a constant expression}}
+  assert property (@(posedge clk) $past(a, n));
+endmodule
+
+// -----
+module Foo;
+  logic a, clk;
+  // NOTE: We expect Slang to error out on this condition
+  // expected-error @below {{'number_of_ticks' argument must be greater than or equal to 1}}
+  assert property (@(posedge clk) $past(a, 0));
+endmodule
+
+// -----
+module Foo;
+  logic a, en, clk;
+  // expected-error @below {{`$past` with 3 arguments is not yet supported}}
+  assert property (@(posedge clk) $past(a, 1, en));
+endmodule
+
+// -----
+module Foo;
+  logic a, clk;
   // expected-error @below {{sampled value functions are only supported with posedge clocks}}
   assert property (@(negedge clk) $rose(a));
 endmodule
@@ -398,18 +430,6 @@ endmodule
 
 // -----
 
-// expected-error @below {{sequential user-defined primitives are not supported yet}}
-primitive udp_seq(q, clk, d);
-  output reg q;
-  input clk, d;
-  table
-    (01) 0 : ? : 0 ;
-    (01) 1 : ? : 1 ;
-  endtable
-endprimitive
-
-// -----
-
 module ReadMemAssoc;
   logic [7:0] amem[int];
   initial begin
@@ -446,7 +466,7 @@ endmodule
 
 module Bar;
   wire [41:0] y;
-  // expected-error @below {{inout port `x` expects '!moore.ref<l9001>' but is connected to '!moore.ref<l42>'}}
+  // expected-error @below {{inout port `x` expects '!moore.net<l9001>' but is connected to '!moore.net<l42>'}}
   Foo foo(y);
 endmodule
 
@@ -459,7 +479,7 @@ endmodule
 
 module Bar;
   wire [1:0] y;
-  // expected-error @below {{inout port `p` expects '!moore.ref<struct<{x: l1, y: l1}>>' but is connected to '!moore.ref<l2>'}}
+  // expected-error @below {{inout port `p` expects '!moore.net<struct<{x: l1, y: l1}>>' but is connected to '!moore.net<l2>'}}
   Foo foo(y);
 endmodule
 
@@ -491,4 +511,136 @@ module Foo;
   bit [1:0] z;
   // expected-error @below {{ref argument `p` expects '!moore.ref<struct<{x: i1, y: i1}>>' but call provides '!moore.ref<i2>'}}
   initial useRef(z);
+endmodule
+
+// -----
+
+// expected-error @below {{sequential UDP `udp_mixed_latch` specifies input `clk` with both edge and level sensitivity; mixed latch/flip-flop models are not supported}}
+primitive udp_mixed_latch(q, clk, d);
+  output reg q;
+  input clk, d;
+  table
+    1 0 : ? : 0 ;
+    (01) 0 : ? : 0 ;
+    (01) 1 : ? : 1 ;
+  endtable
+endprimitive
+
+module TestMixedLatch(input logic clk, input logic d, output logic q);
+  udp_mixed_latch u_latch (q, clk, d);
+endmodule
+
+// -----
+
+// expected-error @below {{unsupported sequential UDP `udp_multi_clock` with multiple distinct edge-sensitive signals}}
+primitive udp_multi_clock(q, clk1, clk2, d);
+  output reg q;
+  input clk1, clk2, d;
+  table
+    (01) ? 0 : ? : 0 ;
+    ? (01) 1 : ? : 1 ;
+  endtable
+endprimitive
+
+module TestMultiClock(input logic clk1, input logic clk2, input logic d, output logic q);
+  udp_multi_clock u_mc (q, clk1, clk2, d);
+endmodule
+
+// -----
+
+// expected-error @below {{sequential UDP `udp_async_state_dep` specifies asynchronous row depending on internal state; feedback loops in asynchronous control are not supported}}
+primitive udp_async_state_dep(q, clk, rst, d);
+  output reg q;
+  input clk, rst, d;
+  table
+    ? 1 ? : 1 : 0 ;
+    (01) 0 0 : ? : 0 ;
+    (01) 0 1 : ? : 1 ;
+  endtable
+endprimitive
+
+module TestAsyncStateDep(input logic clk, input logic rst, input logic d, output logic q);
+  udp_async_state_dep u_asd (q, clk, rst, d);
+endmodule
+
+// -----
+
+// expected-error @below {{sequential UDP `udp_async_on_data` specifies asynchronous control on data input port; only dedicated clear/preset lines are supported}}
+primitive udp_async_on_data(q, clk, d);
+  output reg q;
+  input clk, d;
+  table
+    ?    1 : ? : 0 ;
+    (01) 0 : ? : 0 ;
+    (01) 1 : ? : 1 ;
+  endtable
+endprimitive
+
+module TestAsyncOnData(input logic clk, input logic d, output logic q);
+  udp_async_on_data u_aod (q, clk, d);
+endmodule
+
+// -----
+
+// expected-error @below {{sequential UDP `udp_sync_on_active_async` defines synchronous transitions conditioned on active asynchronous clear/preset}}
+primitive udp_sync_on_active_async(q, clk, rst, d);
+  output reg q;
+  input clk, rst, d;
+  table
+    ?    1 ? : ? : 0 ;
+    (01) 1 0 : ? : 0 ;
+    (01) 1 1 : ? : 1 ;
+  endtable
+endprimitive
+
+module TestSyncOnActiveAsync(input logic clk, input logic rst, input logic d, output logic q);
+  udp_sync_on_active_async u_soaa (q, clk, rst, d);
+endmodule
+
+// -----
+
+// expected-error @below {{unsupported sequential UDP `udp_no_active_transitions` without active transitions}}
+primitive udp_no_active_transitions(q, d);
+  output reg q;
+  input d;
+  table
+    ? : ? : - ;
+  endtable
+endprimitive
+
+module TestNoActiveTransitions(input logic d, output logic q);
+  udp_no_active_transitions u_nat (q, d);
+endmodule
+
+// -----
+
+// expected-error @below {{dual-edge sequential UDP `udp_dual_edge` is not supported yet}}
+primitive udp_dual_edge(q, clk, d);
+  output reg q;
+  input clk, d;
+  table
+    (01) 0 : ? : 0 ;
+    (01) 1 : ? : 1 ;
+    (10) 0 : ? : 0 ;
+    (10) 1 : ? : 1 ;
+  endtable
+endprimitive
+
+module TestDualEdge(input logic clk, input logic d, output logic q);
+  udp_dual_edge u_de (q, clk, d);
+endmodule
+
+// -----
+
+// expected-error @below {{dual-edge sequential UDP `udp_wildcard_edge` is not supported yet}}
+primitive udp_wildcard_edge(q, clk, d);
+  output reg q;
+  input clk, d;
+  table
+    * 0 : ? : 0 ;
+  endtable
+endprimitive
+
+module TestWildcardEdge(input logic clk, input logic d, output logic q);
+  udp_wildcard_edge u_we (q, clk, d);
 endmodule

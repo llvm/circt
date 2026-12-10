@@ -101,7 +101,8 @@ static void spillWiresForInstanceInputs(HWInstanceLike op) {
     else
       nameTmp += std::to_string(opNum);
 
-    auto newWire = sv::WireOp::create(builder, src.getType(), nameTmp);
+    auto newWire =
+        sv::WireOp::create(builder, sv::NetType::get(src.getType()), nameTmp);
     auto newWireRead = ReadInOutOp::create(builder, newWire);
     auto connect = AssignOp::create(builder, newWire, src);
     newWireRead->moveBefore(op);
@@ -120,10 +121,11 @@ static void replacePortWithWire(ImplicitLocOpBuilder &builder, Operation *op,
 
   Value newTarget;
   if (isProcedural) {
-    newTarget = sv::LogicOp::create(builder, result.getType(),
-                                    builder.getStringAttr(name));
+    newTarget = sv::VarOp::create(builder, result.getType(),
+                                  builder.getStringAttr(name));
   } else {
-    newTarget = sv::WireOp::create(builder, result.getType(), name);
+    newTarget =
+        sv::WireOp::create(builder, sv::NetType::get(result.getType()), name);
   }
 
   while (!result.use_empty()) {
@@ -170,7 +172,8 @@ static void lowerInstanceResults(HWInstanceLike op) {
       OpOperand &use = *result.getUses().begin();
       if (dyn_cast_or_null<OutputOp>(use.getOwner()))
         continue;
-      if (auto assign = dyn_cast_or_null<AssignOp>(use.getOwner())) {
+      if (auto assign = dyn_cast_or_null<AssignOp>(use.getOwner());
+          assign && assign->getBlock() == op->getBlock()) {
         // Move assign op after instance to resolve cyclic dependencies.
         assign->moveAfter(op);
         continue;
@@ -182,7 +185,8 @@ static void lowerInstanceResults(HWInstanceLike op) {
       nameTmp += n.getValue().str();
     else
       nameTmp += std::to_string(resNum);
-    Value newWire = sv::WireOp::create(builder, result.getType(), nameTmp);
+    Value newWire = sv::WireOp::create(
+        builder, sv::NetType::get(result.getType()), nameTmp);
 
     while (!result.use_empty()) {
       auto newWireRead = ReadInOutOp::create(builder, newWire);
@@ -209,7 +213,8 @@ static void lowerFunctionCallResults(Operation *op) {
   for (auto [i, result] : llvm::enumerate(op->getResults())) {
     if (result.hasOneUse()) {
       Operation *user = *result.getUsers().begin();
-      if (isa<BPAssignOp, AssignOp>(user)) {
+      if (isa<BPAssignOp, AssignOp>(user) &&
+          user->getBlock() == op->getBlock()) {
         // Move assign op after instance to resolve cyclic dependencies.
         user->moveAfter(op);
         continue;
@@ -253,9 +258,10 @@ static void lowerUsersToTemporaryWire(Operation &op,
 
     // If the op is in a procedural region, use logic op.
     if (isProceduralRegion)
-      newWire = LogicOp::create(builder, wireElementType, name);
+      newWire = sv::VarOp::create(builder, wireElementType, name);
     else
-      newWire = sv::WireOp::create(builder, wireElementType, name);
+      newWire =
+          sv::WireOp::create(builder, sv::NetType::get(wireElementType), name);
 
     // Replace all uses with newWire. Wrap in ReadInOutOp if required.
     while (!result.use_empty()) {
@@ -479,7 +485,7 @@ static Operation *findParentInNonProceduralRegion(Operation *op) {
 /// This function is invoked on side effecting Verilog expressions when we're in
 /// 'disallowLocalVariables' mode for old Verilog clients.  This ensures that
 /// any side effecting expressions are only used by a single BPAssign to a
-/// sv.reg or sv.logic operation.  This ensures that the verilog emitter doesn't
+/// sv.var or sv.logic operation.  This ensures that the verilog emitter doesn't
 /// have to worry about spilling them.
 ///
 /// This returns true if the op was rewritten, false otherwise.
@@ -500,7 +506,7 @@ static bool rewriteSideEffectingExpr(Operation *op) {
   // Scan to the top of the region tree to find out where to insert the reg.
   Operation *parentOp = findParentInNonProceduralRegion(op);
   OpBuilder builder(parentOp);
-  auto reg = RegOp::create(builder, op->getLoc(), opValue.getType());
+  auto reg = VarOp::create(builder, op->getLoc(), opValue.getType());
 
   // Everything using the expr now uses a read_inout of the reg.
   auto value = ReadInOutOp::create(builder, op->getLoc(), reg);
@@ -839,7 +845,8 @@ static void buildWireLowerings(Block &block,
   for (auto hwWireOp : block.getOps<hw::WireOp>()) {
     // Find the earliest point in the block at which the input operand is
     // available. The assign operation will have to go after that to not create
-    // a use-before-def situation.
+    // a use-before-def situation. In a block without a terminator, this may be
+    // the end of the block.
     Block::iterator assignPoint = block.begin();
     if (auto *defOp = hwWireOp.getInput().getDefiningOp())
       if (defOp && defOp->getBlock() == &block)
@@ -852,7 +859,7 @@ static void buildWireLowerings(Block &block,
     for (auto *user : hwWireOp->getUsers()) {
       while (user->getBlock() != &block)
         user = user->getParentOp();
-      if (user->isBeforeInBlock(&*declarePoint))
+      if (declarePoint == block.end() || user->isBeforeInBlock(&*declarePoint))
         declarePoint = Block::iterator(user);
     }
 
@@ -873,10 +880,10 @@ static void applyWireLowerings(Block &block,
     Value decl;
     if (isProceduralRegion) {
       decl =
-          LogicOp::create(builder, hwWireOp.getType(), hwWireOp.getNameAttr(),
-                          hwWireOp.getInnerSymAttr());
+          sv::VarOp::create(builder, hwWireOp.getType(), hwWireOp.getNameAttr(),
+                            hwWireOp.getInnerSymAttr());
     } else {
-      decl = sv::WireOp::create(builder, hwWireOp.getType(),
+      decl = sv::WireOp::create(builder, sv::NetType::get(hwWireOp.getType()),
                                 hwWireOp.getNameAttr(),
                                 hwWireOp.getInnerSymAttr());
     }
@@ -994,7 +1001,7 @@ static LogicalResult legalizeHWModule(Block &block,
 
     // If a reg or logic is located in a procedural region, we have to move the
     // op declaration to a valid program point.
-    if (isProceduralRegion && isa<LogicOp, RegOp>(op)) {
+    if (isProceduralRegion && isa<LogicOp, RegOp, sv::VarOp>(op)) {
       if (options.disallowLocalVariables) {
         // When `disallowLocalVariables` is enabled, "automatic logic" is
         // prohibited so hoist the op to a non-procedural region.
@@ -1008,7 +1015,7 @@ static LogicalResult legalizeHWModule(Block &block,
     if (options.disallowLocalVariables && isVerilogExpression(&op) &&
         isProceduralRegion) {
 
-      // Force any side-effecting expressions in nested regions into a sv.reg
+      // Force any side-effecting expressions in nested regions into a sv.var
       // if we aren't allowing local variable declarations.  The Verilog emitter
       // doesn't want to have to have to know how to synthesize a reg in the
       // case they have to be spilled for whatever reason.
@@ -1084,9 +1091,9 @@ static LogicalResult legalizeHWModule(Block &block,
           cast<hw::StructType>(structCreateOp.getResult().getType());
       bool procedural = op.getParentOp()->hasTrait<ProceduralRegion>();
       if (procedural)
-        wireOp = LogicOp::create(builder, structType);
+        wireOp = sv::VarOp::create(builder, structType);
       else
-        wireOp = sv::WireOp::create(builder, structType);
+        wireOp = sv::WireOp::create(builder, sv::NetType::get(structType));
 
       for (auto [input, field] :
            llvm::zip(structCreateOp.getInput(), structType.getElements())) {
@@ -1113,9 +1120,9 @@ static LogicalResult legalizeHWModule(Block &block,
       ImplicitLocOpBuilder builder(op.getLoc(), &op);
       Value decl;
       if (procedural)
-        decl = LogicOp::create(builder, arrayInjectOp.getType());
+        decl = sv::VarOp::create(builder, arrayInjectOp.getType());
       else
-        decl = sv::RegOp::create(builder, arrayInjectOp.getType());
+        decl = sv::VarOp::create(builder, arrayInjectOp.getType());
       for (auto &use : llvm::make_early_inc_range(arrayInjectOp->getUses()))
         use.set(ReadInOutOp::create(builder, decl));
 
@@ -1145,11 +1152,13 @@ static LogicalResult legalizeHWModule(Block &block,
             IndexedPartSelectInOutOp, IndexedPartSelectOp>(&op)) {
 
       // Check if the index expression is already a wire.
+      // Only nets are reused: the `keep` below must not land on a variable.
+      // Variables include registers, and `keep` on those blocks optimization.
       Value wireOp;
       Value readOp;
       if (auto maybeReadOp =
               op.getOperand(1).getDefiningOp<sv::ReadInOutOp>()) {
-        if (isa_and_nonnull<sv::WireOp, LogicOp>(
+        if (isa_and_nonnull<sv::WireOp>(
                 maybeReadOp.getInput().getDefiningOp())) {
           wireOp = maybeReadOp.getInput();
           readOp = maybeReadOp;
@@ -1162,10 +1171,11 @@ static LogicalResult legalizeHWModule(Block &block,
         auto type = op.getOperand(1).getType();
         const auto *name = "_GEN_ARRAY_IDX";
         if (op.getParentOp()->hasTrait<ProceduralRegion>()) {
-          wireOp = LogicOp::create(builder, type, name);
+          wireOp =
+              sv::VarOp::create(builder, type, builder.getStringAttr(name));
           BPAssignOp::create(builder, wireOp, op.getOperand(1));
         } else {
-          wireOp = sv::WireOp::create(builder, type, name);
+          wireOp = sv::WireOp::create(builder, sv::NetType::get(type), name);
           AssignOp::create(builder, wireOp, op.getOperand(1));
         }
         readOp = ReadInOutOp::create(builder, wireOp);
@@ -1374,7 +1384,8 @@ static void fixUpEmptyModules(hw::HWEmittableModuleLike module) {
   builder.setInsertionPoint(outputOp);
   auto constant = hw::ConstantOp::create(builder, module.getLoc(),
                                          builder.getBoolAttr(true));
-  auto wire = sv::WireOp::create(builder, module.getLoc(), builder.getI1Type());
+  auto wire = sv::WireOp::create(builder, module.getLoc(),
+                                 sv::NetType::get(builder.getI1Type()));
   sv::setSVAttributes(wire,
                       sv::SVAttributeAttr::get(
                           builder.getContext(),

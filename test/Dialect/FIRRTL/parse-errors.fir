@@ -1169,6 +1169,115 @@ circuit Top :
 ;// -----
 FIRRTL version 7.0.0
 
+circuit OptionOfHW:
+  public module OptionOfHW:
+    ; expected-error @below {{expected property type}}
+    input option : Option<UInt<1>>
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit OptionWrongValue:
+  public module OptionWrongValue:
+    output option : Option<Integer>
+    ; expected-error @below {{unexpected expression of type '!firrtl.string' in Option expression of type '!firrtl.integer'}}
+    propassign option, Option<Integer>(String("wrong"))
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit OptionExtraValue:
+  public module OptionExtraValue:
+    output option : Option<Integer>
+    ; expected-error @below {{expected ')' in Option expression}}
+    propassign option, Option<Integer>(Integer(1), Integer(2))
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit OptionGetOrElseNotOption:
+  public module OptionGetOrElseNotOption:
+    output value : Integer
+    ; expected-error @below {{first operand of option_get_or_else must be an Option}}
+    propassign value, option_get_or_else(Integer(1), Integer(2))
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit OptionGetOrElseWrongDefault:
+  public module OptionGetOrElseWrongDefault:
+    output value : Integer
+    ; expected-error @below {{option_get_or_else default type '!firrtl.string' does not match option element type '!firrtl.integer'}}
+    propassign value, option_get_or_else(Option<Integer>(), String("wrong"))
+
+;// -----
+FIRRTL version 6.0.0
+
+circuit OptionTypeVersionError:
+  public module OptionTypeVersionError:
+    ; expected-error @below {{Options are a FIRRTL 7.0.0+ feature, but the specified FIRRTL version was 6.0.0}}
+    input option : Option<Integer>
+
+;// -----
+FIRRTL version 6.0.0
+
+circuit OptionCreateVersionError:
+  public module OptionCreateVersionError:
+    output value : Integer
+    ; expected-error @below {{Options are a FIRRTL 7.0.0+ feature, but the specified FIRRTL version was 6.0.0}}
+    node option = Option<Integer>()
+
+;// -----
+FIRRTL version 6.0.0
+
+circuit OptionGetOrElseVersionError:
+  public module OptionGetOrElseVersionError:
+    output value : Integer
+    ; expected-error @below {{option get or else are a FIRRTL 7.0.0+ feature, but the specified FIRRTL version was 6.0.0}}
+    propassign value, option_get_or_else(Option<Integer>(), Integer(0))
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit ListLengthNotList:
+  public module ListLengthNotList:
+    input value : Integer
+    output length : Integer
+    ; expected-error @below {{operand of list_length must be a List}}
+    propassign length, list_length(value)
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit ListLengthNoOperand:
+  public module ListLengthNoOperand:
+    output length : Integer
+    ; expected-error @below {{expected list expression in list_length expression}}
+    propassign length, list_length()
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit ListLengthExtraOperand:
+  public module ListLengthExtraOperand:
+    input values : List<Integer>
+    output length : Integer
+    ; expected-error @below {{expected ')'}}
+    propassign length, list_length(values, values)
+
+;// -----
+FIRRTL version 6.0.0
+
+circuit ListLengthVersionError:
+  public module ListLengthVersionError:
+    input values : List<Integer>
+    output length : Integer
+    ; expected-error @below {{list length are a FIRRTL 7.0.0+ feature, but the specified FIRRTL version was 6.0.0}}
+    propassign length, list_length(values)
+
+;// -----
+FIRRTL version 7.0.0
+
 circuit ListContainsNotList:
   public module ListContainsNotList:
     input value : Integer
@@ -1183,6 +1292,44 @@ circuit ListContainsMismatchedTypes:
     input values : List<Integer>
     ; expected-error @below {{list_contains element type '!firrtl.string' does not match list element type '!firrtl.integer'}}
     propassert list_contains(values, String("wrong")), "type mismatch"
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit ListContainsClassAnyRef:
+  class Foo:
+    skip
+
+  public module ListContainsClassAnyRef:
+    input values : List<Inst<Foo>>
+    input value : AnyRef
+    ; expected-error @below {{list_contains element type '!firrtl.anyref' does not match list element type '!firrtl.class<@Foo()>'}}
+    propassert list_contains(values, value), "type mismatch"
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit ListContainsAnyRefInteger:
+  public module ListContainsAnyRefInteger:
+    input values : List<AnyRef>
+    input value : Integer
+    ; expected-error @below {{list_contains element type '!firrtl.integer' does not match list element type '!firrtl.anyref'}}
+    propassert list_contains(values, value), "type mismatch"
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit ListContainsDifferentClasses:
+  class Foo:
+    skip
+  class Bar:
+    skip
+
+  public module ListContainsDifferentClasses:
+    input values : List<Inst<Foo>>
+    input value : Inst<Bar>
+    ; expected-error @below {{list_contains element type '!firrtl.class<@Bar()>' does not match list element type '!firrtl.class<@Foo()>'}}
+    propassert list_contains(values, value), "type mismatch"
 
 ;// -----
 FIRRTL version 7.0.0
@@ -1255,64 +1402,118 @@ circuit ListContainsVersionError:
 ;// -----
 FIRRTL version 7.0.0
 
-circuit ObjectEqInvalidLhs:
-  public module ObjectEqInvalidLhs:
+circuit PropEqInvalidLhs:
+  public module PropEqInvalidLhs:
     input ref : AnyRef
-    ; expected-error @below {{lhs of object_eq must be Inst or AnyRef type}}
-    propassert object_eq(String(""), ref), ""
+    ; expected-error @below {{lhs of prop_eq must be String, Bool, Integer, Inst, or AnyRef type}}
+    propassert prop_eq(UInt<1>(0), ref), ""
 
 ;// -----
 FIRRTL version 7.0.0
 
-circuit ObjectEqInvalidRhs:
-  public module ObjectEqInvalidRhs:
+circuit PropEqInvalidRhs:
+  public module PropEqInvalidRhs:
     input ref : AnyRef
-    ; expected-error @below {{rhs of object_eq must be Inst or AnyRef type}}
-    propassert object_eq(ref, UInt<1>(0)), ""
+    ; expected-error @below {{rhs of prop_eq must be String, Bool, Integer, Inst, or AnyRef type}}
+    propassert prop_eq(ref, UInt<1>(0)), ""
 
 ;// -----
 FIRRTL version 7.0.0
 
-circuit ObjectEqNoOperands:
-  public module ObjectEqNoOperands:
-    ; expected-error @below {{expected lhs expression in object_eq expression}}
-    propassert object_eq(), ""
+circuit PropEqClassIntegerMismatch:
+  class Foo:
+    skip
+
+  public module PropEqClassIntegerMismatch:
+    input obj : Inst<Foo>
+    input integer : Integer
+    ; expected-error @below {{prop_eq operands must have the same type}}
+    propassert prop_eq(obj, integer), "type mismatch"
 
 ;// -----
 FIRRTL version 7.0.0
 
-circuit ObjectEqMissingRhs:
-  public module ObjectEqMissingRhs:
+circuit PropEqStringAnyRefMismatch:
+  public module PropEqStringAnyRefMismatch:
+    input string : String
     input ref : AnyRef
-    ; expected-error @below {{expected rhs expression in object_eq expression}}
-    propassert object_eq(ref, ), ""
+    ; expected-error @below {{prop_eq operands must have the same type}}
+    propassert prop_eq(string, ref), "type mismatch"
 
 ;// -----
 FIRRTL version 7.0.0
 
-circuit ObjectEqExtraOperand:
-  public module ObjectEqExtraOperand:
-    input ref : AnyRef
-    ; expected-error @below {{expected ')'}}
-    propassert object_eq(ref, ref, ref), ""
+circuit PropEqDifferentClassesMismatch:
+  class Foo:
+    skip
+  class Bar:
+    skip
 
-;// -----
-FIRRTL version 7.0.0
-
-circuit ObjectEqMissingComma:
-  public module ObjectEqMissingComma:
-    input ref : AnyRef
-    ; expected-error @below {{expected ','}}
-    propassert object_eq(ref ref), ""
+  public module PropEqDifferentClassesMismatch:
+    input foo : Inst<Foo>
+    input bar : Inst<Bar>
+    ; expected-error @below {{prop_eq operands must have the same type}}
+    propassert prop_eq(foo, bar), "type mismatch"
 
 ;// -----
 FIRRTL version 6.0.0
 
-circuit ObjectEqVersionError:
-  public module ObjectEqVersionError:
+circuit PropEqClassVersionError:
+  class Foo:
+    skip
+
+  public module PropEqClassVersionError:
+    input a : Inst<Foo>
+    input b : Inst<Foo>
+    output eq : Bool
+    ; expected-error @below {{property equality comparisons with AnyRef or Class types are a FIRRTL 7.0.0+ feature, but the specified FIRRTL version was 6.0.0}}
+    propassign eq, prop_eq(a, b)
+
+;// -----
+FIRRTL version 6.0.0
+
+circuit PropEqAnyRefVersionError:
+  public module PropEqAnyRefVersionError:
+    input a : AnyRef
+    input b : AnyRef
+    output eq : Bool
+    ; expected-error @below {{property equality comparisons with AnyRef or Class types are a FIRRTL 7.0.0+ feature, but the specified FIRRTL version was 6.0.0}}
+    propassign eq, prop_eq(a, b)
+
+;// -----
+FIRRTL version 6.0.0
+
+circuit PropEqNoOperands:
+  public module PropEqNoOperands:
+    ; expected-error @below {{expected lhs expression in prop_eq expression}}
+    propassert prop_eq(), ""
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit PropEqMissingRhs:
+  public module PropEqMissingRhs:
     input ref : AnyRef
-    ; expected-error @below {{object equality are a FIRRTL 7.0.0+ feature, but the specified FIRRTL version was 6.0.0}}
-    propassert object_eq(ref, ref), ""
+    ; expected-error @below {{expected rhs expression in prop_eq expression}}
+    propassert prop_eq(ref, ), ""
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit PropEqExtraOperand:
+  public module PropEqExtraOperand:
+    input ref : AnyRef
+    ; expected-error @below {{expected ')'}}
+    propassert prop_eq(ref, ref, ref), ""
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit PropEqMissingComma:
+  public module PropEqMissingComma:
+    input ref : AnyRef
+    ; expected-error @below {{expected ','}}
+    propassert prop_eq(ref ref), ""
 
 ;// -----
 FIRRTL version 6.0.0
@@ -1695,9 +1896,9 @@ circuit Foo:
 
 FIRRTL version 7.0.0
 circuit Foo:
-  ; expected-error @below {{duplicate option case definition 'FPGA'}}
   option Platform:
     FPGA
+    ; expected-error @below {{duplicate option case definition 'FPGA'}}
     FPGA
 
 ;// -----
@@ -2002,6 +2203,16 @@ circuit Domains:
 ;// -----
 
 FIRRTL version 7.0.0
+circuit DomainDuplicateFieldName:
+  domain D:
+    f: Integer
+    ; expected-error @below {{duplicate field name in domain: f}}
+    f: String
+  public module DomainDuplicateFieldName:
+
+;// -----
+
+FIRRTL version 7.0.0
 circuit DomainTooManyFields:
   domain D:
     value: Integer
@@ -2236,3 +2447,67 @@ circuit PropertyAssertNonStringMessage:
   public module PropertyAssertNonStringMessage:
     ; expected-error @below {{propassert message must be a string type}}
     propassert Bool(true), Integer(42)
+
+;// -----
+
+FIRRTL version 6.0.0
+circuit RegistryInsertOldVersion:
+  public module RegistryInsertOldVersion:
+    ; expected-error @+1 {{Registries are a FIRRTL 7.0.0+ feature}}
+    registry_insert Integer(1), Integer(2)
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryMissingComma:
+  public module RegistryMissingComma:
+    input items: Registry<Integer>
+    ; expected-error @+1 {{expected ',' in 'registry_insert'}}
+    registry_insert items Integer(1)
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryWrongElement:
+  class RegistryItem:
+    output value: Integer
+    propassign value, Integer(1)
+  public module RegistryWrongElement:
+    input items: Registry<Integer>
+    object item of RegistryItem
+    ; expected-error @+1 {{registry_insert element type does not match registry element type}}
+    registry_insert items, item
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryWrongTarget:
+  public module RegistryWrongTarget:
+    input items: Integer
+    ; expected-error @+1 {{registry_insert requires a Registry type}}
+    registry_insert items, Integer(1)
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryWrongType:
+  public module RegistryWrongType:
+    ; expected-error @+1 {{registry requires a Registry type}}
+    registry items : Integer
+
+;// -----
+
+FIRRTL version 6.0.0
+circuit RegistryCreateOldVersion:
+  public module RegistryCreateOldVersion:
+    ; expected-error @+1 {{Registries are a FIRRTL 7.0.0+ feature}}
+    registry items : Registry<Integer>
+
+;// -----
+
+FIRRTL version 7.0.0
+circuit RegistryNonReferenceElement:
+  public module RegistryNonReferenceElement:
+    input items: Registry<AnyRef>
+    ; expected-error @+1 {{registry_insert element type does not match registry element type}}
+    registry_insert items, Integer(1)

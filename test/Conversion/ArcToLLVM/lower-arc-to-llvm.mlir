@@ -279,19 +279,29 @@ func.func @issue9171(%arg0: !arc.state<!hw.array<4xi1>>, %idx: i2) -> (i1) {
 
 // CHECK-LABEL: llvm.mlir.global
 // CHECK-SAME:  internal constant @[[NAMESYM:.+]]("fooModelName\00")
-// CHECK:  llvm.mlir.global external @arcRuntimeModel_fooModelSym() {addr_space = 0 : i32} : !llvm.struct<(i64, i64, ptr, ptr)> {
-// CHECK:    %0 = llvm.mlir.constant({{.+}} : i64) : i64
-// CHECK:    %1 = llvm.mlir.constant(1234567 : i64) : i64
-// CHECK:    %2 = llvm.mlir.addressof @[[NAMESYM]] : !llvm.ptr
-// CHECK:    %3 = llvm.mlir.zero : !llvm.ptr
-// CHECK:    %4 = llvm.mlir.poison : !llvm.struct<(i64, i64, ptr, ptr)>
-// CHECK:    %5 = llvm.insertvalue %0, %4[0] : !llvm.struct<(i64, i64, ptr, ptr)>
-// CHECK:    %6 = llvm.insertvalue %1, %5[1] : !llvm.struct<(i64, i64, ptr, ptr)>
-// CHECK:    %7 = llvm.insertvalue %2, %6[2] : !llvm.struct<(i64, i64, ptr, ptr)>
-// CHECK:    %8 = llvm.insertvalue %3, %7[3] : !llvm.struct<(i64, i64, ptr, ptr)>
+// CHECK:  llvm.mlir.global external @arcRuntimeModel_fooModelSym() {addr_space = 0 : i32} : !llvm.struct<(i64, i64, ptr, ptr, ptr, ptr, ptr)> {
+// CHECK:    [[VERSION:%.+]] = llvm.mlir.constant({{.+}} : i64) : i64
+// CHECK:    [[NUM_BYTES:%.+]] = llvm.mlir.constant(1234567 : i64) : i64
+// CHECK:    [[NAME:%.+]] = llvm.mlir.addressof @[[NAMESYM]] : !llvm.ptr
+// CHECK:    [[TRACE_INFO:%.+]] = llvm.mlir.zero : !llvm.ptr
+// CHECK:    [[INFO0:%.+]] = llvm.mlir.poison : !llvm.struct<(i64, i64, ptr, ptr, ptr, ptr, ptr)>
+// CHECK:    [[INFO1:%.+]] = llvm.insertvalue [[VERSION]], [[INFO0]][0]
+// CHECK:    [[INFO2:%.+]] = llvm.insertvalue [[NUM_BYTES]], [[INFO1]][1]
+// CHECK:    [[INFO3:%.+]] = llvm.insertvalue [[NAME]], [[INFO2]][2]
+// CHECK:    [[INFO4:%.+]] = llvm.insertvalue [[TRACE_INFO]], [[INFO3]][3]
+// CHECK:    [[INITIAL_FN:%.+]] = llvm.mlir.addressof @fooModelInit : !llvm.ptr
+// CHECK:    [[INFO5:%.+]] = llvm.insertvalue [[INITIAL_FN]], [[INFO4]][4]
+// CHECK:    [[EVAL_FN:%.+]] = llvm.mlir.addressof @fooModelEval : !llvm.ptr
+// CHECK:    [[INFO6:%.+]] = llvm.insertvalue [[EVAL_FN]], [[INFO5]][5]
+// CHECK:    [[FINAL_FN:%.+]] = llvm.mlir.zero : !llvm.ptr
+// CHECK:    [[INFO7:%.+]] = llvm.insertvalue [[FINAL_FN]], [[INFO6]][6]
+// CHECK:    llvm.return [[INFO7]]
 // CHECK:  }
 
-arc.runtime.model @arcRuntimeModel_fooModelSym "fooModelName" numStateBytes 1234567
+arc.runtime.model @arcRuntimeModel_fooModelSym "fooModelName" numStateBytes 1234567 initial @fooModelInit eval @fooModelEval
+
+func.func private @fooModelInit(!arc.storage)
+func.func private @fooModelEval(!arc.storage)
 
 func.func private @Dummy(%arg0: i42, %arg1: !hw.array<4xi19>, %arg2: !arc.storage)
 
@@ -368,3 +378,31 @@ func.func @test_failure_eval(%state: !arc.storage, %cond: i1) {
   arc.terminate %ctx, false
   return
 }
+
+// The model is removed.
+// CHECK-NOT: arc.model
+arc.model @fooModelName io !hw.modty<> storageBytes 1234567 initial @fooModelInit eval @fooModelEval {
+^bb0(%arg0: !arc.storage):
+  arc.alloc_state %arg0 {offset = 16 : i32} : (!arc.storage) -> !arc.state<i42>
+}
+
+// Instances go through the runtime's lifecycle functions.
+// CHECK-LABEL: llvm.func @RuntimeInstance
+func.func @RuntimeInstance() {
+  // CHECK:      [[STATE:%.+]] = llvm.call @arcRuntimeIR_allocInstance
+  // CHECK-NEXT: llvm.call @arcRuntimeIR_initialize([[STATE]]) : (!llvm.ptr) -> ()
+  // CHECK-NEXT: llvm.call @arcRuntimeIR_eval([[STATE]]) : (!llvm.ptr) -> ()
+  // CHECK-NEXT: llvm.call @arcRuntimeIR_finalize([[STATE]]) : (!llvm.ptr) -> ()
+  // CHECK-NEXT: llvm.call @arcRuntimeIR_deleteInstance([[STATE]])
+  // CHECK-NEXT: llvm.return
+  arc.sim.instantiate @fooModelName as %model runtime @arcRuntimeModel_fooModelSym() {
+    arc.sim.step %model : !arc.sim.instance<@fooModelName>
+  }
+  return
+}
+
+llvm.func @arcRuntimeIR_allocInstance(!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+llvm.func @arcRuntimeIR_deleteInstance(!llvm.ptr)
+llvm.func @arcRuntimeIR_initialize(!llvm.ptr)
+llvm.func @arcRuntimeIR_eval(!llvm.ptr)
+llvm.func @arcRuntimeIR_finalize(!llvm.ptr)

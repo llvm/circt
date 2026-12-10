@@ -279,11 +279,6 @@ static llvm::cl::opt<bool> noGenerateDriver(
     llvm::cl::desc("Don't emit a simulation driver function for each model"),
     llvm::cl::init(false), llvm::cl::cat(mainCategory));
 
-static llvm::cl::opt<bool>
-    noRuntime("no-runtime",
-              llvm::cl::desc("Don't emit calls to the runtime library"),
-              llvm::cl::init(false), llvm::cl::cat(mainCategory));
-
 static llvm::cl::opt<bool> noJitRuntime(
     "no-jit-runtime",
     llvm::cl::desc("Don't bind the statically linked JIT Runtime Library"),
@@ -345,11 +340,13 @@ static void bindArcRuntimeSymbols(ExecutionEngine &executionEngine) {
                               runtimeCallbacks.symNameDeleteInstance,
                               runtimeCallbacks.fnDeleteInstance);
     bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameOnEval,
-                              runtimeCallbacks.fnOnEval);
+                              runtimeCallbacks.symNameInitialize,
+                              runtimeCallbacks.fnInitialize);
+    bindExecutionEngineSymbol(symbolMap, interner, runtimeCallbacks.symNameEval,
+                              runtimeCallbacks.fnEval);
     bindExecutionEngineSymbol(symbolMap, interner,
-                              runtimeCallbacks.symNameOnInitialized,
-                              runtimeCallbacks.fnOnInitialized);
+                              runtimeCallbacks.symNameFinalize,
+                              runtimeCallbacks.fnFinalize);
     bindExecutionEngineSymbol(symbolMap, interner,
                               runtimeCallbacks.symNameFormat,
                               runtimeCallbacks.fnFormat);
@@ -521,7 +518,6 @@ static LogicalResult processBuffer(
   if (!untilReached(UntilLLVMLowering)) {
     ArcToLLVMOptions opts;
     opts.noGenerateDriver = noGenerateDriver;
-    opts.noRuntime = noRuntime;
     std::string runtimeArgs;
     if (!jitVcdFile.empty()) {
       runtimeArgs += "vcd";
@@ -676,6 +672,7 @@ static LogicalResult processBuffer(
                        << type << "'\n";
           return failure();
         }
+        apVal = apVal.zextOrTrunc(width);
 
         std::vector<uint64_t> argData;
         unsigned numWords = apVal.getNumWords();

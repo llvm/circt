@@ -38,15 +38,17 @@ struct ModelInfo {
   size_t numStateBytes;
   llvm::SmallVector<StateInfo> states;
   mlir::FlatSymbolRefAttr initialFnSym;
+  mlir::FlatSymbolRefAttr evalFnSym;
   mlir::FlatSymbolRefAttr finalFnSym;
 
   ModelInfo(std::string name, size_t numStateBytes,
             llvm::SmallVector<StateInfo> states,
             mlir::FlatSymbolRefAttr initialFnSym,
+            mlir::FlatSymbolRefAttr evalFnSym,
             mlir::FlatSymbolRefAttr finalFnSym)
       : name(std::move(name)), numStateBytes(numStateBytes),
         states(std::move(states)), initialFnSym(initialFnSym),
-        finalFnSym(finalFnSym) {}
+        evalFnSym(evalFnSym), finalFnSym(finalFnSym) {}
 };
 
 struct ModelInfoAnalysis {

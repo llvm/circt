@@ -294,9 +294,17 @@ MacroRefExprSEOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
   return verifyMacroIdentSymbolUses(*this, getMacroNameAttr(), symbolTable);
 }
 
-/// Ensure that the symbol being instantiated exists and is a MacroDefOp.
+/// Ensure that the macro is declared and that every symbol in the body exists.
 LogicalResult MacroDefOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
-  return verifyMacroIdentSymbolUses(*this, getMacroNameAttr(), symbolTable);
+  if (failed(
+          verifyMacroIdentSymbolUses(*this, getMacroNameAttr(), symbolTable)))
+    return failure();
+  return verifyVerbatimFlatSymbolRefs(getOperation(), getSymbols(),
+                                      symbolTable);
+}
+
+LogicalResult MacroDefOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
+  return verifyVerbatimSymbols(getOperation(), getSymbols(), ns);
 }
 
 /// Ensure that the symbol being instantiated exists and is a MacroDefOp.
@@ -1471,7 +1479,7 @@ LogicalResult BPAssignOp::verify() {
   if (isa<sv::WireOp>(getDest().getDefiningOp()))
     return emitOpError(
         "Verilog disallows procedural assignment to a net type (did you intend "
-        "to use a variable type, e.g., sv.reg?)");
+        "to use a variable type, e.g., sv.var?)");
   return success();
 }
 
@@ -1479,7 +1487,7 @@ LogicalResult PAssignOp::verify() {
   if (isa<sv::WireOp>(getDest().getDefiningOp()))
     return emitOpError(
         "Verilog disallows procedural assignment to a net type (did you intend "
-        "to use a variable type, e.g., sv.reg?)");
+        "to use a variable type, e.g., sv.var?)");
   return success();
 }
 

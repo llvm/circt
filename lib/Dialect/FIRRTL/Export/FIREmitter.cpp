@@ -50,13 +50,16 @@ struct Emitter {
   }
   LogicalResult finalize();
 
-  // Circuit/module emission
+  // Circuit/module/class emission
   void emitCircuit(CircuitOp op);
   void emitModule(FModuleOp op);
   void emitModule(FExtModuleOp op);
   void emitModule(FIntModuleOp op);
-  void emitModulePorts(ArrayRef<PortInfo> ports,
-                       Block::BlockArgListType arguments = {});
+  void emitClass(ClassOp op);
+  void emitClass(ExtClassOp op);
+  void emitPortsAndBody(ArrayRef<PortInfo> ports, Block &body);
+  void emitPorts(ArrayRef<PortInfo> ports,
+                 Block::BlockArgListType arguments = {});
   void emitModuleParameters(Operation *op, ArrayAttr parameters);
   void emitDeclaration(DomainOp op);
   void emitDeclaration(LayerOp op);
@@ -94,6 +97,8 @@ struct Emitter {
   void emitStatement(MatchingConnectOp op);
   void emitStatement(PropertyAssertOp op);
   void emitStatement(PropAssignOp op);
+  void emitStatement(RegistryInsertOp op);
+  void emitStatement(RegistryCreateOp op);
   void emitStatement(InstanceOp op);
   void emitStatement(InstanceChoiceOp op);
   void emitStatement(AttachOp op);
@@ -131,6 +136,7 @@ struct Emitter {
   void emitExpression(OpenSubfieldOp op);
   void emitExpression(DomainSubfieldOp op);
   void emitExpression(OpenSubindexOp op);
+  void emitExpression(ObjectAnyRefCastOp op);
   void emitExpression(DomainAnyRefCastOp op);
   void emitExpression(RefResolveOp op);
   void emitExpression(RefSendOp op);
@@ -144,6 +150,7 @@ struct Emitter {
   void emitExpression(BoolConstantOp op);
   void emitExpression(DoubleConstantOp op);
   void emitExpression(ListCreateOp op);
+  void emitExpression(OptionCreateOp op);
   void emitExpression(UnresolvedPathOp op);
   void emitExpression(GenericIntrinsicOp op);
   void emitExpression(CatPrimOp op);
@@ -206,13 +213,23 @@ struct Emitter {
   void emitExpression(PropEqOp op) {
     if (failed(requireVersion({6, 0, 0}, op, "property equality")))
       return;
+    if (type_isa<ClassType, AnyRefType>(op.getLhs().getType()) &&
+        failed(requireVersion(nextFIRVersion, op,
+                              "property equality with AnyRef or Class types")))
+      return;
     emitPrimExpr("prop_eq", op);
   }
 
-  void emitExpression(ObjectEqOp op) {
-    if (failed(requireVersion(nextFIRVersion, op, "object equality")))
+  void emitExpression(ListLengthOp op) {
+    if (failed(requireVersion(nextFIRVersion, op, "list length")))
       return;
-    emitPrimExpr("object_eq", op);
+    emitPrimExpr("list_length", op);
+  }
+
+  void emitExpression(OptionGetOrElseOp op) {
+    if (failed(requireVersion(nextFIRVersion, op, "option get or else")))
+      return;
+    emitPrimExpr("option_get_or_else", op);
   }
 
   void emitExpression(ListContainsOp op) {
@@ -445,7 +462,7 @@ private:
     valueNames.insert({value, it.first->getKey()});
   }
   void addForceable(Forceable op, StringAttr attr) {
-    addValueName(op.getData(), attr);
+    addValueName(op.getDataRaw() /* may not be base type */, attr);
     if (op.isForceable()) {
       SmallString<32> rwName;
       (Twine("rwprobe(") + attr.strref() + ")").toVector(rwName);
@@ -494,6 +511,10 @@ void Emitter::emitCircuit(CircuitOp op) {
       TypeSwitch<Operation *>(&bodyOp)
           .Case<FModuleOp, FExtModuleOp, FIntModuleOp>([&](auto op) {
             emitModule(op);
+            ps << PP::newline;
+          })
+          .Case<ClassOp, ExtClassOp>([&](auto op) {
+            emitClass(op);
             ps << PP::newline;
           })
           .Case<DomainOp, LayerOp, OptionOp, FormalOp, SimulationOp>(
@@ -631,20 +652,7 @@ void Emitter::emitModule(FModuleOp op) {
   ps << PP::nbsp << ":" << PP::end;
   emitLocation(op);
 
-  ps.scopedBox(PP::bbox2, [&]() {
-    setPendingNewline();
-
-    // Emit the ports.
-    auto ports = op.getPorts();
-    emitModulePorts(ports, op.getArguments());
-    if (!ports.empty() && !op.getBodyBlock()->empty())
-      ps << PP::newline;
-
-    // Emit the module body.
-    emitStatementsInBlock(*op.getBodyBlock());
-  });
-  valueNames.clear();
-  valueNamesStorage.clear();
+  emitPortsAndBody(op.getPorts(), *op.getBodyBlock());
 }
 
 /// Emit an external module.
@@ -664,7 +672,7 @@ void Emitter::emitModule(FExtModuleOp op) {
 
     // Emit the ports.
     auto ports = op.getPorts();
-    emitModulePorts(ports);
+    emitPorts(ports);
 
     // Emit the optional `defname`.
     if (op.getDefname() && !op.getDefname()->empty()) {
@@ -696,7 +704,7 @@ void Emitter::emitModule(FIntModuleOp op) {
 
     // Emit the ports.
     auto ports = op.getPorts();
-    emitModulePorts(ports);
+    emitPorts(ports);
 
     startStatement();
     ps << "intrinsic = " << PPExtString(op.getIntrinsic());
@@ -707,11 +715,47 @@ void Emitter::emitModule(FIntModuleOp op) {
   });
 }
 
-/// Emit the ports of a module or extmodule. If the `arguments` array is
-/// non-empty, it is used to populate `emittedNames` with the port names for use
-/// during expression emission.
-void Emitter::emitModulePorts(ArrayRef<PortInfo> ports,
-                              Block::BlockArgListType arguments) {
+/// Emit a class.
+void Emitter::emitClass(ClassOp op) {
+  if (failed(requireVersion({6, 0, 0}, op, "classes")))
+    return;
+  startStatement();
+  ps << "class " << PPExtString(legalize(op.getNameAttr())) << " :";
+  emitLocation(op);
+  emitPortsAndBody(op.getPorts(), *op.getBodyBlock());
+}
+
+/// Emit an external class.
+void Emitter::emitClass(ExtClassOp op) {
+  if (failed(requireVersion({6, 0, 0}, op, "external classes")))
+    return;
+  startStatement();
+  ps << "extclass " << PPExtString(legalize(op.getNameAttr())) << " :";
+  emitLocation(op);
+  ps.scopedBox(PP::bbox2, [&]() {
+    setPendingNewline();
+    emitPorts(op.getPorts());
+  });
+}
+
+/// Emit the ports and body of a module or class, then clear its value names.
+void Emitter::emitPortsAndBody(ArrayRef<PortInfo> ports, Block &body) {
+  ps.scopedBox(PP::bbox2, [&]() {
+    setPendingNewline();
+    emitPorts(ports, body.getArguments());
+    if (!ports.empty() && !body.empty())
+      ps << PP::newline;
+    emitStatementsInBlock(body);
+  });
+  valueNames.clear();
+  valueNamesStorage.clear();
+}
+
+/// Emit the ports of a module or class. If the `arguments` array is non-empty,
+/// it is used to populate `valueNames` with the port names for use during
+/// expression emission.
+void Emitter::emitPorts(ArrayRef<PortInfo> ports,
+                        Block::BlockArgListType arguments) {
   // Emit the ports.
   for (unsigned i = 0, e = ports.size(); i < e; ++i) {
     startStatement();
@@ -859,12 +903,13 @@ void Emitter::emitStatementsInBlock(Block &block) {
         .Case<WhenOp, WireOp, RegOp, RegResetOp, NodeOp, StopOp, SkipOp,
               PrintFOp, FPrintFOp, FFlushOp, AssertOp, AssumeOp, CoverOp,
               ConnectOp, MatchingConnectOp, PropertyAssertOp, PropAssignOp,
-              InstanceOp, InstanceChoiceOp, AttachOp, MemOp, InvalidValueOp,
-              SeqMemOp, CombMemOp, MemoryPortOp, MemoryDebugPortOp,
-              MemoryPortAccessOp, DomainDefineOp, RefDefineOp, RefForceOp,
-              RefForceInitialOp, RefReleaseOp, RefReleaseInitialOp,
-              LayerBlockOp, GenericIntrinsicOp, DomainCreateAnonOp,
-              DomainCreateOp>([&](auto op) { emitStatement(op); })
+              RegistryInsertOp, RegistryCreateOp, InstanceOp, InstanceChoiceOp,
+              AttachOp, MemOp, InvalidValueOp, SeqMemOp, CombMemOp,
+              MemoryPortOp, MemoryDebugPortOp, MemoryPortAccessOp,
+              DomainDefineOp, RefDefineOp, RefForceOp, RefForceInitialOp,
+              RefReleaseOp, RefReleaseInitialOp, LayerBlockOp,
+              GenericIntrinsicOp, DomainCreateAnonOp, DomainCreateOp>(
+            [&](auto op) { emitStatement(op); })
         .Default([&](auto op) {
           startStatement();
           ps << "// operation " << PPExtString(op->getName().getStringRef());
@@ -1257,6 +1302,28 @@ void Emitter::emitStatement(PropertyAssertOp op) {
   emitLocationAndNewLine(op);
 }
 
+void Emitter::emitStatement(RegistryCreateOp op) {
+  if (failed(requireVersion(missingSpecFIRVersion, op, "Registries")))
+    return;
+  auto name = circuitNamespace.newName("_registry");
+  addValueName(op.getResult(), name);
+  startStatement();
+  ps << "registry " << PPExtString(name) << " : ";
+  emitType(op.getType());
+  emitLocationAndNewLine(op);
+}
+
+void Emitter::emitStatement(RegistryInsertOp op) {
+  if (failed(requireVersion(missingSpecFIRVersion, op, "Registries")))
+    return;
+  startStatement();
+  ps.scopedBox(PP::ibox2, [&]() {
+    ps << "registry_insert" << PP::space;
+    interleaveComma(op.getOperands());
+  });
+  emitLocationAndNewLine(op);
+}
+
 void Emitter::emitStatement(PropAssignOp op) {
   if (failed(requireVersion(FIRVersion(3, 1, 0), op, "properties")))
     return;
@@ -1615,9 +1682,10 @@ void Emitter::emitExpression(Value value) {
           ShrPrimOp, UninferredResetCastOp, ConstCastOp, StringConstantOp,
           FIntegerConstantOp, BoolConstantOp, DoubleConstantOp, ListCreateOp,
           UnresolvedPathOp, GenericIntrinsicOp, CatPrimOp, UnsafeDomainCastOp,
-          DomainAnyRefCastOp, UnknownValueOp, IntegerAndOp, IntegerOrOp,
-          IntegerNotOp, StringConcatOp, PropEqOp, ObjectEqOp, ListContainsOp,
-          BoolAndOp, BoolOrOp, BoolXorOp,
+          ObjectAnyRefCastOp, DomainAnyRefCastOp, UnknownValueOp, IntegerAndOp,
+          IntegerOrOp, IntegerNotOp, StringConcatOp, PropEqOp, ListLengthOp,
+          ListContainsOp, OptionCreateOp, OptionGetOrElseOp, BoolAndOp,
+          BoolOrOp, BoolXorOp,
           // Reference expressions
           RefSendOp, RefResolveOp, RefSubOp, RWProbeOp, RefCastOp,
           // Format String expressions
@@ -1701,6 +1769,10 @@ void Emitter::emitExpression(OpenSubindexOp op) {
   ps << "[";
   ps.addAsString(op.getIndex());
   ps << "]";
+}
+
+void Emitter::emitExpression(ObjectAnyRefCastOp op) {
+  emitExpression(op.getInput());
 }
 
 void Emitter::emitExpression(DomainAnyRefCastOp op) {
@@ -1818,6 +1890,12 @@ void Emitter::emitExpression(ListCreateOp op) {
   if (failed(requireVersion(FIRVersion(4, 0, 0), op, "Lists")))
     return;
   return emitLiteralExpression(op.getType(), op.getElements());
+}
+
+void Emitter::emitExpression(OptionCreateOp op) {
+  if (failed(requireVersion(nextFIRVersion, op, "Options")))
+    return;
+  emitLiteralExpression(op.getType(), op->getOperands());
 }
 
 void Emitter::emitExpression(UnresolvedPathOp op) {
@@ -2002,6 +2080,10 @@ void Emitter::emitType(Type type, bool includeConst) {
         ps << BreakToken(0, -2) << ">";
         ps.end();
       })
+      .Case<ClassType>([&](ClassType type) {
+        ps << "Inst<" << PPExtString(legalize(type.getNameAttr().getAttr()))
+           << ">";
+      })
       .Case<AnyRefType>([&](AnyRefType type) { ps << "AnyRef"; })
       .Case<StringType>([&](StringType type) { ps << "String"; })
       .Case<FIntegerType>([&](FIntegerType type) { ps << "Integer"; })
@@ -2010,6 +2092,11 @@ void Emitter::emitType(Type type, bool includeConst) {
       .Case<PathType>([&](PathType type) { ps << "Path"; })
       .Case<ListType>([&](ListType type) {
         ps << "List<";
+        emitType(type.getElementType());
+        ps << ">";
+      })
+      .Case<OptionType>([&](OptionType type) {
+        ps << "Option<";
         emitType(type.getElementType());
         ps << ">";
       })

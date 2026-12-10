@@ -439,7 +439,6 @@ static bool getDeclName(Value value, SmallString<32> &string) {
 }
 
 static bool getFieldName(const FieldRef &fieldRef, SmallString<32> &string) {
-  SmallString<64> name;
   auto value = fieldRef.getValue();
   if (!getDeclName(value, string))
     return false;

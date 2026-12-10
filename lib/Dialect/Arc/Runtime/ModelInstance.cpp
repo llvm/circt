@@ -12,6 +12,7 @@
 
 #include "circt/Dialect/Arc/Runtime/ModelInstance.h"
 
+#include "circt/Dialect/Arc/Runtime/Internal.h"
 #include "circt/Dialect/Arc/Runtime/TraceTaps.h"
 #include "circt/Dialect/Arc/Runtime/VCDTraceEncoder.h"
 #ifdef CIRCT_LIBFST_ENABLED
@@ -98,7 +99,7 @@ ModelInstance::~ModelInstance() {
               << " step(s)" << std::endl;
   }
   assert(state->impl == static_cast<void *>(this) && "Inconsistent ArcState");
-  if (traceEncoder)
+  if (traceEncoder && phase != Phase::Finalized)
     traceEncoder->finish(state);
 }
 
@@ -121,22 +122,54 @@ ModelInstance::getTraceFilePath(const std::string &suffix) {
   return workDir / std::filesystem::path(saneName);
 }
 
-void ModelInstance::onEval(ArcState *mutableState) {
-  assert(mutableState == state);
-  ++stepCounter;
+void ModelInstance::initialize() {
+  if (phase != Phase::Allocated)
+    return;
+  phase = Phase::Initialized;
+  if (auto fn = modelInfo->initialFn)
+    fn(state->modelState);
   if (traceEncoder)
-    traceEncoder->step(state);
-}
-
-void ModelInstance::onInitialized(ArcState *mutableState) {
-  assert(mutableState == state);
-  if (traceEncoder)
-    traceEncoder->run(mutableState);
+    traceEncoder->run(state);
 
   if (verbose) {
     std::cout << "[ArcRuntime] "
               << "Instance with ID " << instanceID << " initialized"
               << std::endl;
+  }
+}
+
+void ModelInstance::checkInitialized(const char *action) const {
+  if (phase == Phase::Allocated)
+    impl::fatalError(
+        (std::string("Instance ") + action + " before initialization").c_str());
+  if (phase == Phase::Finalized)
+    impl::fatalError(
+        (std::string("Instance ") + action + " after finalization").c_str());
+}
+
+void ModelInstance::eval() {
+  checkInitialized("evaluated");
+  ++stepCounter;
+  if (traceEncoder)
+    traceEncoder->step(state);
+  if (auto fn = modelInfo->evalFn)
+    fn(state->modelState);
+}
+
+void ModelInstance::finalize() {
+  if (phase == Phase::Allocated)
+    impl::fatalError("Instance finalized before initialization");
+  if (phase == Phase::Finalized)
+    return;
+  phase = Phase::Finalized;
+  if (auto fn = modelInfo->finalFn)
+    fn(state->modelState);
+  if (traceEncoder)
+    traceEncoder->finish(state);
+
+  if (verbose) {
+    std::cout << "[ArcRuntime] "
+              << "Instance with ID " << instanceID << " finalized" << std::endl;
   }
 }
 

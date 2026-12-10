@@ -332,6 +332,22 @@ hw.module @TimeOpsPassthrough(in %a : i64, out t : i64) {
   hw.output %3 : i64
 }
 
+// Context producing ops are not outlined into arcs.
+// CHECK-LABEL: arc.define @ContextStaysInModule_arc
+//  CHECK-NEXT:   comb.add
+//  CHECK-NEXT:   arc.output
+// CHECK-LABEL: hw.module @ContextStaysInModule
+//  CHECK-NEXT:   [[CTX:%.+]] = arc.inferred_context
+//  CHECK-NEXT:   [[TIME:%.+]] = arc.current_time [[CTX]]
+//  CHECK-NEXT:   [[RES:%.+]] = arc.call @ContextStaysInModule_arc([[TIME]])
+//  CHECK-NEXT:   hw.output [[RES]]
+hw.module @ContextStaysInModule(out t : i64) {
+  %0 = arc.inferred_context
+  %1 = arc.current_time %0
+  %2 = comb.add %1, %1 : i64
+  hw.output %2 : i64
+}
+
 // comb.and uses a non-pure operation coming from llhd.prb
 // CHECK-LABEL: arc.define @ProbeIsNonPure_arc
 //   CHECK:   comb.and
@@ -359,4 +375,92 @@ hw.module @ResetFromRegister(in %clock: !seq.clock, in %in: i1, in %rst: i1, out
   %rst_d = seq.compreg %rst, %clock : i1
   %data = seq.compreg %in, %clock reset %rst_d, %false : i1
   hw.output %data : i1
+}
+
+// A probe depends on the operands of an assign to the same signal: the logic
+// computing the assigned value ends up in a separate arc from the logic using
+// the probed value, and the probe stays between the two.
+// CHECK-LABEL: hw.module @ProbeDependsOnAssign
+hw.module @ProbeDependsOnAssign(in %a : i8, in %b : i8, out z : i8) {
+  // CHECK:      llhd.assign %s, [[SUM:%.+]] : i8
+  // CHECK-NEXT: [[P:%.+]] = llhd.prb %s
+  // CHECK-NEXT: [[SUM]] = arc.call @ProbeDependsOnAssign_arc(%a, %b)
+  // CHECK-NEXT: [[N:%.+]] = arc.call @ProbeDependsOnAssign_arc_0([[P]], %a)
+  // CHECK-NEXT: hw.output [[N]]
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %sum = comb.add %a, %b : i8
+  llhd.assign %s, %sum : i8
+  %p = llhd.prb %s : i8
+  %n = comb.xor %p, %a : i8
+  hw.output %n : i8
+}
+
+// A conditional assign makes the probe additionally depend on the enable.
+// CHECK-LABEL: hw.module @ProbeDependsOnAssignEnable
+hw.module @ProbeDependsOnAssignEnable(in %a : i8, in %x : i1, in %y : i1, out z : i8) {
+  // CHECK:      llhd.assign %s, %a if [[EN:%.+]] : i8
+  // CHECK-NEXT: [[P:%.+]] = llhd.prb %s
+  // CHECK-NEXT: [[EN]] = arc.call @ProbeDependsOnAssignEnable_arc(%x, %y)
+  // CHECK-NEXT: [[N:%.+]] = arc.call @ProbeDependsOnAssignEnable_arc_0([[P]], %a)
+  // CHECK-NEXT: hw.output [[N]]
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %en = comb.and %x, %y : i1
+  llhd.assign %s, %a if %en : i8
+  %p = llhd.prb %s : i8
+  %n = comb.xor %p, %a : i8
+  hw.output %n : i8
+}
+
+// Multiple probes and multiple assigns: logic using either probe is kept apart
+// from the logic feeding either assign (three distinct arcs, none of which mix
+// the two), and the logic of both probes may be merged into the same
+// downstream arc.
+// CHECK-LABEL: hw.module @ProbesDependOnAllAssigns
+hw.module @ProbesDependOnAllAssigns(in %a : i8, in %b : i8, out z : i8, out w : i8) {
+  // CHECK:      [[C0:%.+]] = hw.constant 0 : i8
+  // CHECK-DAG:  [[P0:%.+]] = llhd.prb %s
+  // CHECK-DAG:  [[P1:%.+]] = llhd.prb %s
+  // CHECK-DAG:  llhd.assign %s, [[V0:%.+]] : i8
+  // CHECK-DAG:  llhd.assign %s, [[V1:%.+]] : i8
+  // CHECK-DAG:  [[V1]] = arc.call @ProbesDependOnAllAssigns_arc([[C0]], %b)
+  // CHECK-DAG:  [[V0]] = arc.call @ProbesDependOnAllAssigns_arc_0(%a, [[C0]])
+  // CHECK-DAG:  [[R:%.+]]:2 = arc.call @ProbesDependOnAllAssigns_arc_1([[P1]], %b, [[P0]], %a)
+  // CHECK:      hw.output [[R]]#1, [[R]]#0
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %p0 = llhd.prb %s : i8
+  %v0 = comb.xor %a, %c0 : i8
+  llhd.assign %s, %v0 : i8
+  %v1 = comb.sub %c0, %b : i8
+  llhd.assign %s, %v1 : i8
+  %p1 = llhd.prb %s : i8
+  %r0 = comb.xor %p0, %a : i8
+  %r1 = comb.xor %p1, %b : i8
+  hw.output %r0, %r1 : i8, i8
+}
+
+// An assign hidden inside a region op (which gets outlined into an
+// `arc.execute`) is an unknown user of the signal and also acts as a
+// dependency of the probe.
+// CHECK-LABEL: hw.module @ProbeDependsOnUnknownUser
+hw.module @ProbeDependsOnUnknownUser(in %a : i8, in %b : i8, out z : i8) {
+  // CHECK:      arc.execute (%s, [[SUM:%.+]] : !llhd.ref<i8>, i8) {
+  // CHECK:        llhd.assign %{{.+}}, %{{.+}} : i8
+  // CHECK:      }
+  // CHECK-NEXT: [[P:%.+]] = llhd.prb %s
+  // CHECK-NEXT: [[SUM]] = arc.call @ProbeDependsOnUnknownUser_arc(%a, %b)
+  // CHECK-NEXT: [[N:%.+]] = arc.call @ProbeDependsOnUnknownUser_arc_0([[P]], %a)
+  // CHECK-NEXT: hw.output [[N]]
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %sum = comb.add %a, %b : i8
+  llhd.combinational {
+    llhd.assign %s, %sum : i8
+    llhd.yield
+  }
+  %p = llhd.prb %s : i8
+  %n = comb.xor %p, %a : i8
+  hw.output %n : i8
 }
