@@ -8,7 +8,7 @@
 //
 // This file implements 'domaintool', which is used for generating domain
 // information from "final" MLIR compiled with `firtool` (and possibly other
-// tools).
+// tools). The selected module exposes the output domains to process.
 //
 //===----------------------------------------------------------------------===//
 
@@ -21,7 +21,7 @@
 #include "mlir/Parser/Parser.h"
 #include "mlir/Support/FileUtilities.h"
 #include "mlir/Support/ToolUtilities.h"
-#include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/PrettyStackTrace.h"
 #include "llvm/Support/SourceMgr.h"
@@ -47,22 +47,11 @@ cl::opt<std::string> outputFilename{
 cl::OptionCategory cat{"domaintool options"};
 cl::opt<std::string> inputFilename{cl::Positional, cl::desc("<input file>"),
                                    cl::init("-")};
-cl::list<std::string> domains{
-    "domain",
-    cl::desc("a domain name to instantiate and arguments to instantiate it, "
-             "e.g., '--domain ClockDomain,clockA,42'"),
-    cl::Prefix, cl::cat(cat)};
-cl::list<std::string> assign{
-    "assign",
-    cl::desc(
-        "connect one of the previously declared domains to a port by its "
-        "numeric id, e.g., to attach the second domain to the first domain and "
-        "the first domain to the second domain use '--assign 1 --assign 0'.  "
-        "Any unassigned parameters will automatically be set to unknown."),
-    cl::Prefix, cl::cat(cat)};
 cl::opt<std::string> moduleName{
     "module", cl::Required,
-    cl::desc("the module to process (not the class name)"), cl::cat(cat)};
+    cl::desc("the module whose output domains to process; it must have no "
+             "property or domain inputs"),
+    cl::cat(cat)};
 cl::opt<bool> verifyDiagnostics{
     "verify-diagnostics",
     cl::desc("Check that emitted diagnostics match expected-* lines on the "
@@ -73,69 +62,6 @@ cl::opt<bool> splitInputFile("split-input-file",
                                       "process each chunk independently"),
                              cl::init(false), cl::Hidden, cl::cat(cat));
 } // namespace options
-
-/// A representation of a command-line provided domain, parsed into a name and
-/// arguments.  This can then be used to instantiate the actual domain, assuming
-/// no problems are found.
-///
-/// The format for a domain is very simple:
-///
-///     parameter := integer | string
-///     domain := name { `,` parameter }
-///
-/// By example, the following would create a `ClockDomain` domain with
-/// parameters "Foo" and 42:
-///
-///     ClockDomain,Foo,42
-///
-/// TODO: Improve this format to be something less brittle.
-class Domain {
-
-public:
-  /// Construct a domain and parse its arguments into internal datastructures.
-  Domain(MLIRContext &context, StringRef str) {
-    om::evaluator::BasePathValue emptyPath(&context);
-    parameters.push_back(
-        std::make_shared<om::evaluator::BasePathValue>(emptyPath));
-
-    SmallVector<StringRef> parts;
-    str.split(parts, ",");
-    for (auto part : parts) {
-      // The first part is the class name.
-      if (!name) {
-        name = StringAttr::get(&context, part);
-        continue;
-      }
-
-      // All subsequent parts are parameters.  Test each of them to see what
-      // type they are and add them to the args.
-      int64_t intParam;
-      if (!part.getAsInteger(10, intParam)) {
-        parameters.push_back(
-            om::evaluator::AttributeValue::get(om::IntegerAttr::get(
-                &context, mlir::IntegerAttr::get(IntegerType::get(&context, 64),
-                                                 intParam))));
-        continue;
-      }
-
-      parameters.push_back(om::evaluator::AttributeValue::get(
-          StringAttr::get(part, om::StringType::get(&context))));
-    }
-  }
-
-  /// Instantiate a domain based on the arguments provided or fail.
-  FailureOr<om::evaluator::EvaluatorValuePtr>
-  instantiate(om::Evaluator &evaluator) {
-    return evaluator.instantiate(name, parameters);
-  }
-
-private:
-  /// The name of the domain.
-  StringAttr name;
-
-  /// Parameters used to construct the domain.
-  SmallVector<om::evaluator::EvaluatorValuePtr> parameters;
-};
 
 class DomainTool {
 
@@ -161,9 +87,6 @@ private:
   /// An MLIR context used when creating operations.
   MLIRContext &context;
 
-  /// The command-line provided domains.
-  SmallVector<Domain> domains;
-
   /// An output file (or directory) where outputs will be written.
   std::optional<std::unique_ptr<ToolOutputFile>> outputFile;
 };
@@ -175,128 +98,36 @@ LogicalResult DomainTool::processSourceMgr(llvm::SourceMgr &sourceMgr) {
 
   auto evaluator = om::Evaluator(moduleOp.get());
 
-  // Instantiate all the command-line provided domains and put these in
-  // `domainObjects`.
-  SmallVector<om::evaluator::EvaluatorValuePtr> domainObjects;
-  for (auto &domain : domains) {
-    auto maybeDomain = domain.instantiate(evaluator);
-    if (failed(maybeDomain))
-      return failure();
-    domainObjects.push_back(*maybeDomain);
-  }
-
-  // The class is the command-line module name with `_Class` appeneded.
+  // The class is the command-line module name with `_Class` appended.
   //
   // TODO: This is brittle and relies on the lowering of FIRRTL classes to
   // objects.  Is there a better "ABI" here?
   auto className =
       StringAttr::get(&context, Twine(options::moduleName) + "_Class");
 
-  // Look up the class to get formal parameter types for creating unknown values
   auto classOp = evaluator.getSymbolTable().lookup<om::ClassLike>(className);
   if (!classOp) {
     llvm::errs() << "unable to find class '" << className.getValue() << "'\n";
     return failure();
   }
 
-  // Parse the -assign options to build a list of domain indices for each
-  // domain type.
-  llvm::MapVector<om::ClassType, SmallVector<size_t>> assignmentsByType;
-  for (auto &value : options::assign) {
-    size_t domainIndex;
-    if (!to_integer(value, domainIndex)) {
-      llvm::errs() << "illegal assignment value '" << value
-                   << "', must be a number\n";
-      return failure();
-    }
+  auto paramTypes = classOp.getBodyBlock()->getArgumentTypes();
+  if (paramTypes.size() != 1 ||
+      !isa<om::FrozenBasePathType>(paramTypes.front()))
+    return classOp.emitError("expected only a basepath argument; select a "
+                             "module with no property or domain inputs");
 
-    if (domainIndex >= domainObjects.size()) {
-      llvm::errs()
-          << "unable to assign domain '" << domainIndex
-          << "' because it is larger than the number of domains provided, '"
-          << domainObjects.size() << "'\n";
-      return failure();
-    }
-
-    auto *objValue =
-        cast<om::evaluator::ObjectValue>(domainObjects[domainIndex].get());
-    om::ClassType domainType = objValue->getObjectType();
-    assignmentsByType[domainType].push_back(domainIndex);
-  }
-
-  // Build a map from domain type to the number of parameters of that type
-  // that we need to assign. This is used to validate that the user has
-  // provided enough domain assignments.
-  llvm::MapVector<om::ClassType, size_t> paramCountByType;
-  ArrayRef<BlockArgument> formalParams = classOp.getBodyBlock()->getArguments();
-  for (size_t i = 1; i < formalParams.size(); ++i)
-    if (auto classType = dyn_cast<om::ClassType>(formalParams[i].getType()))
-      ++paramCountByType[classType];
-
-  // Validate that for each domain type, the number of assignments matches
-  // the number of parameters of that type.
-  for (auto &[domainType, numParams] : paramCountByType) {
-    size_t numAssignments = 0;
-    auto *it = assignmentsByType.find(domainType);
-    if (it != assignmentsByType.end())
-      numAssignments = it->second.size();
-
-    if (numAssignments != numParams) {
-      llvm::errs() << "error: class has " << numParams
-                   << " parameter(s) of type '"
-                   << domainType.getClassName().getValue() << "' but assigned "
-                   << numAssignments << "\n";
-      return failure();
-    }
-  }
-
-  // Build the parameter list by iterating through formal parameters and
-  // assigning domains by type or unknown values.
-  SmallVector<om::evaluator::EvaluatorValuePtr> parameters;
-  om::evaluator::BasePathValue emptyPath(&context);
-  parameters.push_back(
-      std::make_shared<om::evaluator::BasePathValue>(emptyPath));
-
-  // Track the next assignment index for each domain type
-  auto unknownLoc = UnknownLoc::get(&context);
-  llvm::DenseMap<om::ClassType, size_t> nextAssignmentIndex;
-  for (size_t i = 1; i < formalParams.size(); ++i) {
-    Type paramType = formalParams[i].getType();
-
-    // Check if this parameter is a domain type (ClassType)
-    if (auto classType = dyn_cast<om::ClassType>(paramType)) {
-      // Check if we have assignments for this domain type
-      auto *it = assignmentsByType.find(classType);
-      if (it != assignmentsByType.end()) {
-        // Get the next assignment for this domain type.
-        size_t &nextIdx = nextAssignmentIndex[classType];
-        size_t domainIndex = it->second[nextIdx++];
-        parameters.push_back(domainObjects[domainIndex]);
-        continue;
-      }
-    }
-
-    // For non-domain types or unassigned domain types, create an unknown value
-    auto unknownValue =
-        om::evaluator::AttributeValue::get(paramType, LocationAttr(unknownLoc));
-    unknownValue->markUnknown();
-    parameters.push_back(unknownValue);
-  }
-
-  // Instantiate the class with the provided parameters.
-  auto evaluatorValue = evaluator.instantiate(className, parameters);
+  auto evaluatorValue = evaluator.instantiate(
+      className, {std::make_shared<om::evaluator::BasePathValue>(&context)});
   if (failed(evaluatorValue))
     return failure();
 
-  // Read the ouptut domain ports off the object.  This has a very specific
+  // Read the output domain ports off the object.  This has a very specific
   // format where we are expecting to find output objects that have the
   // following fields:
   //
   //   - "domainInfo_out": a domain object
   //   - "associations_out": all the ports associated with the domain object
-  //
-  // The domain object we get back may be a parameter that we passed in or it
-  // may have been created internal to the circuit.
   //
   // The end result of this loop is that the `byType` map is created.  This
   // organizes the resulting objects into a map of:
@@ -416,10 +247,6 @@ DomainTool::processBuffer(std::unique_ptr<llvm::MemoryBuffer> buffer) {
 }
 
 LogicalResult DomainTool::execute() {
-  // Finish parsing options into objects.
-  for (auto const &domainStr : options::domains)
-    domains.push_back(Domain(context, domainStr));
-
   std::string errorMessage;
   auto buffer = openInputFile(options::inputFilename, &errorMessage);
   if (!buffer) {
@@ -461,9 +288,6 @@ int main(int argc, char **argv) {
   DialectRegistry registry;
   registerAllDialects(registry);
   MLIRContext context(registry);
-  // Load the OM dialect explicitly since we use OM types/attributes before
-  // parsing any MLIR.
-  context.loadDialect<om::OMDialect>();
 
   exit(failed(DomainTool(context).execute()));
 }

@@ -1,4 +1,4 @@
-// RUN: domaintool --split-input-file --verify-diagnostics --module Foo --domain ClockDomain,A,10 --assign 0 %s
+// RUN: domaintool --split-input-file --verify-diagnostics --module Foo %s
 
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'source_out'}}
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'relationship_out'}}
@@ -25,11 +25,17 @@ om.class @ClockDomain_out(
 }
 
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>
+  %basepath: !om.frozenbasepath
 )  -> (
   A_out: !om.class.type<@ClockDomain_out>
 ) {
+  %name = om.constant "A" : !om.string
+  %period = om.constant #om.integer<10 : si64> : !om.integer
+  %A = om.object @ClockDomain(%basepath, %name, %period) : (
+    !om.frozenbasepath,
+    !om.string,
+    !om.integer
+  ) -> !om.class.type<@ClockDomain>
   %0 = om.object @ClockDomain_out(%basepath, %A, %2) : (
     !om.frozenbasepath,
     !om.class.type<@ClockDomain>,
@@ -67,11 +73,17 @@ om.class @ClockDomain_out(
 }
 
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>
+  %basepath: !om.frozenbasepath
 )  -> (
   A_out: !om.class.type<@ClockDomain_out>
 ) {
+  %name = om.constant "A" : !om.string
+  %period = om.constant #om.integer<10 : si64> : !om.integer
+  %A = om.object @ClockDomain(%basepath, %name, %period) : (
+    !om.frozenbasepath,
+    !om.string,
+    !om.integer
+  ) -> !om.class.type<@ClockDomain>
   %0 = om.object @ClockDomain_out(%basepath, %A, %2) : (
     !om.frozenbasepath,
     !om.class.type<@ClockDomain>,
@@ -111,8 +123,7 @@ om.class @ClockDomain_out(
 
 // The output domain is unknown, such as with an anonymous domain.
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>
+  %basepath: !om.frozenbasepath
 )  -> (
   B_out: !om.class.type<@ClockDomain_out>
 ) {
@@ -156,12 +167,11 @@ om.class @ClockDomain_out(
 
 // The output domain is created from an unknown input.
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>,
-  %name: !om.string
+  %basepath: !om.frozenbasepath
 )  -> (
   B_out: !om.class.type<@ClockDomain_out>
 ) {
+  %name = om.unknown : !om.string
   %0 = om.constant #om.integer<10 : si64> : !om.integer
   %1 = om.object @ClockDomain(%basepath, %name, %0) : (
     !om.frozenbasepath,
@@ -205,11 +215,17 @@ om.class @ClockDomain_out(
 }
 
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>
+  %basepath: !om.frozenbasepath
 )  -> (
   A_out: !om.class.type<@ClockDomain_out>
 ) {
+  %name = om.constant "A" : !om.string
+  %period = om.constant #om.integer<10 : si64> : !om.integer
+  %A = om.object @ClockDomain(%basepath, %name, %period) : (
+    !om.frozenbasepath,
+    !om.string,
+    !om.integer
+  ) -> !om.class.type<@ClockDomain>
   %0 = om.object @ClockDomain_out(%basepath, %A, %2) : (
     !om.frozenbasepath,
     !om.class.type<@ClockDomain>,

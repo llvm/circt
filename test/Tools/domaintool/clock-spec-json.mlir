@@ -1,8 +1,7 @@
-// RUN: domaintool --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,B,synchronous --assign 0 --assign 1 %s | FileCheck %s --check-prefixes=CHECK,DEFAULT
-// RUN: domaintool --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,B,synchronous --assign 0 --assign 1 --sifive-clock-domain-async=A %s | FileCheck %s --check-prefixes=CHECK,ASYNC
-// RUN: domaintool --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,B,synchronous --assign 0 --assign 1 --sifive-clock-domain-static=A %s | FileCheck %s --check-prefixes=CHECK,STATIC
-// RUN: domaintool --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,A,synchronous --assign 0 --assign 1 %s | FileCheck %s --check-prefixes=CHECK,SYNC
-// RUN: domaintool --module Foo --domain ClockDomain,A,A,synchronous --domain ClockDomain,B,A,rational --assign 0 --assign 1 %s | FileCheck %s --check-prefixes=CHECK,RATIONAL
+// RUN: domaintool --module Foo %s | FileCheck %s --check-prefixes=CHECK,DEFAULT
+// RUN: domaintool --module Foo --sifive-clock-domain-async=A %s | FileCheck %s --check-prefixes=CHECK,ASYNC
+// RUN: domaintool --module Foo --sifive-clock-domain-static=A %s | FileCheck %s --check-prefixes=CHECK,STATIC
+// RUN: domaintool --module Rational %s | FileCheck %s --check-prefixes=CHECK,RATIONAL
 
 om.class @ClockDomain(
   %basepath: !om.frozenbasepath,
@@ -29,15 +28,28 @@ om.class @ClockDomain_out(
 }
 
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>,
-  %base_address: !om.integer,
-  %B: !om.class.type<@ClockDomain>
+  %basepath: !om.frozenbasepath
 )  -> (
   A_out: !om.class.type<@ClockDomain_out>,
   effective_address: !om.integer,
   B_out: !om.class.type<@ClockDomain_out>
 ) {
+  %nameA = om.constant "A" : !om.string
+  %nameB = om.constant "B" : !om.string
+  %synchronous = om.constant "synchronous" : !om.string
+  %A = om.object @ClockDomain(%basepath, %nameA, %nameA, %synchronous) : (
+    !om.frozenbasepath,
+    !om.string,
+    !om.string,
+    !om.string
+  ) -> !om.class.type<@ClockDomain>
+  %B = om.object @ClockDomain(%basepath, %nameB, %nameB, %synchronous) : (
+    !om.frozenbasepath,
+    !om.string,
+    !om.string,
+    !om.string
+  ) -> !om.class.type<@ClockDomain>
+  %base_address = om.unknown : !om.integer
   %0 = om.object @ClockDomain_out(%basepath, %A, %3) : (
     !om.frozenbasepath,
     !om.class.type<@ClockDomain>,
@@ -55,6 +67,44 @@ om.class @Foo_Class(
   ) -> !om.class.type<@ClockDomain_out>
   %7 = om.list_create %1, %2 : !om.frozenpath
   om.class.fields %0, %5, %6 : !om.class.type<@ClockDomain_out>, !om.integer, !om.class.type<@ClockDomain_out>
+}
+
+om.class @Rational_Class(
+  %basepath: !om.frozenbasepath
+)  -> (
+  A_out: !om.class.type<@ClockDomain_out>,
+  B_out: !om.class.type<@ClockDomain_out>
+) {
+  %nameA = om.constant "A" : !om.string
+  %nameB = om.constant "B" : !om.string
+  %synchronous = om.constant "synchronous" : !om.string
+  %rational = om.constant "rational" : !om.string
+  %A = om.object @ClockDomain(%basepath, %nameA, %nameA, %synchronous) : (
+    !om.frozenbasepath,
+    !om.string,
+    !om.string,
+    !om.string
+  ) -> !om.class.type<@ClockDomain>
+  %B = om.object @ClockDomain(%basepath, %nameB, %nameA, %rational) : (
+    !om.frozenbasepath,
+    !om.string,
+    !om.string,
+    !om.string
+  ) -> !om.class.type<@ClockDomain>
+  %0 = om.object @ClockDomain_out(%basepath, %A, %3) : (
+    !om.frozenbasepath,
+    !om.class.type<@ClockDomain>,
+    !om.list<!om.frozenpath>
+  ) -> !om.class.type<@ClockDomain_out>
+  %1 = om.frozenpath_create reference %basepath "Rational>a"
+  %2 = om.frozenpath_create reference %basepath "Rational>b"
+  %3 = om.list_create %1, %2 : !om.frozenpath
+  %4 = om.object @ClockDomain_out(%basepath, %B, %3) : (
+    !om.frozenbasepath,
+    !om.class.type<@ClockDomain>,
+    !om.list<!om.frozenpath>
+  ) -> !om.class.type<@ClockDomain_out>
+  om.class.fields %0, %4 : !om.class.type<@ClockDomain_out>, !om.class.type<@ClockDomain_out>
 }
 
 // CHECK:        {
@@ -85,23 +135,6 @@ om.class @Foo_Class(
 // STATIC-NEXT:        "clock_relationships": []
 // STATIC-NEXT:      }
 // STATIC-NEXT:    ],
-// SYNC-NEXT:      "clocks": [
-// SYNC-NEXT:        {
-// SYNC-NEXT:          "name_pattern": "A",
-// SYNC-NEXT:          "define_period": "A_PERIOD",
-// SYNC-NEXT:          "clock_relationships": []
-// SYNC-NEXT:        },
-// SYNC-NEXT:        {
-// SYNC-NEXT:          "name_pattern": "B",
-// SYNC-NEXT:          "define_period": "B_PERIOD",
-// SYNC-NEXT:          "clock_relationships": [
-// SYNC-NEXT:            {
-// SYNC-NEXT:              "name_pattern": "A",
-// SYNC-NEXT:              "relationship": "sync"
-// SYNC-NEXT:            }
-// SYNC-NEXT:          ]
-// SYNC-NEXT:        }
-// SYNC-NEXT:      ],
 // RATIONAL-NEXT:  "clocks": [
 // RATIONAL-NEXT:    {
 // RATIONAL-NEXT:      "name_pattern": "A",
@@ -126,7 +159,6 @@ om.class @Foo_Class(
 // STATIC-NEXT:      "a",
 // STATIC-NEXT:      "b"
 // STATIC-NEXT:    ],
-// SYNC-NEXT:      "static_ports": [],
 // RATIONAL-NEXT:  "static_ports": [],
 //
 // DEFAULT-NEXT:   "asynchronous_ports": [],
@@ -135,7 +167,6 @@ om.class @Foo_Class(
 // ASYNC-NEXT:       "b"
 // ASYNC-NEXT:     ],
 // STATIC-NEXT:    "asynchronous_ports": [],
-// SYNC-NEXT:      "asynchronous_ports": [],
 // RATIONAL-NEXT:  "asynchronous_ports": [],
 //
 // DEFAULT-NEXT:   "synchronous_ports": [
@@ -176,24 +207,6 @@ om.class @Foo_Class(
 // STATIC-NEXT:        "comment": null
 // STATIC-NEXT:      }
 // STATIC-NEXT:    ]
-// SYNC-NEXT:      "synchronous_ports": [
-// SYNC-NEXT:        {
-// SYNC-NEXT:          "name_pattern": "A",
-// SYNC-NEXT:          "port_patterns": [
-// SYNC-NEXT:            "a",
-// SYNC-NEXT:            "b"
-// SYNC-NEXT:          ],
-// SYNC-NEXT:          "comment": null
-// SYNC-NEXT:        },
-// SYNC-NEXT:        {
-// SYNC-NEXT:          "name_pattern": "B",
-// SYNC-NEXT:          "port_patterns": [
-// SYNC-NEXT:            "a",
-// SYNC-NEXT:            "b"
-// SYNC-NEXT:          ],
-// SYNC-NEXT:          "comment": null
-// SYNC-NEXT:        }
-// SYNC-NEXT:      ]
 // RATIONAL-NEXT:  "synchronous_ports": [
 // RATIONAL-NEXT:    {
 // RATIONAL-NEXT:      "name_pattern": "A",
