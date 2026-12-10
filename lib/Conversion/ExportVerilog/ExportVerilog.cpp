@@ -1404,7 +1404,7 @@ StringAttr ExportVerilog::inferStructuralNameForTemporary(Value expr) {
   if (auto blockArg = dyn_cast<BlockArgument>(expr)) {
     auto moduleOp =
         cast<HWEmittableModuleLike>(blockArg.getOwner()->getParentOp());
-    StringRef name = getPortVerilogName(moduleOp, blockArg.getArgNumber());
+    StringRef name = getInputPortVerilogName(moduleOp, blockArg.getArgNumber());
     result = StringAttr::get(expr.getContext(), name);
 
   } else if (auto *op = expr.getDefiningOp()) {

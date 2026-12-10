@@ -1613,3 +1613,17 @@ hw.module @ShrSSignednessPropagation(
   %ult = comb.icmp ult %s4, %s5 : i8
   hw.output %s1, %shl, %shru, %slt, %slt_of_shru, %ult : i8, i8, i8, i1, i1, i1
 }
+
+// An input after an output is named after its own port, not the port at its
+// argument number.
+// CHECK-LABEL: module InputAfterOutput(
+hw.module @InputAfterOutput(in %a: i1, out o: i1, in %b: i4, in %d: i1) {
+  // CHECK: wire _b_0 = b[0];
+  // CHECK-NEXT: always @(posedge _b_0)
+  %r = sv.reg : !hw.inout<i1>
+  %bit = comb.extract %b from 0 : (i4) -> i1
+  sv.always posedge %bit {
+    sv.passign %r, %d : i1
+  }
+  hw.output %a : i1
+}
