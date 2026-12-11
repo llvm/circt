@@ -92,25 +92,28 @@ StringAttr FieldNameResolver::getRenamedFieldName(StringAttr fieldName) {
   return newFieldNameAttr;
 }
 
-std::string FieldNameResolver::getEnumFieldName(hw::EnumFieldAttr attr,
-                                                Operation *currentPackage) {
-  if (auto field = globalNames.getPackageEnumField(attr)) {
-    auto [package, name] = *field;
-    if (package != currentPackage)
-      return (getSymOpName(package) + "::" + name.getValue()).str();
-    return name.getValue().str();
-  }
+Operation *FieldNameResolver::getEnumFieldPackage(hw::EnumFieldAttr attr,
+                                                  Operation *currentPackage) {
+  if (auto field = globalNames.getPackageEnumField(attr))
+    if (field->first != currentPackage)
+      return field->first;
+  return nullptr;
+}
+
+std::string FieldNameResolver::getEnumFieldName(hw::EnumFieldAttr attr) {
+  if (auto field = globalNames.getPackageEnumField(attr))
+    return field->second.getValue().str();
 
   auto aliasType = dyn_cast<hw::TypeAliasType>(attr.getType().getValue());
   if (!aliasType)
     return attr.getField().getValue().str();
 
-  auto fieldStr = attr.getField().getValue().str();
+  auto fieldStr = attr.getField().getValue();
   if (auto prefix = globalNames.getEnumPrefix(aliasType))
     return (prefix.getValue() + "_" + fieldStr).str();
 
   // No prefix registered, just use the bare field name.
-  return fieldStr;
+  return fieldStr.str();
 }
 
 //===----------------------------------------------------------------------===//
