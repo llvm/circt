@@ -678,32 +678,25 @@ LogicalResult TruthTableOp::verify() {
 
 std::optional<hw::StructuralName>
 AddOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
-  return hw::inferStructuralNameFromOperands("add", getInputs(),
-                                             /*commutative=*/true,
-                                             getOperandName,
+  return hw::inferStructuralNameFromOperands("add", getInputs(), getOperandName,
                                              /*variadic=*/true);
 }
 
 std::optional<hw::StructuralName>
 SubOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
   return hw::inferStructuralNameFromOperands("sub", getOperands(),
-                                             /*commutative=*/false,
                                              getOperandName);
 }
 
 std::optional<hw::StructuralName>
 AndOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
-  return hw::inferStructuralNameFromOperands("and", getInputs(),
-                                             /*commutative=*/true,
-                                             getOperandName,
+  return hw::inferStructuralNameFromOperands("and", getInputs(), getOperandName,
                                              /*variadic=*/true);
 }
 
 std::optional<hw::StructuralName>
 OrOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
-  return hw::inferStructuralNameFromOperands("or", getInputs(),
-                                             /*commutative=*/true,
-                                             getOperandName,
+  return hw::inferStructuralNameFromOperands("or", getInputs(), getOperandName,
                                              /*variadic=*/true);
 }
 
@@ -712,11 +705,8 @@ std::optional<hw::StructuralName>
 XorOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
   if (isBinaryNot())
     return hw::inferStructuralNameFromOperands("not", getInputs()[0],
-                                               /*commutative=*/false,
                                                getOperandName);
-  return hw::inferStructuralNameFromOperands("xor", getInputs(),
-                                             /*commutative=*/true,
-                                             getOperandName,
+  return hw::inferStructuralNameFromOperands("xor", getInputs(), getOperandName,
                                              /*variadic=*/true);
 }
 
@@ -750,29 +740,19 @@ static StringRef getStructuralNameMnemonic(ICmpPredicate predicate) {
 
 std::optional<hw::StructuralName>
 ICmpOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
-  auto predicate = getPredicate();
-  bool commutative =
-      predicate == ICmpPredicate::eq || predicate == ICmpPredicate::ne ||
-      predicate == ICmpPredicate::ceq || predicate == ICmpPredicate::cne ||
-      predicate == ICmpPredicate::weq || predicate == ICmpPredicate::wne;
   return hw::inferStructuralNameFromOperands(
-      getStructuralNameMnemonic(predicate), getOperands(), commutative,
-      getOperandName);
+      getStructuralNameMnemonic(getPredicate()), getOperands(), getOperandName);
 }
 
 /// Name a mux after its condition.
 std::optional<hw::StructuralName>
 MuxOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
-  return hw::inferStructuralNameFromOperands("mux", getCond(),
-                                             /*commutative=*/false,
-                                             getOperandName);
+  return hw::inferStructuralNameFromOperands("mux", getCond(), getOperandName);
 }
 
 std::optional<hw::StructuralName> ReplicateOp::inferStructuralName(
     function_ref<StringRef(Value)> getOperandName) {
-  return hw::inferStructuralNameFromOperands("rep", getInput(),
-                                             /*commutative=*/false,
-                                             getOperandName);
+  return hw::inferStructuralNameFromOperands("rep", getInput(), getOperandName);
 }
 
 /// Name a zero or sign extension "zext_<value>" or "sext_<value>" after the
@@ -785,21 +765,19 @@ ConcatOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
     Value value = inputs[1];
     if (auto cst = inputs[0].getDefiningOp<hw::ConstantOp>())
       if (cst.getValue().isZero())
-        return hw::inferStructuralNameFromOperands(
-            "zext", value, /*commutative=*/false, getOperandName);
+        return hw::inferStructuralNameFromOperands("zext", value,
+                                                   getOperandName);
     if (auto rep = inputs[0].getDefiningOp<ReplicateOp>())
       if (auto sign = rep.getInput().getDefiningOp<ExtractOp>())
         if (sign.getInput() == value && hw::getBitWidth(sign.getType()) == 1 &&
             static_cast<int64_t>(sign.getLowBit()) + 1 ==
                 hw::getBitWidth(value.getType()))
-          return hw::inferStructuralNameFromOperands(
-              "sext", value, /*commutative=*/false, getOperandName);
+          return hw::inferStructuralNameFromOperands("sext", value,
+                                                     getOperandName);
   }
   if (inputs.size() < 2)
     return std::nullopt;
-  return hw::inferStructuralNameFromOperands("cat", inputs,
-                                             /*commutative=*/false,
-                                             getOperandName,
+  return hw::inferStructuralNameFromOperands("cat", inputs, getOperandName,
                                              /*variadic=*/true);
 }
 

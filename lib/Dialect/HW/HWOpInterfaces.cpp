@@ -18,7 +18,6 @@
 #include "mlir/IR/BuiltinTypes.h"
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
-#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 
 using namespace circt;
@@ -179,7 +178,7 @@ raw_ostream &circt::hw::operator<<(raw_ostream &printer, PortInfo port) {
 }
 
 std::optional<hw::StructuralName> hw::inferStructuralNameFromOperands(
-    StringRef mnemonic, ValueRange operands, bool commutative,
+    StringRef mnemonic, ValueRange operands,
     function_ref<StringRef(Value)> getOperandName, bool variadic) {
   if (operands.empty() || operands.size() > 3)
     return std::nullopt;
@@ -190,14 +189,6 @@ std::optional<hw::StructuralName> hw::inferStructuralNameFromOperands(
       return std::nullopt;
     names.push_back(name);
   }
-  // Sort the operands of a commutative operation by name, constants last:
-  // "eq_x_2" for both x == 2 and 2 == x.
-  if (commutative)
-    llvm::sort(names, [](StringRef lhs, StringRef rhs) {
-      bool lhsIsConstant = llvm::isDigit(lhs.front());
-      bool rhsIsConstant = llvm::isDigit(rhs.front());
-      return std::tie(lhsIsConstant, lhs) < std::tie(rhsIsConstant, rhs);
-    });
   StructuralName result{mnemonic, mnemonic.str()};
   // The operand count after the mnemonic of a variadic operation makes the
   // name read unambiguously: "or3_a_b_c" is one or of three operands.
