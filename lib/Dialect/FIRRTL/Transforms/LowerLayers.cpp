@@ -406,6 +406,10 @@ LogicalResult LowerLayersPass::runOnModuleBody(FModuleOp moduleOp,
                                                InnerRefMap &innerRefMap) {
   hw::InnerSymbolNamespace ns(moduleOp);
 
+  // Outputs that gain a symbol from a bind-layer capture. Defer redirecting
+  // their readers until all bind layers have captured the original port.
+  SmallVector<BlockArgument> capturedOutputs;
+
   // Get or create a node op for a value captured by a layer block.
   auto getOrCreateNodeOp = [&](Value operand,
                                ImplicitLocOpBuilder &builder) -> NodeOp {
@@ -541,7 +545,12 @@ LogicalResult LowerLayersPass::runOnModuleBody(FModuleOp moduleOp,
           value = newValue;
         }
       } else {
-        auto portIdx = cast<BlockArgument>(value).getArgNumber();
+        auto port = cast<BlockArgument>(value);
+        auto portIdx = port.getArgNumber();
+        if (moduleOp.getPortDirection(portIdx) == Direction::Out && baseType &&
+            baseType.isPassive() && !baseType.containsAnalog() &&
+            !hasDontTouch(port))
+          capturedOutputs.push_back(port);
         innerRef = getInnerRefTo(
             cast<FModuleLike>(*moduleOp), portIdx,
             [&](auto) -> hw::InnerSymbolNamespace & { return ns; });
@@ -1139,7 +1148,25 @@ LogicalResult LowerLayersPass::runOnModuleBody(FModuleOp moduleOp,
 
     return WalkResult::advance();
   });
-  return success(!result.wasInterrupted());
+  if (result.wasInterrupted())
+    return failure();
+
+  // Leave the port with only one use (as a connect destination) so LowerToHW
+  // can keep the symbol on the port instead of moving it to a wire.
+  for (auto port : capturedOutputs) {
+    if (port.hasOneUse())
+      continue;
+    auto drive = getSingleConnectUserOf(port);
+    if (!drive)
+      continue;
+
+    auto builder = OpBuilder::atBlockBegin(port.getOwner());
+    auto wire = WireOp::create(builder, port.getLoc(), port.getType());
+    port.replaceAllUsesWith(wire.getResult());
+    builder.setInsertionPointAfter(drive);
+    MatchingConnectOp::create(builder, drive.getLoc(), port, wire.getResult());
+  }
+  return success();
 }
 
 void LowerLayersPass::preprocessLayers(CircuitNamespace &ns, OpBuilder &b,

@@ -121,3 +121,30 @@ circuit Foo:
 
     layerblock A:
       assert(clock, b.c, UInt<1>(1), "Test")
+
+; // -----
+
+; A bind-layer read should still target the output port when the design also
+; reads it.
+FIRRTL version 4.0.0
+circuit Foo:
+  layer A, bind:
+
+  ; CHECK-LABEL: module Foo_A();
+  ; CHECK:         assert(Foo.out) else $error("Test");
+  ; CHECK-LABEL: module Foo(
+  ; CHECK:         assign out = ~a;
+  ; CHECK-NEXT:    assign other = b & ~a;
+
+  public module Foo:
+    input clock : Clock
+    input a : UInt<1>
+    input b : UInt<1>
+    output out : UInt<1>
+    output other : UInt<1>
+
+    connect out, not(a)
+    connect other, and(b, out)
+
+    layerblock A:
+      assert(clock, out, UInt<1>(1), "Test")

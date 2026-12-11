@@ -140,6 +140,20 @@ firrtl.circuit "Test" {
     }
   }
 
+  // Readers of a port with an existing symbol must still see its value if it
+  // is forced through that symbol.
+  // CHECK-LABEL: firrtl.module @CaptureSymbolizedOutput(
+  // CHECK-SAME: out %out: !firrtl.uint<1> sym @out_sym
+  // CHECK-NEXT: firrtl.matchingconnect %out, %in : !firrtl.uint<1>
+  // CHECK-NEXT: firrtl.matchingconnect %other, %out : !firrtl.uint<1>
+  firrtl.module @CaptureSymbolizedOutput(in %in: !firrtl.uint<1>, out %out: !firrtl.uint<1> sym @out_sym, out %other: !firrtl.uint<1>) {
+    firrtl.matchingconnect %out, %in : !firrtl.uint<1>
+    firrtl.matchingconnect %other, %out : !firrtl.uint<1>
+    firrtl.layerblock @A {
+      %x = firrtl.node %out : !firrtl.uint<1>
+    }
+  }
+
   // CHECK:      hw.hierpath private @[[CaptureConnect_a_path:.+]] [@CaptureConnect::@[[CaptureConnect_a_sym:.+]]]
   // CHECK-NEXT: firrtl.module private @CaptureConnect_A()
   // CHECK-NEXT:   %[[a:.+]] = firrtl.xmr.deref @[[CaptureConnect_a_path]] : !firrtl.uint<1>
