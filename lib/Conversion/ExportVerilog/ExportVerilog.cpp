@@ -4612,7 +4612,7 @@ LogicalResult StmtEmitter::visitSV(InterfaceInstanceOp op) {
     ps << PPExtString(prefix);
   ps << PPExtString(verilogName)
      << PP::nbsp /* don't break, may be comment line */
-     << PPExtString(op.getName()) << "();";
+     << PPExtString(getSymOpName(op)) << "();";
 
   ps.addCallback({op, false});
   emitLocationInfoAndNewLine(ops);
