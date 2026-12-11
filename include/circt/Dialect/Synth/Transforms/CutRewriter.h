@@ -28,6 +28,8 @@
 #include "llvm/Support/Allocator.h"
 #include "llvm/Support/LogicalResult.h"
 #include "llvm/Support/raw_ostream.h"
+#include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -108,8 +110,6 @@ struct Signal {
 ///   - Index 0: Constant 0
 ///   - Index 1: Constant 1
 ///
-/// It uses 8 bytes for operation pointer + enum, 12 bytes for edges = 20
-/// bytes per gate.
 struct LogicNetworkGate {
   /// Kind of logic gate.
   enum Kind : uint8_t {
@@ -134,6 +134,12 @@ struct LogicNetworkGate {
   /// are used. For PrimaryInput/Constant and Choice, none are used. The
   /// inversion bit is encoded in each edge.
   Signal edges[3];
+
+  /// Number of uses by logic gates in this network.
+  unsigned logicFanoutCount = 0;
+
+  /// Number of uses outside the logic network.
+  unsigned externalUseCount = 0;
 
   LogicNetworkGate() : op(nullptr), kind(Constant), edges{} {}
   LogicNetworkGate(Operation *op, Kind kind,
@@ -181,10 +187,19 @@ struct LogicNetworkGate {
            k == Gamble3;
   }
 
-  /// Check if this should always be a cut input (PI or constant).
-  bool isAlwaysCutInput() const {
+  /// Check if this gate is a cut leaf (PI or constant).
+  bool isCutLeaf() const {
     Kind k = getKind();
     return k == PrimaryInput || k == Constant;
+  }
+
+  bool isPrimaryOutput() const { return externalUseCount != 0; }
+
+  unsigned getExternalUseCount() const { return externalUseCount; }
+
+  unsigned getTotalRefCount() const {
+    unsigned refCount = logicFanoutCount + externalUseCount;
+    return refCount == 0 ? 1 : refCount;
   }
 };
 
@@ -265,15 +280,23 @@ public:
   /// Get mutable reference to gate at index.
   LogicNetworkGate &getGate(uint32_t index) { return gates[index]; }
 
-  /// Get the fanout count of the node at the given index.
-  uint32_t getFanout(uint32_t index) const {
-    assert(index < fanouts.size() &&
-           "Index out of bounds in LogicNetwork::getFanout");
-    return fanouts[index];
-  }
-
   /// Get the total number of nodes in the network.
   size_t size() const { return gates.size(); }
+
+  /// Get the structural reference count used for initial area-flow estimates.
+  unsigned getTotalRefCount(uint32_t index) const {
+    return gates[index].getTotalRefCount();
+  }
+
+  /// Check if a node is observed outside the logic network.
+  bool isPrimaryOutput(uint32_t index) const {
+    return gates[index].isPrimaryOutput();
+  }
+
+  /// Get the number of uses outside the logic network.
+  unsigned getExternalUseCount(uint32_t index) const {
+    return gates[index].getExternalUseCount();
+  }
 
   /// Add a primary input to the network.
   uint32_t addPrimaryInput(Value value);
@@ -296,6 +319,9 @@ public:
   void clear();
 
 private:
+  void recordLogicUse(uint32_t index) { ++gates[index].logicFanoutCount; }
+  void recordExternalUse(uint32_t index) { ++gates[index].externalUseCount; }
+
   /// Map from MLIR Value to network index.
   llvm::DenseMap<Value, uint32_t> valueToIndex;
 
@@ -304,9 +330,6 @@ private:
 
   /// Vector of all gates in the network.
   llvm::SmallVector<LogicNetworkGate> gates;
-
-  /// Fanout count for each node in the network (kept in sync with `gates`).
-  llvm::SmallVector<uint32_t> fanouts = {0, 0};
 };
 
 /// Describes how a matched pattern's pins bind to a cut.
@@ -444,10 +467,10 @@ private:
   const CutRewritePattern *pattern = nullptr; ///< The matched library pattern
   SmallVector<DelayType, 1>
       arrivalTimes; ///< Arrival times of outputs from this pattern
-  /// Local area plus the fanout-weighted area flow of the cut inputs.
-  double areaFlow = 0.0;
-  /// Local costs, binding, and implementation selected by matching.
+  /// Saved match data we reuse during area-flow reselection.
   MatchResult match;
+  /// Area-flow estimate used by priority-cut ranking.
+  double areaFlow = 0.0;
 
 public:
   /// Default constructor creates an invalid matched pattern.
@@ -455,25 +478,29 @@ public:
 
   /// Constructor for a valid matched pattern.
   MatchedPattern(const CutRewritePattern *pattern,
-                 SmallVector<DelayType, 1> arrivalTimes, double areaFlow,
-                 MatchResult match)
+                 SmallVector<DelayType, 1> arrivalTimes, MatchResult match,
+                 double areaFlow = 0.0)
       : pattern(pattern), arrivalTimes(std::move(arrivalTimes)),
-        areaFlow(areaFlow), match(std::move(match)) {}
+        match(std::move(match)), areaFlow(areaFlow) {}
 
   /// Get the arrival time of signals through this pattern.
   DelayType getArrivalTime(unsigned outputIndex) const;
   ArrayRef<DelayType> getArrivalTimes() const;
+  DelayType getWorstOutputArrivalTime() const;
 
   /// Get the library pattern that was matched.
   const CutRewritePattern *getPattern() const;
 
-  /// Get the recursive area flow used to rank this cut.
+  /// Get the local area of the selected implementation.
   double getArea() const;
+
+  /// Get the area-flow estimate of this implementation.
+  double getAreaFlow() const { return areaFlow; }
 
   /// Get the per-input delays used when scoring this match.
   ArrayRef<DelayType> getDelays() const;
 
-  /// Get the complete match payload selected for rewriting.
+  /// Get the cached match payload used to rebuild this match.
   const MatchResult &getMatch() const { return match; }
 
   /// Get the stored pattern-specific implementation data, if any.
@@ -483,6 +510,9 @@ public:
 
   /// Get the binding between cut inputs and pattern pins.
   const MatchBinding &getBinding() const { return match.getBinding(); }
+
+  /// Get the delay for a cut input after accounting for input permutation.
+  DelayType getDelayForCutInput(unsigned cutInputIndex) const;
 };
 
 /// Represents a cut in the combinational logic network.
@@ -642,6 +672,15 @@ private:
   bool isFrozen = false; ///< Whether cut set is finalized
 
 public:
+  /// Latest time this node is allowed to arrive.
+  DelayType requiredTime = std::numeric_limits<DelayType>::max();
+
+  /// Arrival time of the currently selected cut.
+  DelayType bestArrivalTime = 0;
+
+  /// Current area-flow score for the selected cut.
+  double areaFlow = 0.0;
+
   /// Check if this cut set has a valid matched pattern.
   bool isMatched() const { return bestCut; }
 
@@ -664,7 +703,27 @@ public:
 
   /// Get read-only access to all cuts in this set.
   ArrayRef<Cut *> getCuts() const;
+
+  /// Replace the currently selected cut during area recovery.
+  void setBestCut(Cut *cut) { bestCut = cut; }
 };
+
+/// Ordering hook for retaining a cut under an additional optimization view.
+/// Return true when the first cut should rank before the second cut.
+using CutComparator = std::function<bool(const Cut &, const Cut &)>;
+
+/// A secondary cut ranking and the number of distinct candidates it may
+/// reserve. The primary ranking always retains at least one candidate.
+struct AdditionalCutRanking {
+  CutComparator comparator;
+  unsigned maxCuts = 1;
+};
+
+/// Compare matched cuts by area flow, then timing and cut size.
+bool compareCutsByAreaFlow(const Cut &lhs, const Cut &rhs);
+
+/// Compare matched cuts by local area, then timing and cut size.
+bool compareCutsByArea(const Cut &lhs, const Cut &rhs);
 
 /// Configuration options for the cut-based rewriting algorithm.
 ///
@@ -680,9 +739,13 @@ struct CutRewriterOptions {
   unsigned maxCutInputSize;
 
   /// Maximum number of cuts to maintain per logic node.
-  /// The priority cuts algorithm keeps only the most promising cuts
-  /// to prevent exponential explosion.
+  /// This bounds non-trivial cuts; the trivial cut is retained separately.
   unsigned maxCutSizePerRoot;
+
+  /// Additional ranking views that reserve cuts in the bounded set. This
+  /// allows a mapper to preserve candidates that are promising for a later
+  /// optimization phase even when the primary seed ranking differs.
+  SmallVector<AdditionalCutRanking, 1> additionalCutRankings;
 
   /// Fail if there is a root operation that has no matching pattern.
   bool allowNoMatch = false;
@@ -770,6 +833,18 @@ public:
   void noteCutRewritten() { ++stats.numCutsRewritten; }
 
   void dump() const;
+
+  /// Compute required times from the current timing-feasible seed mapping.
+  void computeRequiredTimes();
+
+  /// Re-select cuts using area-flow while preserving required times.
+  void reselectCutsForAreaFlow();
+
+  /// Re-select cuts using exact-area deref/ref while preserving required times.
+  void reselectCutsForExactArea();
+
+  /// Return the total area of the currently selected cut cover.
+  double getSelectedArea();
 
   /// Get cut sets (indexed by LogicNetwork index).
   const llvm::DenseMap<uint32_t, CutSet *> &getCutSets() const {
