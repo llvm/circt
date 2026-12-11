@@ -919,3 +919,67 @@ module {
     return
   }
 }
+
+// -----
+
+// Test an scf.if whose condition is a function argument. The condition is read
+// directly from the component port, so no group is needed to compute it.
+
+// CHECK-LABEL: calyx.component @main(
+// CHECK-SAME:      %[[COND:.*]]: i1,
+// CHECK:         calyx.control {
+// CHECK:           calyx.if %[[COND]] {
+// CHECK:             calyx.enable @then_br_0
+// CHECK:           } else {
+// CHECK:             calyx.enable @else_br_0
+module {
+  func.func @main(%cond : i1, %a : i32, %b : i32) -> i32 {
+    %0 = scf.if %cond -> i32 {
+      scf.yield %a : i32
+    } else {
+      scf.yield %b : i32
+    }
+    return %0 : i32
+  }
+}
+
+// -----
+
+// Test an scf.while whose condition is a function argument.
+
+// CHECK-LABEL: calyx.component @main(
+// CHECK-SAME:      %[[COND:.*]]: i1,
+// CHECK:         calyx.control {
+// CHECK:           calyx.while %[[COND]] {
+// CHECK:             calyx.enable @assign_while_0_latch
+module {
+  func.func @main(%cond : i1, %a : i32) -> i32 {
+    %0 = scf.while (%x = %a) : (i32) -> i32 {
+      scf.condition(%cond) %x : i32
+    } do {
+    ^bb0(%y : i32):
+      %one = arith.constant 1 : i32
+      %next = arith.addi %y, %one : i32
+      scf.yield %next : i32
+    }
+    return %0 : i32
+  }
+}
+
+// -----
+
+// Test a cf.cond_br whose condition is a function argument.
+
+// CHECK-LABEL: calyx.component @main(
+// CHECK-SAME:      %[[COND:.*]]: i1,
+// CHECK:         calyx.control {
+// CHECK:           calyx.if %[[COND]] {
+module {
+  func.func @main(%cond : i1, %a : i32, %b : i32) -> i32 {
+    cf.cond_br %cond, ^bb1, ^bb2
+  ^bb1:
+    return %a : i32
+  ^bb2:
+    return %b : i32
+  }
+}
