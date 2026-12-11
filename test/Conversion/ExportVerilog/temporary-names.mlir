@@ -6,23 +6,23 @@
 hw.module @Operations(in %a: i4, in %b: i4, in %c: i4, in %s: i1, out o1: i8, out o2: i8) {
   %c0_i4 = hw.constant 0 : i4
   %c-1_i4 = hw.constant -1 : i4
-  // CHECK: wire        _eq_a_b = b == a;
+  // CHECK: wire        _eq_b_a = b == a;
   %eq = comb.icmp eq %b, %a : i4
-  // CHECK-NEXT: wire        _ne_a_b = b != a;
+  // CHECK-NEXT: wire        _ne_b_a = b != a;
   %ne = comb.icmp ne %b, %a : i4
   // CHECK-NEXT: wire        _lt_b_a = b < a;
   %lt = comb.icmp ult %b, %a : i4
   // CHECK-NEXT: wire        _ge_b_a = $signed(b) >= $signed(a);
   %ge = comb.icmp sge %b, %a : i4
-  // CHECK-NEXT: wire [3:0]  _and2_a_b = b & a;
+  // CHECK-NEXT: wire [3:0]  _and2_b_a = b & a;
   %and = comb.and %b, %a : i4
-  // CHECK-NEXT: wire [3:0]  _or3_a_b_c = c | a | b;
+  // CHECK-NEXT: wire [3:0]  _or3_c_a_b = c | a | b;
   %or = comb.or %c, %a, %b : i4
-  // CHECK-NEXT: wire [3:0]  _xor2_a_b = b ^ a;
+  // CHECK-NEXT: wire [3:0]  _xor2_b_a = b ^ a;
   %xor = comb.xor %b, %a : i4
   // CHECK-NEXT: wire [3:0]  _not_a = ~a;
   %not = comb.xor %a, %c-1_i4 : i4
-  // CHECK-NEXT: wire [3:0]  _add2_a_b = b + a;
+  // CHECK-NEXT: wire [3:0]  _add2_b_a = b + a;
   %add = comb.add %b, %a : i4
   // CHECK-NEXT: wire [3:0]  _sub_b_a = b - a;
   %sub = comb.sub %b, %a : i4
@@ -43,20 +43,20 @@ hw.module @Operations(in %a: i4, in %b: i4, in %c: i4, in %s: i1, out o1: i8, ou
   %nibblesLow = comb.extract %nibbles from 0 : (i64) -> i8
   %catLow = comb.extract %cat from 2 : (i12) -> i8
   // CHECK-NEXT: wire [63:0] _GEN =
-  // CHECK: wire [7:0]  _add2_sext_a_zext_a = _zext_a + _sext_a;
+  // CHECK: wire [7:0]  _add2_zext_a_sext_a = _zext_a + _sext_a;
   %sum = comb.add %zext, %sext : i8
   %sum2 = comb.add %sum, %zext, %sext : i8
   %r = comb.xor %bits, %nibblesLow, %catLow, %sum2 : i8
   hw.output %r, %sum : i8, i8
 }
 
-// A constant operand is named by its unsigned decimal value. The operands of a
-// commutative operation are sorted with constants last.
+// A constant operand is named by its unsigned decimal value. Operands are named
+// in the order the operation has them, as the expression reads.
 // CHECK-LABEL: module Constants(
 hw.module @Constants(in %x: i4, out o1: i4, out o2: i8) {
   %c1_i4 = hw.constant 1 : i4
   %c2_i4 = hw.constant 2 : i4
-  // CHECK:      wire       _eq_x_2 = 4'h2 == x;
+  // CHECK:      wire       _eq_2_x = 4'h2 == x;
   %eq = comb.icmp eq %c2_i4, %x : i4
   // CHECK-NEXT: wire       _lt_2_x = 4'h2 < x;
   %lt = comb.icmp ult %c2_i4, %x : i4
