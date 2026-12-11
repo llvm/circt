@@ -26,6 +26,7 @@
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/Synth/SynthOpInterfaces.h"
 #include "circt/Dialect/Synth/SynthOps.h"
+#include "circt/Dialect/Synth/Transforms/SynthPasses.h"
 #include "circt/Support/LLVM.h"
 #include "circt/Support/TruthTable.h"
 #include "circt/Support/UnusedOpPruner.h"
@@ -40,6 +41,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/Bitset.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -50,11 +52,15 @@
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/LogicalResult.h"
+#include "llvm/Support/MathExtras.h"
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 
 #define DEBUG_TYPE "synth-cut-rewriter"
 
@@ -70,7 +76,6 @@ uint32_t LogicNetwork::getOrCreateIndex(Value value) {
   if (inserted) {
     indexToValue.push_back(value);
     gates.emplace_back(); // Will be filled in later
-    fanouts.push_back(0);
   }
   return it->second;
 }
@@ -115,8 +120,6 @@ uint32_t LogicNetwork::addGate(Operation *op, LogicNetworkGate::Kind kind,
                                Value result, ArrayRef<Signal> operands) {
   const uint32_t index = getOrCreateIndex(result);
   gates[index] = LogicNetworkGate(op, kind, operands);
-  for (const Signal &operand : operands)
-    ++fanouts[operand.getIndex()];
   return index;
 }
 
@@ -126,7 +129,6 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
       block->getArguments().size() + block->getOperations().size();
   indexToValue.reserve(estimatedSize);
   gates.reserve(estimatedSize);
-  fanouts.reserve(estimatedSize);
 
   auto handleSingleInputGate = [&](Operation *op, Value result,
                                    const Signal &inputSignal) {
@@ -145,15 +147,7 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
       addPrimaryInput(arg);
   }
 
-  auto recordOpaqueOpFanouts = [&](Operation *op) {
-    for (Value operand : op->getOperands()) {
-      if (operand.getType().isInteger(1) && hasIndex(operand))
-        ++fanouts[getIndex(operand)];
-    }
-  };
-
   auto handleOtherResults = [&](Operation *op) {
-    recordOpaqueOpFanouts(op);
     for (Value result : op->getResults()) {
       if (result.getType().isInteger(1) && !hasIndex(result))
         addPrimaryInput(result);
@@ -254,7 +248,6 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
                 handleOtherResults(choiceOp);
                 return success();
               }
-              recordOpaqueOpFanouts(choiceOp);
               addGate(choiceOp, LogicNetworkGate::Choice, choiceOp.getResult(),
                       {});
               return success();
@@ -268,6 +261,30 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
       return result;
   }
 
+  // Note: Iteration over DenseMap is safe here since the order doesn't affect
+  // the results.
+  for (auto &[value, index] : valueToIndex) {
+    if (index == kConstant0 || index == kConstant1)
+      continue;
+
+    // Record structural fanout for initial area-flow estimates and
+    // observations that remain visible after cut covering.
+    for (OpOperand &use : value.getUses()) {
+      Operation *user = use.getOwner();
+      if (user->getNumResults() == 1 && hasIndex(user->getResult(0))) {
+        uint32_t userIndex = getIndex(user->getResult(0));
+        // Buffer results alias their input. Their users are recorded directly.
+        if (userIndex == index)
+          continue;
+        if (getGate(userIndex).isLogicGate()) {
+          recordLogicUse(index);
+          continue;
+        }
+      }
+      recordExternalUse(index);
+    }
+  }
+
   return success();
 }
 
@@ -275,12 +292,9 @@ void LogicNetwork::clear() {
   valueToIndex.clear();
   indexToValue.clear();
   gates.clear();
-  fanouts.clear();
   // Re-add the constant nodes (index 0 = const0, index 1 = const1)
   gates.emplace_back(nullptr, LogicNetworkGate::Constant);
   gates.emplace_back(nullptr, LogicNetworkGate::Constant);
-  fanouts.push_back(0);
-  fanouts.push_back(0);
   // Placeholders for constants in indexToValue
   indexToValue.push_back(Value()); // const0
   indexToValue.push_back(Value()); // const1
@@ -290,10 +304,10 @@ void LogicNetwork::clear() {
 // Helper functions
 //===----------------------------------------------------------------------===//
 
-// Return true if the gate at the given index is always a cut input.
-static bool isAlwaysCutInput(const LogicNetwork &network, uint32_t index) {
+// Return true if the gate at the given index must remain a cut leaf.
+static bool isCutLeaf(const LogicNetwork &network, uint32_t index) {
   const auto &gate = network.getGate(index);
-  return gate.isAlwaysCutInput();
+  return gate.isCutLeaf();
 }
 
 // Return true if the new area/delay is better than the old area/delay in the
@@ -306,6 +320,31 @@ static bool compareDelayAndArea(OptimizationStrategy strategy, double newArea,
   if (strategy == OptimizationStrategyTiming)
     return newDelay < oldDelay || (newDelay == oldDelay && newArea < oldArea);
   llvm_unreachable("Unknown mapping strategy");
+}
+
+static constexpr double kAreaComparisonEpsilon = 1e-9;
+
+static bool areEquivalent(double lhs, double rhs) {
+  return std::abs(lhs - rhs) < kAreaComparisonEpsilon;
+}
+
+static SmallVector<DelayType, 1> computeOutputArrivalTimes(
+    unsigned numOutputs, unsigned numInputs, ArrayRef<DelayType> delays,
+    ArrayRef<DelayType> inputArrivalTimes, const MatchBinding &binding) {
+  assert(binding.getNumInputs() == numInputs);
+  SmallVector<DelayType, 1> outputArrivalTimes;
+  outputArrivalTimes.reserve(numOutputs);
+  for (unsigned outputIndex = 0; outputIndex < numOutputs; ++outputIndex) {
+    DelayType outputArrivalTime = 0;
+    for (unsigned patternInput = 0; patternInput < numInputs; ++patternInput) {
+      unsigned cutInput = binding.getCutInputForPatternInput(patternInput);
+      outputArrivalTime = std::max(
+          outputArrivalTime, delays[outputIndex * numInputs + patternInput] +
+                                 inputArrivalTimes[cutInput]);
+    }
+    outputArrivalTimes.push_back(outputArrivalTime);
+  }
+  return outputArrivalTimes;
 }
 
 LogicalResult circt::synth::topologicallySortLogicNetwork(Operation *topOp) {
@@ -434,7 +473,7 @@ Cut::getInputArrivalTimes(CutEnumerator &enumerator,
 
   // Compute arrival times for each input.
   for (auto inputIndex : inputs) {
-    if (isAlwaysCutInput(network, inputIndex)) {
+    if (isCutLeaf(network, inputIndex)) {
       // If the input is a primary input, it has no delay.
       results.push_back(0);
       continue;
@@ -444,11 +483,11 @@ Cut::getInputArrivalTimes(CutEnumerator &enumerator,
 
     // If there is no matching pattern, it means it's not possible to use the
     // input in the cut rewriting. Return empty vector to indicate failure.
-    auto *bestCut = cutSet->getBestMatchedCut();
+    auto *bestCut = cutSet->getSeedCut();
     if (!bestCut)
       return failure();
 
-    const auto &matchedPattern = *bestCut->getMatchedPattern();
+    const auto &matchedPattern = *bestCut->getSeedMatch();
 
     // Get the value for result number lookup
     mlir::Value inputValue = network.getValue(inputIndex);
@@ -726,13 +765,6 @@ MatchBinding MatchBinding::getIdentity(unsigned numInputs) {
   return MatchBinding(identity, /*inputNegation=*/0, /*outputNegation=*/0);
 }
 
-unsigned
-MatchBinding::getPatternInputForCutInput(unsigned cutInputIndex) const {
-  const auto *it = llvm::find(patternInputToCutInput, cutInputIndex);
-  assert(it != patternInputToCutInput.end() && "cut input not bound");
-  return it - patternInputToCutInput.begin();
-}
-
 static MatchBinding computeMatchBinding(const NPNClass &cutNPN,
                                         const NPNClass &patternNPN) {
   assert(cutNPN.truthTable == patternNPN.truthTable &&
@@ -781,7 +813,7 @@ const CutRewritePattern *MatchedPattern::getPattern() const {
 
 double MatchedPattern::getArea() const {
   assert(pattern && "Pattern must be set to get area");
-  return areaFlow;
+  return match.area;
 }
 
 ArrayRef<DelayType> MatchedPattern::getDelays() const {
@@ -793,8 +825,6 @@ ArrayRef<DelayType> MatchedPattern::getDelays() const {
 // CutSet
 //===----------------------------------------------------------------------===//
 
-Cut *CutSet::getBestMatchedCut() const { return bestCut; }
-
 unsigned CutSet::size() const { return cuts.size(); }
 
 void CutSet::addCut(Cut *cut) {
@@ -803,6 +833,34 @@ void CutSet::addCut(Cut *cut) {
 }
 
 ArrayRef<Cut *> CutSet::getCuts() const { return cuts; }
+
+bool circt::synth::compareCutsByAreaFlow(const Cut &lhs, const Cut &rhs) {
+  const auto *lhsMatch = lhs.getSeedMatch();
+  const auto *rhsMatch = rhs.getSeedMatch();
+  if (!lhsMatch || !rhsMatch)
+    return lhsMatch != nullptr;
+
+  if (!areEquivalent(lhsMatch->getAreaFlow(), rhsMatch->getAreaFlow()))
+    return lhsMatch->getAreaFlow() < rhsMatch->getAreaFlow();
+  if (lhsMatch->getArrivalTimes() != rhsMatch->getArrivalTimes())
+    return lhsMatch->getArrivalTimes() < rhsMatch->getArrivalTimes();
+  if (lhs.getInputSize() != rhs.getInputSize())
+    return lhs.getInputSize() < rhs.getInputSize();
+  return lhsMatch->getArea() < rhsMatch->getArea();
+}
+
+bool circt::synth::compareCutsByArea(const Cut &lhs, const Cut &rhs) {
+  const auto *lhsMatch = lhs.getSeedMatch();
+  const auto *rhsMatch = rhs.getSeedMatch();
+  if (!lhsMatch || !rhsMatch)
+    return lhsMatch != nullptr;
+
+  if (!areEquivalent(lhsMatch->getArea(), rhsMatch->getArea()))
+    return lhsMatch->getArea() < rhsMatch->getArea();
+  if (lhsMatch->getArrivalTimes() != rhsMatch->getArrivalTimes())
+    return lhsMatch->getArrivalTimes() < rhsMatch->getArrivalTimes();
+  return lhs.getInputSize() < rhs.getInputSize();
+}
 
 // Remove duplicate cuts and non-minimal cuts. A cut is non-minimal if there
 // exists another cut that is a subset of it.
@@ -875,7 +933,7 @@ static void removeDuplicateAndNonMinimalCuts(SmallVectorImpl<Cut *> &cuts) {
 
 void CutSet::finalize(
     const CutRewriterOptions &options,
-    llvm::function_ref<std::optional<MatchedPattern>(const Cut &)> matchCut,
+    llvm::function_ref<SmallVector<MatchedPattern, 1>(const Cut &)> matchCut,
     const LogicNetwork &logicNetwork) {
 
   // Remove duplicate/non-minimal cuts first so all follow-up work only runs on
@@ -890,8 +948,7 @@ void CutSet::finalize(
     assert(cut->getInputSize() <= options.maxCutInputSize &&
            "Cut input size exceeds maximum allowed size");
 
-    if (auto matched = matchCut(*cut))
-      cut->setMatchedPattern(std::move(*matched));
+    cut->matches = matchCut(*cut);
   }
 
   // Sort cuts by priority to select the most promising ones.
@@ -908,46 +965,109 @@ void CutSet::finalize(
       std::stable_partition(cuts.begin(), cuts.end(),
                             [](const Cut *cut) { return cut->isTrivialCut(); });
 
-  auto isBetterCut = [&options](const Cut *a, const Cut *b) {
+  auto isBetterSeed = [seedStrategy = options.strategy](const Cut *a,
+                                                        const Cut *b) {
     assert(!a->isTrivialCut() && !b->isTrivialCut() &&
            "Trivial cuts should have been excluded");
-    const auto &aMatched = a->getMatchedPattern();
-    const auto &bMatched = b->getMatchedPattern();
+    const auto *aMatched = a->getSeedMatch();
+    const auto *bMatched = b->getSeedMatch();
 
     if (aMatched && bMatched)
       return compareDelayAndArea(
-          options.strategy, aMatched->getArea(), aMatched->getArrivalTimes(),
-          bMatched->getArea(), bMatched->getArrivalTimes());
+          seedStrategy, aMatched->getAreaFlow(), aMatched->getArrivalTimes(),
+          bMatched->getAreaFlow(), bMatched->getArrivalTimes());
 
     if (static_cast<bool>(aMatched) != static_cast<bool>(bMatched))
       return static_cast<bool>(aMatched);
 
     return a->getInputSize() < b->getInputSize();
   };
-  std::stable_sort(trivialCutsEnd, cuts.end(), isBetterCut);
+  std::stable_sort(trivialCutsEnd, cuts.end(), isBetterSeed);
 
-  // Keep only the top-K cuts to bound growth.
-  if (cuts.size() > options.maxCutSizePerRoot)
-    cuts.resize(options.maxCutSizePerRoot);
+  // Keep the primary ranking while reserving a bounded top-k set for each
+  // additional optimization view. The trivial cut is carried separately,
+  // matching the usual priority-cut convention that the configured limit
+  // counts non-trivial candidates.
+  SmallVector<Cut *, 12> rankedCuts(trivialCutsEnd, cuts.end());
+  unsigned nonTrivialLimit = options.maxCutSizePerRoot;
+  Cut *preferred = rankedCuts.empty() ? nullptr : rankedCuts.front();
+  seedCut = nonTrivialLimit && preferred && preferred->getSeedMatch()
+                ? preferred
+                : nullptr;
 
-  // Select the best cut from the remaining candidates.
-  bestCut = nullptr;
-  for (Cut *cut : cuts) {
-    const auto &currentMatch = cut->getMatchedPattern();
-    if (!currentMatch)
-      continue;
-    bestCut = cut;
-    break;
+  auto isBetterFor = [](const Cut *lhs, const Cut *rhs,
+                        const CutComparator &comparator) {
+    bool lhsMatched = lhs->getSeedMatch() != nullptr;
+    bool rhsMatched = rhs->getSeedMatch() != nullptr;
+    if (lhsMatched != rhsMatched)
+      return lhsMatched;
+    return comparator(*lhs, *rhs);
+  };
+  if (options.cutRanking)
+    llvm::stable_sort(rankedCuts, [&](const Cut *lhs, const Cut *rhs) {
+      return isBetterFor(lhs, rhs, options.cutRanking);
+    });
+
+  unsigned requestedReserved = 0;
+  for (const AdditionalCutRanking &ranking : options.additionalCutRankings) {
+    if (requestedReserved == nonTrivialLimit)
+      break;
+    requestedReserved +=
+        std::min(ranking.maxCuts, nonTrivialLimit - requestedReserved);
+  }
+  unsigned maxReserved = nonTrivialLimit == 0 ? 0 : nonTrivialLimit - 1;
+  unsigned numReserved = std::min(requestedReserved, maxReserved);
+  unsigned primaryLimit = nonTrivialLimit - numReserved;
+  unsigned trivialCount = trivialCutsEnd - cuts.begin();
+
+  SmallVector<Cut *, 12> retainedCuts(cuts.begin(), trivialCutsEnd);
+  if (seedCut)
+    retainedCuts.push_back(preferred);
+  for (Cut *cut : rankedCuts) {
+    if (retainedCuts.size() == trivialCount + primaryLimit)
+      break;
+    if (cut != seedCut)
+      retainedCuts.push_back(cut);
   }
 
+  unsigned remainingReserved = numReserved;
+  for (const AdditionalCutRanking &ranking : options.additionalCutRankings) {
+    SmallVector<Cut *, 12> additionallyRankedCuts(rankedCuts);
+    std::stable_sort(additionallyRankedCuts.begin(),
+                     additionallyRankedCuts.end(), [&](Cut *lhs, Cut *rhs) {
+                       return isBetterFor(lhs, rhs, ranking.comparator);
+                     });
+    unsigned rankingLimit =
+        std::min<unsigned>(ranking.maxCuts, additionallyRankedCuts.size());
+    for (Cut *cut :
+         ArrayRef<Cut *>(additionallyRankedCuts).take_front(rankingLimit)) {
+      if (remainingReserved == 0)
+        break;
+      if (llvm::is_contained(retainedCuts, cut))
+        continue;
+      retainedCuts.push_back(cut);
+      --remainingReserved;
+    }
+  }
+
+  // A reserved view may select a cut already kept by the primary ranking.
+  // Fill any remaining capacity with the next primary candidates.
+  for (Cut *cut : rankedCuts) {
+    if (retainedCuts.size() >= trivialCount + nonTrivialLimit)
+      break;
+    if (!llvm::is_contained(retainedCuts, cut))
+      retainedCuts.push_back(cut);
+  }
+  cuts = std::move(retainedCuts);
+
   LLVM_DEBUG({
-    llvm::dbgs() << "Finalized cut set with " << cuts.size() << " cuts and "
-                 << (bestCut
-                         ? "matched pattern to " + bestCut->getMatchedPattern()
-                                                       ->getPattern()
-                                                       ->getPatternName()
-                         : "no matched pattern")
-                 << "\n";
+    llvm::dbgs()
+        << "Finalized cut set with " << cuts.size() << " cuts and "
+        << (seedCut
+                ? "matched pattern to " +
+                      seedCut->getSeedMatch()->getPattern()->getPatternName()
+                : "no matched pattern")
+        << "\n";
   });
 
   isFrozen = true; // Mark the cut set as frozen
@@ -1230,7 +1350,7 @@ LogicalResult CutEnumerator::visitLogicOp(uint32_t nodeIndex) {
 
 LogicalResult CutEnumerator::enumerateCuts(
     Operation *topOp,
-    llvm::function_ref<std::optional<MatchedPattern>(const Cut &)> matchCut) {
+    llvm::function_ref<SmallVector<MatchedPattern, 1>(const Cut &)> matchCut) {
   LLVM_DEBUG(llvm::dbgs() << "Enumerating cuts for module: " << topOp->getName()
                           << "\n");
   // Topologically sort the logic network
@@ -1335,9 +1455,9 @@ void CutEnumerator::dump() const {
         mlir::Value inputVal = logicNetwork.getValue(inputIdx);
         llvm::outs() << getTestVariableName(inputVal, opCounter);
       });
-      auto &pattern = cut->getMatchedPattern();
-      llvm::outs() << "}"
-                   << "@t" << cut->getTruthTable()->table.getZExtValue() << "d";
+      auto *pattern = cut->getSeedMatch();
+      llvm::outs() << "}" << "@t" << cut->getTruthTable()->table.getZExtValue()
+                   << "d";
       if (pattern) {
         llvm::outs() << *std::max_element(pattern->getArrivalTimes().begin(),
                                           pattern->getArrivalTimes().end());
@@ -1350,11 +1470,447 @@ void CutEnumerator::dump() const {
   llvm::outs() << "Cut enumeration completed successfully\n";
 }
 
+namespace circt::synth {
+
+/// Selections and their derived costs for one cover of the enumerated network.
+/// A trial can change the selection of a node without changing its candidates.
+class CutCover {
+public:
+  struct Selection {
+    const Cut *cut = nullptr;
+    const MatchedPattern *match = nullptr;
+  };
+  using Selections = SmallVector<Selection, 0>;
+  using PhaseTimes = std::array<DelayType, 2>;
+
+  explicit CutCover(const CutEnumerator &enumerator)
+      : enumerator(enumerator), network(enumerator.getLogicNetwork()),
+        options(enumerator.getOptions()), selections(network.size()),
+        nodes(network.size()), outputRequired(network.size(), noDeadline) {
+    for (uint32_t index : enumerator.getProcessingOrder())
+      if (const Cut *cut = enumerator.getCutSets().lookup(index)->getSeedCut())
+        selections[index] = {cut, cut->getSeedMatch()};
+    rebuild();
+
+    DelayType deadline = 0;
+    for (uint32_t index : enumerator.getProcessingOrder())
+      if (network.isPrimaryOutput(index))
+        deadline = std::max(deadline, nodes[index].arrival[0]);
+    for (uint32_t index : enumerator.getProcessingOrder())
+      if (network.isPrimaryOutput(index))
+        outputRequired[index] = deadline;
+    llvm::SmallDenseSet<uint32_t> explicitOutputs;
+    for (auto [value, required] : options.outputRequiredTimes) {
+      if (!value || !network.hasIndex(value) ||
+          !network.isPrimaryOutput(network.getIndex(value))) {
+        valid = false;
+        continue;
+      }
+      uint32_t index = network.getIndex(value);
+      if (explicitOutputs.insert(index).second)
+        outputRequired[index] = required;
+      else
+        outputRequired[index] = std::min(outputRequired[index], required);
+    }
+  }
+
+  Selection getSelection(uint32_t index) const { return selections[index]; }
+  const Selections &getSelections() const { return selections; }
+  DelayType getArrival(uint32_t index) const { return nodes[index].arrival[0]; }
+  DelayType getArrival(Signal signal) const {
+    return nodes[signal.getIndex()].arrival[signal.isInverted()];
+  }
+  unsigned getReferences(Signal signal) const {
+    return nodes[signal.getIndex()].refs[signal.isInverted()];
+  }
+  bool isLive(uint32_t index) const { return nodes[index].isLive(); }
+
+  void restore(const Selections &saved) {
+    selections = saved;
+    rebuild();
+  }
+
+  bool meetsOutputRequiredTimes() const {
+    return valid &&
+           llvm::all_of(llvm::zip_equal(nodes, outputRequired), [](auto entry) {
+             auto &[node, required] = entry;
+             return node.arrival[0] <= required;
+           });
+  }
+
+  double getArea() const {
+    double area = 0;
+    for (uint32_t index = 0; index != nodes.size(); ++index)
+      if (isLive(index))
+        area += getRootArea(index, selections[index]);
+    return area;
+  }
+
+  void runRound(CutRecovery kind);
+
+private:
+  static constexpr DelayType noDeadline = std::numeric_limits<DelayType>::max();
+  struct Node {
+    std::array<unsigned, 2> refs{};
+    PhaseTimes arrival{};
+    PhaseTimes required{noDeadline, noDeadline};
+    double flow = 0;
+
+    bool isLive() const { return refs[0] || refs[1]; }
+  };
+  struct Move {
+    uint32_t index;
+    Selection selection;
+  };
+  struct Trial {
+    double area;
+    PhaseTimes arrival;
+  };
+
+  bool usesNativeCost(Selection selection) const {
+    return options.phaseAdapter && selection.match &&
+           selection.match->getMatch().nativeCost.has_value();
+  }
+  bool getNativePhase(Selection selection) const {
+    return usesNativeCost(selection) &&
+           selection.match->getBinding().isOutputNegated(0);
+  }
+  double getLocalArea(Selection selection) const {
+    if (usesNativeCost(selection))
+      return selection.match->getMatch().nativeCost->area;
+    return selection.match ? selection.match->getArea() : 0;
+  }
+  double getRootArea(uint32_t index, Selection selection) const {
+    double area = getLocalArea(selection);
+    if (options.phaseAdapter && nodes[index].refs[!getNativePhase(selection)])
+      area += options.phaseAdapter->area;
+    return area;
+  }
+
+  // Timing, reference counting and native emission all use the pin binding.
+  // In particular, a tied input can demand both phases of the same cut leaf.
+  void forEachPin(Selection selection,
+                  llvm::function_ref<void(Signal, DelayType)> visit) const {
+    const auto &binding = selection.match->getBinding();
+    bool native = usesNativeCost(selection);
+    auto delays = native ? selection.match->getMatch().nativeCost->pinDelays
+                         : selection.match->getDelays();
+    for (auto [pin, delay] : llvm::enumerate(delays)) {
+      unsigned leaf = binding.getCutInputForPatternInput(pin);
+      visit(Signal(selection.cut->inputs[leaf],
+                   native && binding.isPatternInputNegated(pin)),
+            delay);
+    }
+  }
+
+  static DelayType addDelay(DelayType time, DelayType delay) {
+    DelayType result;
+    if (llvm::AddOverflow(time, delay, result))
+      return delay > 0 ? noDeadline : std::numeric_limits<DelayType>::min();
+    return result;
+  }
+  static DelayType subtractDelay(DelayType time, DelayType delay) {
+    if (time == noDeadline)
+      return noDeadline;
+    DelayType result;
+    if (llvm::SubOverflow(time, delay, result))
+      return delay < 0 ? noDeadline : std::numeric_limits<DelayType>::min();
+    return result;
+  }
+
+  PhaseTimes computeArrival(Selection selection) const {
+    DelayType arrival = 0;
+    if (selection.match)
+      forEachPin(selection, [&](Signal input, DelayType delay) {
+        arrival = std::max(
+            arrival,
+            addDelay(nodes[input.getIndex()].arrival[input.isInverted()],
+                     delay));
+      });
+    PhaseTimes result{arrival, arrival};
+    if (options.phaseAdapter)
+      result[!getNativePhase(selection)] =
+          addDelay(arrival, options.phaseAdapter->delay);
+    return result;
+  }
+
+  void rebuild() {
+    for (auto [index, node] : llvm::enumerate(nodes)) {
+      node.refs = {network.getExternalUseCount(index), 0};
+      node.arrival = computeArrival({});
+    }
+    for (uint32_t index : llvm::reverse(enumerator.getProcessingOrder()))
+      if (isLive(index) && selections[index].match)
+        forEachPin(selections[index], [&](Signal input, DelayType) {
+          ++nodes[input.getIndex()].refs[input.isInverted()];
+        });
+    for (uint32_t index : enumerator.getProcessingOrder())
+      nodes[index].arrival = computeArrival(selections[index]);
+  }
+
+  void computeRequiredTimes() {
+    for (auto [index, node] : llvm::enumerate(nodes))
+      node.required = {outputRequired[index], noDeadline};
+    for (uint32_t index : llvm::reverse(enumerator.getProcessingOrder())) {
+      Selection selection = selections[index];
+      if (!selection.match || !isLive(index))
+        continue;
+      bool phase = getNativePhase(selection);
+      DelayType required = nodes[index].required[phase];
+      if (options.phaseAdapter)
+        required =
+            std::min(required, subtractDelay(nodes[index].required[!phase],
+                                             options.phaseAdapter->delay));
+      forEachPin(selection, [&](Signal input, DelayType delay) {
+        auto &time = nodes[input.getIndex()].required[input.isInverted()];
+        time = std::min(time, subtractDelay(required, delay));
+      });
+    }
+  }
+
+  // Price a cell once when its first reference is added, and an adapter once
+  // when its first opposite-phase use is added. A worklist also handles cones
+  // deeper than the host call stack.
+  double changeReferences(uint32_t index, Selection selection, bool add) {
+    if (!selection.match)
+      return 0;
+    double area = getRootArea(index, selection);
+    SmallVector<Signal> pending;
+    auto appendInputs = [&](Selection selected) {
+      forEachPin(selected,
+                 [&](Signal input, DelayType) { pending.push_back(input); });
+    };
+    appendInputs(selection);
+    while (!pending.empty()) {
+      Signal signal = pending.pop_back_val();
+      uint32_t input = signal.getIndex();
+      Node &node = nodes[input];
+      Selection selected = selections[input];
+      bool wasLive = node.isLive();
+      unsigned &refs = node.refs[signal.isInverted()];
+      bool wasUsed = refs != 0;
+      if (add)
+        ++refs;
+      else {
+        assert(refs && "cover reference count underflow");
+        --refs;
+      }
+      if (options.phaseAdapter && wasUsed != (refs != 0) &&
+          signal.isInverted() != getNativePhase(selected))
+        area += options.phaseAdapter->area;
+      if (wasLive != node.isLive() && selected.match) {
+        area += getLocalArea(selected);
+        appendInputs(selected);
+      }
+    }
+    return add ? area : -area;
+  }
+
+  void replace(uint32_t index, Selection selection) {
+    if (isLive(index))
+      changeReferences(index, selections[index], /*add=*/false);
+    selections[index] = selection;
+    if (isLive(index))
+      changeReferences(index, selection, /*add=*/true);
+  }
+
+  /// Use the current required times to check a single replacement. During
+  /// exact-area recovery the old implementation is detached once per root,
+  /// so each trial attaches to the same remaining cover.
+  std::optional<Trial> evaluate(Move move, bool exactArea) {
+    auto [index, candidate] = move;
+    PhaseTimes times = computeArrival(candidate);
+    const auto &required = nodes[index].required;
+    if (times[0] > required[0] || times[1] > required[1])
+      return std::nullopt;
+    double area = candidate.match->getArea();
+    if (exactArea) {
+      area = changeReferences(index, candidate, /*add=*/true);
+      changeReferences(index, candidate, /*add=*/false);
+    }
+    return Trial{area, times};
+  }
+
+  /// Evaluate simultaneous replacements, including timing at reconvergent and
+  /// external users. Restore the original selections before returning.
+  std::optional<double> evaluate(ArrayRef<Move> moves) {
+    SmallVector<Selection, 3> saved;
+    for (auto [index, selection] : moves) {
+      saved.push_back(selections[index]);
+      selections[index] = selection;
+    }
+    rebuild();
+    std::optional<double> area;
+    if (meetsOutputRequiredTimes())
+      area = getArea();
+    for (auto [move, selection] : llvm::zip_equal(moves, saved))
+      selections[move.index] = selection;
+    rebuild();
+    return area;
+  }
+
+  void reselectCuts(bool exactArea);
+  void reselectFanoutWindows();
+
+  const CutEnumerator &enumerator;
+  const LogicNetwork &network;
+  const CutRewriterOptions &options;
+  Selections selections;
+  SmallVector<Node, 0> nodes;
+  SmallVector<DelayType, 0> outputRequired;
+  bool valid = true;
+};
+
+void CutCover::runRound(CutRecovery kind) {
+  computeRequiredTimes();
+  switch (kind) {
+  case CutRecovery::AreaFlow:
+    reselectCuts(/*exactArea=*/false);
+    break;
+  case CutRecovery::ExactArea:
+    reselectCuts(/*exactArea=*/true);
+    break;
+  case CutRecovery::FanoutWindow:
+    reselectFanoutWindows();
+    break;
+  }
+  rebuild();
+}
+
+void CutCover::reselectCuts(bool exactArea) {
+  for (uint32_t index : enumerator.getProcessingOrder()) {
+    Selection current = selections[index];
+    if (!current.match)
+      continue;
+
+    bool live = isLive(index);
+    if (exactArea && live)
+      changeReferences(index, current, /*add=*/false);
+
+    Selection best;
+    Trial bestTrial{};
+    double bestFlow = 0;
+    for (const Cut *cut : enumerator.getCutSets().lookup(index)->getCuts()) {
+      for (const MatchedPattern &match : cut->getMatches()) {
+        Selection candidate{cut, &match};
+        auto trial = evaluate({index, candidate}, exactArea);
+        if (!trial)
+          continue;
+        double flow = match.getArea();
+        if (!exactArea) {
+          for (uint32_t input : cut->inputs) {
+            unsigned refs = nodes[input].refs[0] + nodes[input].refs[1];
+            if (!live || !llvm::is_contained(current.cut->inputs, input))
+              ++refs;
+            flow += nodes[input].flow / std::max(1u, refs);
+          }
+          trial->area = flow;
+        }
+        if (!best.match || trial->area < bestTrial.area ||
+            (areEquivalent(trial->area, bestTrial.area) &&
+             std::make_tuple(trial->arrival[0], match.getArea()) <
+                 std::make_tuple(bestTrial.arrival[0],
+                                 best.match->getArea()))) {
+          best = candidate;
+          bestTrial = *trial;
+          bestFlow = flow;
+        }
+      }
+    }
+    if (exactArea) {
+      if (best.match)
+        selections[index] = best;
+      if (live)
+        changeReferences(index, selections[index], /*add=*/true);
+    } else if (best.match) {
+      replace(index, best);
+    }
+    if (best.match) {
+      nodes[index].arrival = bestTrial.arrival;
+      if (!exactArea)
+        nodes[index].flow = bestFlow;
+    }
+  }
+}
+
+void CutCover::reselectFanoutWindows() {
+  constexpr unsigned maxWindowChoices = 4;
+  auto getChoices = [&](uint32_t index) {
+    Selection current = selections[index];
+    SmallVector<Selection, maxWindowChoices> choices{current};
+    auto cuts = enumerator.getCutSets().lookup(index)->getCuts();
+    auto isAlternativeCut = [&](const Cut *cut) {
+      return cut != current.cut && cut->getSeedMatch();
+    };
+    // Reserve a slot for a different cut if one is available.
+    unsigned implementationLimit =
+        maxWindowChoices - unsigned(llvm::any_of(cuts, isAlternativeCut));
+    for (const MatchedPattern &match : current.cut->getMatches())
+      if (&match != current.match && choices.size() < implementationLimit)
+        choices.push_back({current.cut, &match});
+    for (const Cut *cut : cuts)
+      if (isAlternativeCut(cut) && choices.size() < maxWindowChoices)
+        choices.push_back({cut, cut->getSeedMatch()});
+    return choices;
+  };
+
+  SmallVector<SmallVector<uint32_t, 2>, 0> users(network.size());
+  for (uint32_t index : enumerator.getProcessingOrder())
+    if (isLive(index) && selections[index].match)
+      for (uint32_t input : selections[index].cut->inputs)
+        if (users[input].size() < 2)
+          users[input].push_back(index);
+
+  unsigned windows = 0;
+  for (uint32_t root : enumerator.getProcessingOrder()) {
+    if (windows == options.maxFanoutWindows)
+      break;
+    if (!isLive(root) || !selections[root].match || users[root].empty())
+      continue;
+    SmallVector<uint32_t, 3> indices{root};
+    for (uint32_t user : users[root])
+      if (isLive(user) &&
+          llvm::is_contained(selections[user].cut->inputs, root))
+        indices.push_back(user);
+    if (indices.size() < 2)
+      continue;
+    auto first = getChoices(indices[0]);
+    auto second = getChoices(indices[1]);
+    SmallVector<Selection, maxWindowChoices> third{{}};
+    if (indices.size() == 3)
+      third = getChoices(indices[2]);
+    if (first.size() * second.size() * third.size() == 1)
+      continue;
+
+    ++windows;
+    double bestArea = getArea();
+    SmallVector<Move, 3> best;
+    for (Selection a : first)
+      for (Selection b : second)
+        for (Selection c : third) {
+          SmallVector<Move, 3> moves{{indices[0], a}, {indices[1], b}};
+          if (c.match)
+            moves.push_back({indices[2], c});
+          if (auto area = evaluate(moves);
+              area && *area < bestArea && !areEquivalent(*area, bestArea)) {
+            bestArea = *area;
+            best = moves;
+          }
+        }
+    for (auto [index, selection] : best)
+      selections[index] = selection;
+    rebuild();
+  }
+}
+
+} // namespace circt::synth
+
 //===----------------------------------------------------------------------===//
 // CutRewriter
 //===----------------------------------------------------------------------===//
 
 LogicalResult CutRewriter::run(Operation *topOp) {
+  auto cleanup = llvm::scope_exit([&] { cutEnumerator.clear(); });
   LLVM_DEBUG({
     llvm::dbgs() << "Starting Cut Rewriter\n";
     llvm::dbgs() << "Mode: "
@@ -1391,21 +1947,34 @@ LogicalResult CutRewriter::run(Operation *topOp) {
     return success();
   }
 
-  // Select best cuts and perform mapping
-  if (failed(runBottomUpRewrite(topOp)))
-    return failure();
+  CutCover cover(cutEnumerator);
+  if (!cover.meetsOutputRequiredTimes())
+    return topOp->emitError(
+        "the initial cut cover does not meet the output required times");
 
-  return success();
+  auto best = cover.getSelections();
+  double bestArea = cover.getArea();
+  for (auto [kind, checkpoint] : options.recoveryRounds) {
+    cover.runRound(kind);
+    if (!checkpoint)
+      continue;
+    double area = cover.getArea();
+    if (area < bestArea && cover.meetsOutputRequiredTimes()) {
+      best = cover.getSelections();
+      bestArea = area;
+    }
+  }
+  cover.restore(best);
+
+  return options.phaseAdapter ? rewriteNativeCover(topOp, cover)
+                              : runBottomUpRewrite(topOp, cover);
 }
 
 LogicalResult CutRewriter::enumerateCuts(Operation *topOp) {
   LLVM_DEBUG(llvm::dbgs() << "Enumerating cuts...\n");
 
   return cutEnumerator.enumerateCuts(
-      topOp, [&](const Cut &cut) -> std::optional<MatchedPattern> {
-        // Match the cut against the patterns
-        return patternMatchCut(cut);
-      });
+      topOp, [&](const Cut &cut) { return patternMatchCut(cut); });
 }
 
 ArrayRef<std::pair<NPNClass, const CutRewritePattern *>>
@@ -1421,114 +1990,130 @@ CutRewriter::getMatchingPatternsFromTruthTable(const Cut &cut) const {
   return it->getSecond();
 }
 
-std::optional<MatchedPattern> CutRewriter::patternMatchCut(const Cut &cut) {
+SmallVector<MatchedPattern, 1> CutRewriter::patternMatchCut(const Cut &cut) {
   if (cut.isTrivialCut())
     return {};
 
   const auto &network = cutEnumerator.getLogicNetwork();
-  std::optional<MatchedPattern> bestMatch;
   SmallVector<DelayType, 4> inputArrivalTimes;
-  MatchBinding identityBinding = MatchBinding::getIdentity(cut.getInputSize());
-  inputArrivalTimes.reserve(cut.getInputSize());
-
-  // Compute arrival times for each input.
   if (failed(cut.getInputArrivalTimes(cutEnumerator, inputArrivalTimes)))
     return {};
 
-  // Compute the area-flow contribution from the cut inputs so that cuts
-  // covering internal logic nodes account for the area of their inputs.
-  double inputAreaFlow = 0.0;
-  for (uint32_t inputIndex : cut.inputs) {
-    if (isAlwaysCutInput(network, inputIndex))
+  double inputFlow = 0;
+  for (uint32_t input : cut.inputs) {
+    if (isCutLeaf(network, input))
       continue;
-    const CutSet *cutSet = cutEnumerator.getCutSet(inputIndex);
-    if (!cutSet)
-      continue;
-    const Cut *bestInputCut = cutSet->getBestMatchedCut();
-    if (!bestInputCut)
-      continue;
-    const std::optional<MatchedPattern> &matched =
-        bestInputCut->getMatchedPattern();
-    if (!matched)
-      continue;
-    uint32_t fanout = std::max(1u, network.getFanout(inputIndex));
-    inputAreaFlow += matched->getArea() / static_cast<double>(fanout);
+    const CutSet *set = cutEnumerator.getCutSets().lookup(input);
+    if (set && set->getSeedCut())
+      inputFlow += set->getSeedCut()->getSeedMatch()->getAreaFlow() /
+                   network.getTotalRefCount(input);
   }
 
-  auto computeArrivalTimeAndPickBest = [&](const CutRewritePattern *pattern,
-                                           MatchResult matchResult,
-                                           MatchBinding binding) {
-    matchResult.setBinding(std::move(binding));
-    double areaFlow = matchResult.area + inputAreaFlow;
-    SmallVector<DelayType, 1> outputArrivalTimes;
-    // Compute the maximum delay for each output from inputs.
-    for (unsigned outputIndex = 0, outputSize = cut.getOutputSize(network);
-         outputIndex < outputSize; ++outputIndex) {
-      // Compute the arrival time for this output.
-      DelayType outputArrivalTime = 0;
-      auto delays = matchResult.getDelays();
-      for (unsigned inputIndex = 0, inputSize = cut.getInputSize();
-           inputIndex < inputSize; ++inputIndex) {
-        // Delays are in pattern pin order; arrivals are in cut input order.
-        unsigned cutOriginalInput =
-            matchResult.getBinding().getCutInputForPatternInput(inputIndex);
-        outputArrivalTime = std::max(
-            outputArrivalTime, delays[outputIndex * inputSize + inputIndex] +
-                                   inputArrivalTimes[cutOriginalInput]);
-      }
-
-      outputArrivalTimes.push_back(outputArrivalTime);
-    }
-
-    // Update the arrival time
-    if (!bestMatch || compareDelayAndArea(
-                          options.strategy, areaFlow, outputArrivalTimes,
-                          bestMatch->getArea(), bestMatch->getArrivalTimes())) {
-      LLVM_DEBUG({
-        llvm::dbgs() << "== Matched Pattern ==============\n";
-        llvm::dbgs() << "Matching cut: \n";
-        cut.dump(llvm::dbgs(), network);
-        llvm::dbgs() << "Found better pattern: " << pattern->getPatternName();
-        llvm::dbgs() << " with area flow: " << areaFlow;
-        llvm::dbgs() << " and input arrival times: ";
-        for (auto arrivalTime : inputArrivalTimes)
-          llvm::dbgs() << " " << arrivalTime;
-        llvm::dbgs() << " and arrival times: ";
-
-        for (auto arrivalTime : outputArrivalTimes) {
-          llvm::dbgs() << " " << arrivalTime;
-        }
-        llvm::dbgs() << "\n";
-        llvm::dbgs() << "== Matched Pattern End ==============\n";
-      });
-
-      bestMatch.emplace(pattern, std::move(outputArrivalTimes), areaFlow,
-                        std::move(matchResult));
-    }
+  auto isBetter = [&](const MatchedPattern &lhs, const MatchedPattern &rhs) {
+    return compareDelayAndArea(options.strategy, lhs.getArea(),
+                               lhs.getArrivalTimes(), rhs.getArea(),
+                               rhs.getArrivalTimes());
+  };
+  SmallVector<MatchedPattern, 1> candidates;
+  auto consider = [&](const CutRewritePattern *pattern, MatchBinding binding) {
+    auto match = pattern->match(cutEnumerator, cut, binding);
+    if (!match)
+      return;
+    auto arrivals = computeOutputArrivalTimes(
+        cut.getOutputSize(network), binding.getNumInputs(), match->getDelays(),
+        inputArrivalTimes, binding);
+    match->setBinding(std::move(binding));
+    double flow = match->area + inputFlow;
+    MatchedPattern candidate(pattern, std::move(arrivals), std::move(*match),
+                             flow);
+    if (options.maxMatchesPerCut > 1 || candidates.empty())
+      candidates.push_back(std::move(candidate));
+    else if (isBetter(candidate, candidates.front()))
+      candidates.front() = std::move(candidate);
   };
 
   for (auto &[patternNPN, pattern] : getMatchingPatternsFromTruthTable(cut)) {
     assert(patternNPN.truthTable.numInputs == cut.getInputSize() &&
            "Pattern input size must match cut input size");
-    auto &cutNPN = cut.getNPNClass(options.npnTable);
-    MatchBinding binding = computeMatchBinding(cutNPN, patternNPN);
-    auto matchResult = pattern->match(cutEnumerator, cut, binding);
-    if (!matchResult)
-      continue;
-    computeArrivalTimeAndPickBest(pattern, std::move(*matchResult),
-                                  std::move(binding));
+    consider(pattern, computeMatchBinding(cut.getNPNClass(options.npnTable),
+                                          patternNPN));
+  }
+  auto identity = MatchBinding::getIdentity(cut.getInputSize());
+  for (const CutRewritePattern *pattern : patterns.nonNPNPatterns)
+    consider(pattern, identity);
+
+  if (candidates.size() < 2)
+    return candidates;
+  llvm::stable_sort(candidates, isBetter);
+  SmallVector<unsigned> kept{0};
+  // Preserve a native implementation for the other output polarity even if
+  // the seed's isolated costs rank several implementations ahead of it.
+  if (options.phaseAdapter) {
+    bool seedPhase = candidates.front().getBinding().isOutputNegated(0);
+    for (unsigned i = 1; i < candidates.size(); ++i) {
+      const auto &match = candidates[i];
+      if (match.getMatch().nativeCost &&
+          match.getBinding().isOutputNegated(0) != seedPhase) {
+        kept.push_back(i);
+        break;
+      }
+    }
+    // The same cut leaf may be used at several pins, in either polarity.
+    auto phaseDemand = [](const MatchedPattern &candidate) {
+      const auto &binding = candidate.getBinding();
+      std::array<unsigned, 2> inputs{};
+      for (unsigned pin = 0; pin != binding.getNumInputs(); ++pin)
+        inputs[binding.isPatternInputNegated(pin)] |=
+            1u << binding.getCutInputForPatternInput(pin);
+      return std::make_pair(inputs, binding.isOutputNegated(0));
+    };
+    for (unsigned i = 1;
+         i < candidates.size() && kept.size() < options.maxMatchesPerCut; ++i) {
+      auto demand = phaseDemand(candidates[i]);
+      if (llvm::none_of(kept, [&](unsigned other) {
+            return phaseDemand(candidates[other]) == demand;
+          }))
+        kept.push_back(i);
+    }
   }
 
-  for (const CutRewritePattern *pattern : patterns.nonNPNPatterns) {
-    if (auto matchResult = pattern->match(cutEnumerator, cut, identityBinding))
-      computeArrivalTimeAndPickBest(pattern, std::move(*matchResult),
-                                    identityBinding);
+  auto dominates = [](const MatchedPattern &a, const MatchedPattern &b) {
+    const auto &x = a.getBinding(), &y = b.getBinding();
+    if (x.inputNegation != y.inputNegation ||
+        x.outputNegation != y.outputNegation ||
+        x.patternInputToCutInput != y.patternInputToCutInput)
+      return false;
+    const auto &aNative = a.getMatch().nativeCost;
+    const auto &bNative = b.getMatch().nativeCost;
+    if (aNative.has_value() != bNative.has_value())
+      return false;
+    double aArea = aNative ? aNative->area : a.getArea();
+    double bArea = bNative ? bNative->area : b.getArea();
+    auto aArcs = aNative ? aNative->pinDelays : a.getDelays();
+    auto bArcs = bNative ? bNative->pinDelays : b.getDelays();
+    return aArea <= bArea && aArcs.size() == bArcs.size() &&
+           llvm::all_of(llvm::zip_equal(aArcs, bArcs), [](auto arcs) {
+             auto [lhs, rhs] = arcs;
+             return lhs <= rhs;
+           });
+  };
+  for (unsigned i = 1;
+       i < candidates.size() && kept.size() < options.maxMatchesPerCut; ++i) {
+    if (!llvm::is_contained(kept, i) &&
+        llvm::none_of(kept, [&](unsigned other) {
+          return dominates(candidates[other], candidates[i]);
+        }))
+      kept.push_back(i);
   }
 
-  return bestMatch;
+  SmallVector<MatchedPattern, 1> retained;
+  for (unsigned index : kept)
+    retained.push_back(std::move(candidates[index]));
+  return retained;
 }
 
-LogicalResult CutRewriter::runBottomUpRewrite(Operation *top) {
+LogicalResult CutRewriter::runBottomUpRewrite(Operation *top,
+                                              const CutCover &cover) {
   LLVM_DEBUG(llvm::dbgs() << "Performing cut-based rewriting...\n");
   const auto &network = cutEnumerator.getLogicNetwork();
   const auto &cutSets = cutEnumerator.getCutSets();
@@ -1545,22 +2130,20 @@ LogicalResult CutRewriter::runBottomUpRewrite(Operation *top) {
       continue;
 
     mlir::Value value = network.getValue(index);
-    auto &cutSet = *it->second;
-
     if (value.use_empty()) {
       if (auto *op = value.getDefiningOp())
         pruner.eraseNow(op);
       continue;
     }
 
-    if (isAlwaysCutInput(network, index)) {
+    if (isCutLeaf(network, index)) {
       // If the value is a primary input, skip it
       LLVM_DEBUG(llvm::dbgs() << "Skipping inputs: " << value << "\n");
       continue;
     }
 
     LLVM_DEBUG(llvm::dbgs() << "Cut set for value: " << value << "\n");
-    auto *bestCut = cutSet.getBestMatchedCut();
+    auto [bestCut, matchedPattern] = cover.getSelection(index);
     if (!bestCut) {
       if (options.allowNoMatch)
         continue; // No matching pattern found, skip this value
@@ -1571,7 +2154,6 @@ LogicalResult CutRewriter::runBottomUpRewrite(Operation *top) {
     // Get the root operation from LogicNetwork
     auto *rootOp = network.getGate(bestCut->getRootIndex()).getOperation();
     rewriter.setInsertionPoint(rootOp);
-    const auto &matchedPattern = bestCut->getMatchedPattern();
     auto result = matchedPattern->getPattern()->rewrite(
         rewriter, cutEnumerator, *bestCut, *matchedPattern);
     if (failed(result))
@@ -1581,12 +2163,115 @@ LogicalResult CutRewriter::runBottomUpRewrite(Operation *top) {
     cutEnumerator.noteCutRewritten();
 
     if (options.attachDebugTiming) {
-      auto array = rewriter.getI64ArrayAttr(matchedPattern->getArrivalTimes());
+      auto array = rewriter.getI64ArrayAttr({cover.getArrival(index)});
       (*result)->setAttr("test.arrival_times", array);
     }
   }
 
-  // Clear the enumerator after rewriting is complete
-  cutEnumerator.clear();
+  return success();
+}
+
+LogicalResult CutRewriter::rewriteNativeCover(Operation *top,
+                                              const CutCover &cover) {
+  assert(options.phaseAdapter);
+  auto inverter = cast<hw::HWModuleOp>(options.phaseAdapter->module);
+  const auto &network = cutEnumerator.getLogicNetwork();
+  auto order = cutEnumerator.getProcessingOrder();
+
+  // Validate the selected cover before modifying any IR.
+  for (uint32_t index : order) {
+    if (!cover.isLive(index))
+      continue;
+    auto selection = cover.getSelection(index);
+    if (!selection.match)
+      return emitError(network.getValue(index).getLoc(),
+                       "No matching cut found for value: ")
+             << network.getValue(index);
+    if (!selection.match->getMatch().nativeCost)
+      return emitError(network.getValue(index).getLoc(),
+                       "selected cut has no native implementation");
+  }
+
+  // Retain the original topological order, including buffer aliases which
+  // do not have their own network index.
+  SmallVector<Operation *> originalLogic;
+  for (Operation &op : top->getRegion(0).front()) {
+    if (op.getNumResults() != 1 || isa<hw::ConstantOp>(op))
+      continue;
+    Value result = op.getResult(0);
+    if (!network.hasIndex(result))
+      continue;
+    uint32_t index = network.getIndex(result);
+    if (network.getGate(index).isLogicGate() ||
+        network.getValue(index) != result)
+      originalLogic.push_back(&op);
+  }
+
+  PatternRewriter rewriter(top->getContext());
+  SmallVector<std::array<Value, 2>, 0> values(network.size());
+  auto attachTiming = [&](Value value, Signal signal) {
+    if (options.attachDebugTiming)
+      value.getDefiningOp()->setAttr(
+          "test.arrival_times",
+          rewriter.getI64ArrayAttr({cover.getArrival(signal)}));
+  };
+  auto getValue = [&](Signal signal, Location loc) -> Value {
+    uint32_t index = signal.getIndex();
+    auto &phases = values[index];
+    if (!phases[0] && !phases[1]) {
+      phases[0] = network.getValue(index);
+      if (!phases[0]) {
+        assert(index == LogicNetwork::kConstant0 ||
+               index == LogicNetwork::kConstant1);
+        phases[0] = hw::ConstantOp::create(
+            rewriter, loc, APInt(1, index == LogicNetwork::kConstant1));
+      }
+    }
+    bool phase = signal.isInverted();
+    if (!phases[phase]) {
+      phases[phase] = hw::InstanceOp::create(rewriter, loc, inverter,
+                                             "mapped_inv", phases[!phase])
+                          .getResult(0);
+      attachTiming(phases[phase], signal);
+    }
+    return phases[phase];
+  };
+
+  // Materialize each selected cell at its native phase. Cache adapters by
+  // subject value and phase, so timing and area agree with the selected cover.
+  for (uint32_t index : order) {
+    if (!cover.isLive(index))
+      continue;
+    auto [cut, match] = cover.getSelection(index);
+    const auto &binding = match->getBinding();
+    auto *root = network.getGate(index).getOperation();
+    rewriter.setInsertionPoint(root);
+    SmallVector<Value> inputs;
+    for (unsigned pin = 0; pin != binding.getNumInputs(); ++pin) {
+      uint32_t input = cut->inputs[binding.getCutInputForPatternInput(pin)];
+      inputs.push_back(getValue(
+          Signal(input, binding.isPatternInputNegated(pin)), root->getLoc()));
+    }
+
+    bool phase = binding.isOutputNegated(0);
+    auto cell = cast<hw::HWModuleOp>(match->getMatch().nativeCost->module);
+    values[index][phase] =
+        hw::InstanceOp::create(rewriter, root->getLoc(), cell, "mapped", inputs)
+            .getResult(0);
+    attachTiming(values[index][phase], Signal(index, phase));
+    if (network.isPrimaryOutput(index))
+      (void)getValue(Signal(index, false), root->getLoc());
+    cutEnumerator.noteCutRewritten();
+  }
+
+  for (Operation *op : llvm::reverse(originalLogic)) {
+    if (op->use_empty()) {
+      rewriter.eraseOp(op);
+      continue;
+    }
+    uint32_t index = network.getIndex(op->getResult(0));
+    rewriter.setInsertionPoint(op);
+    rewriter.replaceOp(op, getValue(Signal(index, false), op->getLoc()));
+  }
   return success();
 }

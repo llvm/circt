@@ -20,7 +20,7 @@ def TestPriorityCuts : Pass<"synth-test-priority-cuts", "hw::HWModuleOp"> {
   let summary = "Test priority cuts for synthesis";
   let options = [
     Option<"maxCutsPerRoot", "max-cuts-per-root", "int", "6",
-           "Maximum number of cuts to maintain per node">,
+           "Maximum number of non-trivial cuts to maintain per node">,
     Option<"maxCutInputSize", "max-cut-input-size", "int", "6",
            "Maximum number of cut inputs to consider">,
   ];
@@ -29,7 +29,7 @@ def TestPriorityCuts : Pass<"synth-test-priority-cuts", "hw::HWModuleOp"> {
 class CutRewriterPassBase<string name, string op> : Pass<name, op> {
   list<Option> baseOptions = [
     Option<"maxCutsPerRoot", "max-cuts-per-root", "int", "6",
-           "Maximum number of cuts to maintain per node">,
+           "Maximum number of non-trivial cuts to maintain per node">,
     Option<"strategy", "strategy", "synth::OptimizationStrategy",
            /*default=*/"synth::OptimizationStrategyTiming",
            "Optimization strategy (area vs. timing)",
@@ -64,9 +64,16 @@ def TechMapper : CutRewriterPassBase<"synth-tech-mapper", "mlir::ModuleOp"> {
     since testing cut enumeration and pattern matching algorithms directly
     would otherwise be difficult without a concrete application.
 
-    Supports both area and timing optimization strategies.
+    Supports both area and timing optimization strategies. When a library
+    inverter is available, phase-aware recovery can share phase adapters
+    across cells and try joint replacements in bounded fanout windows.
   }];
-  let options = baseOptions;
+  let options = baseOptions # [
+    Option<"phaseAwareRecovery", "phase-aware-recovery", "bool", "false",
+           "Share phase adapters and try bounded joint cut replacements">,
+    Option<"maxFanoutWindows", "max-fanout-windows", "unsigned", "16",
+           "Maximum joint replacements to search per module in phase-aware recovery">
+  ];
   let dependentDialects = ["hw::HWDialect"];
 }
 
