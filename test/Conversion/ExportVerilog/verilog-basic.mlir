@@ -468,6 +468,10 @@ hw.module @ExternMods(in %a_in: i8) {
   // CHECK:   .CFG("STRING")
   // CHECK: ) xyz3
   hw.instance "xyz3" @AParameterizedExtModule<CFG: none = #hw.param.verbatim<"\"STRING\"">>(in: %a_in: i8) -> (out: i1)
+  // CHECK: AParameterizedExtModule #(
+  // CHECK:   .CFG()
+  // CHECK: ) xyz4
+  hw.instance "xyz4" @AParameterizedExtModule<CFG: none = #hw.param.verbatim<"">>(in: %a_in: i8) -> (out: i1)
 }
 
 hw.module.extern @MyParameterizedExtModule<DEFAULT: i32, DEPTH: f64, FORMAT: none,

@@ -2071,8 +2071,10 @@ ModuleEmitter::printParamValue(PPS &ps, Attribute value,
     return {Symbol, IsUnsigned};
   }
   if (auto verbatimParam = dyn_cast<ParamVerbatimAttr>(value)) {
+    // The printer does not accept empty strings.
     auto text = verbatimParam.getValue().getValue();
-    ps << PPExtString(text);
+    if (!text.empty())
+      ps << PPExtString(text);
     return {Symbol, IsUnsigned};
   }
   if (auto parameterRef = dyn_cast<ParamDeclRefAttr>(value)) {
