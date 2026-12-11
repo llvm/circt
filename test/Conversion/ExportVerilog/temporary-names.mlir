@@ -127,7 +127,7 @@ hw.module @Collisions(in %a: i4, in %b: i4, in %a_very_long_port_name: i4, in %a
   // CHECK-NEXT: wire [3:0] _and = a_very_long_port_name & another_long_port_name;
   %2 = comb.and %a_very_long_port_name, %another_long_port_name : i4
   // DEFAULT-NEXT: wire [3:0] _and2_a_very_long_port_name_b = a_very_long_port_name & b;
-  // SHORT-NEXT: wire [3:0] _and2_0 = a_very_long_port_name & b;
+  // SHORT-NEXT: wire [3:0] _and_0 = a_very_long_port_name & b;
   %5 = comb.and %a_very_long_port_name, %b : i4
   %3 = comb.add %0, %0, %2 : i4
   %4 = comb.add %1, %1, %2 : i4
