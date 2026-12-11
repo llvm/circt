@@ -98,7 +98,7 @@ static bool isSelfWrite(Value dst, Value src) {
 
   return TypeSwitch<Operation *, bool>(srcOp)
       .Case<hw::StructExtractOp>([&](auto extract) {
-        auto toField = dyn_cast<sv::StructFieldOp>(dstOp);
+        auto toField = dyn_cast<sv::StructFieldRefOp>(dstOp);
         if (!toField)
           return false;
         if (toField.getFieldAttr() != extract.getFieldNameAttr())
@@ -148,7 +148,7 @@ bool PrettifyVerilogPass::splitStructAssignment(OpBuilder &builder,
       continue;
 
     auto &[loc, value] = it->second;
-    auto ref = sv::StructFieldOp::create(builder, loc, dst, name);
+    auto ref = sv::StructFieldRefOp::create(builder, loc, dst, name);
     if (!splitAssignment(builder, ref, value))
       sv::PAssignOp::create(builder, loc, ref, value);
   }
@@ -512,7 +512,7 @@ void PrettifyVerilogPass::processPostOrder(Block &body) {
     // block as their use.  This will allow the verilog emitter to inline
     // constant expressions and avoids ReadInOutOp from preventing motion.
     if (matchPattern(&op, mlir::m_Constant()) ||
-        isa<sv::ReadInOutOp, sv::ArrayIndexInOutOp, sv::StructFieldOp,
+        isa<sv::ReadInOutOp, sv::ArrayIndexInOutOp, sv::StructFieldRefOp,
             sv::IndexedPartSelectInOutOp, hw::ParamValueOp>(op)) {
       sinkOrCloneOpToUses(&op);
       continue;

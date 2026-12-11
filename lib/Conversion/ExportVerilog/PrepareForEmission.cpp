@@ -1096,7 +1096,7 @@ static LogicalResult legalizeHWModule(Block &block,
 
       for (auto [input, field] :
            llvm::zip(structCreateOp.getInput(), structType.getElements())) {
-        auto target = sv::StructFieldOp::create(builder, wireOp, field.name);
+        auto target = sv::StructFieldRefOp::create(builder, wireOp, field.name);
         if (procedural)
           BPAssignOp::create(builder, target, input);
         else

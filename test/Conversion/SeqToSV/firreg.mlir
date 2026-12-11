@@ -499,7 +499,7 @@ hw.module private @initStruct(in %clock: !seq.clock) {
   // CHECK-NEXT:       }
   // CHECK-NEXT:       sv.ifdef.procedural @RANDOMIZE_REG_INIT {
   // CHECK:              %[[EXTRACT:.*]] = comb.extract %{{.*}} from 0 : (i32) -> i1
-  // CHECK-NEXT:         %[[INOUT:.*]] = sv.struct_field %r["a"] : !sv.var<!hw.struct<a: i1>>
+  // CHECK-NEXT:         %[[INOUT:.*]] = sv.struct_field_ref %r["a"] : !sv.var<!hw.struct<a: i1>>
   // CHECK-NEXT:         sv.bpassign %[[INOUT]], %[[EXTRACT]] : !sv.var<i1>, i1
   // CHECK:            }
   // CHECK-NEXT:     }

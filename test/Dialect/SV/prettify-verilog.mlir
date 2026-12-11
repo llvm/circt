@@ -101,8 +101,8 @@ hw.module @sinkReadInOut(in %clk: i1) {
   %myreg = sv.var  : !sv.var<!hw.array<1xstruct<a: i48, b: i48>>>
   %false = hw.constant false
   %0 = sv.array_index_inout %myreg[%false]: !sv.var<!hw.array<1xstruct<a: i48, b: i48>>>, i1
-  %a = sv.struct_field %0["a"]: !sv.var<!hw.struct<a: i48, b: i48>>
-  %b = sv.struct_field %0["b"]: !sv.var<!hw.struct<a: i48, b: i48>>
+  %a = sv.struct_field_ref %0["a"]: !sv.var<!hw.struct<a: i48, b: i48>>
+  %b = sv.struct_field_ref %0["b"]: !sv.var<!hw.struct<a: i48, b: i48>>
   %2 = sv.read_inout %b : !sv.var<i48>
   sv.alwaysff(posedge %clk)  {
     sv.passign %a, %2 : !sv.var<i48>, i48
@@ -111,7 +111,7 @@ hw.module @sinkReadInOut(in %clk: i1) {
 // CHECK:  %myreg = sv.var
 // CHECK:  sv.alwaysff(posedge %clk)
 // CHECK:    sv.array_index_inout
-// CHECK:    sv.struct_field
+// CHECK:    sv.struct_field_ref
 // CHECK:    sv.read_inout
 
 // VERILOG:  struct packed {logic [47:0] a; logic [47:0] b; }[0:0] myreg;
@@ -257,7 +257,7 @@ hw.module private @ConnectToAllFields(in %clock: i1, in %reset: i1, in %value: i
   %0 = sv.read_inout %base : !sv.net<!hw.struct<a: i2>>
   %1 = hw.struct_inject %0["a"], %value : !hw.struct<a: i2>
   // CHECK: sv.always posedge %clock {
-  // CHECK:   [[FIELD_A:%.+]] = sv.struct_field %r["a"] : !sv.var<!hw.struct<a: i2>>
+  // CHECK:   [[FIELD_A:%.+]] = sv.struct_field_ref %r["a"] : !sv.var<!hw.struct<a: i2>>
   // CHECK:   sv.passign [[FIELD_A]], %value : !sv.var<i2>, i2
   // CHECK: }
 
@@ -275,7 +275,7 @@ hw.module private @ConnectSubfield(in %clock: i1, in %reset: i1, in %value: i2) 
 
   %0 = hw.struct_inject %val["a"], %value : !hw.struct<a: i2>
   // CHECK: sv.always posedge %clock {
-  // CHECK:   [[FIELD_A:%.+]] = sv.struct_field %r["a"] : !sv.var<!hw.struct<a: i2>>
+  // CHECK:   [[FIELD_A:%.+]] = sv.struct_field_ref %r["a"] : !sv.var<!hw.struct<a: i2>>
   // CHECK:   sv.passign [[FIELD_A]], %value : !sv.var<i2>, i2
   // CHECK: }
 
@@ -294,9 +294,9 @@ hw.module private @ConnectSubfields(in %clock: i1, in %reset: i1, in %value2: i2
   %0 = hw.struct_inject %val["a"], %value2 : !hw.struct<a: i2, b: i3>
   %1 = hw.struct_inject %0["b"], %value3 : !hw.struct<a: i2, b: i3>
   // CHECK: sv.always posedge %clock {
-  // CHECK:   [[FIELD_A:%.+]] = sv.struct_field %r["a"] : !sv.var<!hw.struct<a: i2, b: i3>>
+  // CHECK:   [[FIELD_A:%.+]] = sv.struct_field_ref %r["a"] : !sv.var<!hw.struct<a: i2, b: i3>>
   // CHECK:   sv.passign [[FIELD_A]], %value2 : !sv.var<i2>, i2
-  // CHECK:   [[FIELD_B:%.+]] = sv.struct_field %r["b"] : !sv.var<!hw.struct<a: i2, b: i3>>
+  // CHECK:   [[FIELD_B:%.+]] = sv.struct_field_ref %r["b"] : !sv.var<!hw.struct<a: i2, b: i3>>
   // CHECK:   sv.passign [[FIELD_B]], %value3 : !sv.var<i3>, i3
   // CHECK: }
 
@@ -317,7 +317,7 @@ hw.module private @ConnectSubfieldOverwrite(in %clock: i1, in %reset: i1, in %va
   %0 = hw.struct_inject %val["a"], %value2 : !hw.struct<a: i2, b: i3>
   %1 = hw.struct_inject %0["a"], %value3 : !hw.struct<a: i2, b: i3>
   // CHECK: sv.always posedge %clock {
-  // CHECK:   [[FIELD:%.+]] = sv.struct_field %r["a"] : !sv.var<!hw.struct<a: i2, b: i3>>
+  // CHECK:   [[FIELD:%.+]] = sv.struct_field_ref %r["a"] : !sv.var<!hw.struct<a: i2, b: i3>>
   // CHECK:   sv.passign [[FIELD]], %value3 : !sv.var<i2>, i2
   // CHECK: }
 
@@ -337,8 +337,8 @@ hw.module private @ConnectNestedSubfield(in %clock: i1, in %reset: i1, in %value
   %2 = hw.struct_inject %val["a"], %1 : !hw.struct<a: !hw.struct<b: i2>>
 
   // CHECK: sv.always posedge %clock {
-  // CHECK:   [[FIELD_A:%.+]] = sv.struct_field %r["a"] : !sv.var<!hw.struct<a: !hw.struct<b: i2>>>
-  // CHECK:   [[FIELD_B:%.+]] = sv.struct_field [[FIELD_A]]["b"] : !sv.var<!hw.struct<b: i2>>
+  // CHECK:   [[FIELD_A:%.+]] = sv.struct_field_ref %r["a"] : !sv.var<!hw.struct<a: !hw.struct<b: i2>>>
+  // CHECK:   [[FIELD_B:%.+]] = sv.struct_field_ref [[FIELD_A]]["b"] : !sv.var<!hw.struct<b: i2>>
   // CHECK:   sv.passign [[FIELD_B]], %value : !sv.var<i2>, i2
   // CHECK: }
 
@@ -559,9 +559,9 @@ hw.module private @ConnectNestedFieldsAndIndices(in %clock: i1, in %reset: i1, i
 
   // CHECK: sv.always posedge %clock {
   // CHECK:   [[ARR_1:%.+]] = sv.array_index_inout %r[%c1_i3] : !sv.var<!hw.array<5xstruct<a: !hw.array<3xstruct<b: i2>>>>>, i3
-  // CHECK:   [[STRUCT_A:%.+]] = sv.struct_field [[ARR_1]]["a"] : !sv.var<!hw.struct<a: !hw.array<3xstruct<b: i2>>>>
+  // CHECK:   [[STRUCT_A:%.+]] = sv.struct_field_ref [[ARR_1]]["a"] : !sv.var<!hw.struct<a: !hw.array<3xstruct<b: i2>>>>
   // CHECK:   [[ARR_1:%.+]] = sv.array_index_inout [[STRUCT_A]][%c1_i2] : !sv.var<!hw.array<3xstruct<b: i2>>>, i2
-  // CHECK:   [[STRUCT_B:%.+]] = sv.struct_field [[ARR_1]]["b"] : !sv.var<!hw.struct<b: i2>>
+  // CHECK:   [[STRUCT_B:%.+]] = sv.struct_field_ref [[ARR_1]]["b"] : !sv.var<!hw.struct<b: i2>>
   // CHECK:   sv.passign [[STRUCT_B]], %value : !sv.var<i2>, i2
   // CHECK: }
 
