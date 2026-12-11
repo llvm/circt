@@ -63,6 +63,7 @@ FailureOr<BinaryTruthTable> getTruthTable(ValueRange values, Block *block);
 class CutRewritePatternSet;
 class CutRewriter;
 class CutEnumerator;
+class CutCover;
 struct CutRewritePattern;
 struct CutRewriterOptions;
 class LogicNetwork;
@@ -358,7 +359,6 @@ struct MatchBinding {
   static MatchBinding getIdentity(unsigned numInputs);
 
   unsigned getNumInputs() const { return patternInputToCutInput.size(); }
-  unsigned getPatternInputForCutInput(unsigned cutInputIndex) const;
   unsigned getCutInputForPatternInput(unsigned patternInputIndex) const {
     return patternInputToCutInput[patternInputIndex];
   }
@@ -397,6 +397,15 @@ struct PatternImplementation {
 struct MatchResult {
   /// Area cost of implementing this cut with the pattern.
   double area = 0.0;
+
+  /// Cost of the native implementation before any phase adapters. The binding
+  /// specifies the native output phase and the phase required at each pin.
+  struct NativeCost {
+    Operation *module;
+    double area;
+    ArrayRef<DelayType> pinDelays;
+  };
+  std::optional<NativeCost> nativeCost;
 
   /// Default constructor.
   MatchResult() = default;
@@ -467,7 +476,7 @@ private:
   const CutRewritePattern *pattern = nullptr; ///< The matched library pattern
   SmallVector<DelayType, 1>
       arrivalTimes; ///< Arrival times of outputs from this pattern
-  /// Saved match data we reuse during area-flow reselection.
+  /// Binding and recipe shared by every cover that uses this match.
   MatchResult match;
   /// Area-flow estimate used by priority-cut ranking.
   double areaFlow = 0.0;
@@ -486,7 +495,6 @@ public:
   /// Get the arrival time of signals through this pattern.
   DelayType getArrivalTime(unsigned outputIndex) const;
   ArrayRef<DelayType> getArrivalTimes() const;
-  DelayType getWorstOutputArrivalTime() const;
 
   /// Get the library pattern that was matched.
   const CutRewritePattern *getPattern() const;
@@ -500,7 +508,7 @@ public:
   /// Get the per-input delays used when scoring this match.
   ArrayRef<DelayType> getDelays() const;
 
-  /// Get the cached match payload used to rebuild this match.
+  /// Get the cached local costs and rewrite recipe.
   const MatchResult &getMatch() const { return match; }
 
   /// Get the stored pattern-specific implementation data, if any.
@@ -510,9 +518,6 @@ public:
 
   /// Get the binding between cut inputs and pattern pins.
   const MatchBinding &getBinding() const { return match.getBinding(); }
-
-  /// Get the delay for a cut input after accounting for input permutation.
-  DelayType getDelayForCutInput(unsigned cutInputIndex) const;
 };
 
 /// Represents a cut in the combinational logic network.
@@ -537,7 +542,8 @@ class Cut {
   /// Computed lazily from the truth table when first accessed.
   mutable std::optional<NPNClass> npnClass;
 
-  std::optional<MatchedPattern> matchedPattern;
+  SmallVector<MatchedPattern, 1> matches;
+  friend class CutSet;
 
   /// Root index in LogicNetwork (0 indicates no root for a trivial cut).
   /// The root node produces the output of the cut.
@@ -643,14 +649,10 @@ public:
   LogicalResult getInputArrivalTimes(CutEnumerator &enumerator,
                                      SmallVectorImpl<DelayType> &results) const;
 
-  /// Matched pattern for this cut.
-  void setMatchedPattern(MatchedPattern pattern) {
-    matchedPattern = std::move(pattern);
-  }
-
-  /// Get the matched pattern for this cut.
-  const std::optional<MatchedPattern> &getMatchedPattern() const {
-    return matchedPattern;
+  /// The preferred seed implementation, followed by retained alternatives.
+  ArrayRef<MatchedPattern> getMatches() const { return matches; }
+  const MatchedPattern *getSeedMatch() const {
+    return matches.empty() ? nullptr : &matches.front();
   }
 };
 
@@ -668,30 +670,18 @@ public:
 class CutSet {
 private:
   llvm::SmallVector<Cut *, 12> cuts; ///< Collection of cuts for this node
-  Cut *bestCut = nullptr;
+  const Cut *seedCut = nullptr;
   bool isFrozen = false; ///< Whether cut set is finalized
 
 public:
-  /// Latest time this node is allowed to arrive.
-  DelayType requiredTime = std::numeric_limits<DelayType>::max();
-
-  /// Arrival time of the currently selected cut.
-  DelayType bestArrivalTime = 0;
-
-  /// Current area-flow score for the selected cut.
-  double areaFlow = 0.0;
-
-  /// Check if this cut set has a valid matched pattern.
-  bool isMatched() const { return bestCut; }
-
-  /// Get the cut associated with the best matched pattern.
-  Cut *getBestMatchedCut() const;
+  /// Get the seed cut selected during enumeration.
+  const Cut *getSeedCut() const { return seedCut; }
 
   /// Finalize the cut set by removing duplicates and selecting the best
   /// pattern.
   void finalize(
       const CutRewriterOptions &options,
-      llvm::function_ref<std::optional<MatchedPattern>(const Cut &)> matchCut,
+      llvm::function_ref<SmallVector<MatchedPattern, 1>(const Cut &)> matchCut,
       const LogicNetwork &logicNetwork);
 
   /// Get the number of cuts in this set.
@@ -703,9 +693,6 @@ public:
 
   /// Get read-only access to all cuts in this set.
   ArrayRef<Cut *> getCuts() const;
-
-  /// Replace the currently selected cut during area recovery.
-  void setBestCut(Cut *cut) { bestCut = cut; }
 };
 
 /// Ordering hook for retaining a cut under an additional optimization view.
@@ -725,6 +712,21 @@ bool compareCutsByAreaFlow(const Cut &lhs, const Cut &rhs);
 /// Compare matched cuts by local area, then timing and cut size.
 bool compareCutsByArea(const Cut &lhs, const Cut &rhs);
 
+enum class CutRecovery { AreaFlow, ExactArea, FanoutWindow };
+
+struct CutRecoveryRound {
+  CutRecovery kind;
+  /// Compare the resulting cover against the best feasible cover so far.
+  bool checkpoint = true;
+};
+
+/// Shared phase adapter for technology mapping. The module must implement NOT.
+struct CutPhaseAdapter {
+  Operation *module;
+  double area;
+  DelayType delay;
+};
+
 /// Configuration options for the cut-based rewriting algorithm.
 ///
 /// These options control various aspects of the rewriting process including
@@ -742,10 +744,33 @@ struct CutRewriterOptions {
   /// This bounds non-trivial cuts; the trivial cut is retained separately.
   unsigned maxCutSizePerRoot;
 
+  /// Optional retention order. The strategy still selects and retains the seed.
+  CutComparator cutRanking;
+
   /// Additional ranking views that reserve cuts in the bounded set. This
   /// allows a mapper to preserve candidates that are promising for a later
   /// optimization phase even when the primary seed ranking differs.
   SmallVector<AdditionalCutRanking, 1> additionalCutRankings;
+
+  /// Independent budget for implementations of the same retained cut.
+  unsigned maxMatchesPerCut = 1;
+
+  /// Default recovery schedule, including the points where covers compete.
+  SmallVector<CutRecoveryRound, 7> recoveryRounds{
+      {CutRecovery::AreaFlow, false}, {CutRecovery::ExactArea},
+      {CutRecovery::AreaFlow, false}, {CutRecovery::ExactArea},
+      {CutRecovery::ExactArea},       {CutRecovery::ExactArea},
+      {CutRecovery::ExactArea}};
+
+  /// Explicit limits on observed values. Other outputs use the worst arrival
+  /// of the seed cover throughout recovery.
+  ArrayRef<std::pair<Value, DelayType>> outputRequiredTimes;
+
+  /// Enable native phase costing and shared inverter emission.
+  std::optional<CutPhaseAdapter> phaseAdapter;
+
+  /// Maximum windows evaluated by a fanout-window recovery round.
+  unsigned maxFanoutWindows = 16;
 
   /// Fail if there is a root operation that has no matching pattern.
   bool allowNoMatch = false;
@@ -811,8 +836,7 @@ public:
   /// for combinational logic operations.
   LogicalResult enumerateCuts(
       Operation *topOp,
-      llvm::function_ref<std::optional<MatchedPattern>(const Cut &)> matchCut =
-          [](const Cut &) { return std::nullopt; });
+      llvm::function_ref<SmallVector<MatchedPattern, 1>(const Cut &)> matchCut);
 
   /// Create a new cut set for an index.
   /// The index must not already have a cut set.
@@ -834,18 +858,6 @@ public:
 
   void dump() const;
 
-  /// Compute required times from the current timing-feasible seed mapping.
-  void computeRequiredTimes();
-
-  /// Re-select cuts using area-flow while preserving required times.
-  void reselectCutsForAreaFlow();
-
-  /// Re-select cuts using exact-area deref/ref while preserving required times.
-  void reselectCutsForExactArea();
-
-  /// Return the total area of the currently selected cut cover.
-  double getSelectedArea();
-
   /// Get cut sets (indexed by LogicNetwork index).
   const llvm::DenseMap<uint32_t, CutSet *> &getCutSets() const {
     return cutSets;
@@ -864,6 +876,9 @@ private:
   /// CutSets are allocated from the bump allocator.
   llvm::DenseMap<uint32_t, CutSet *> cutSets;
 
+  /// Statistics for cut enumeration and rewriting.
+  CutEnumeratorStats stats;
+
   /// Typed bump allocators for fast allocation with destructors.
   TrackedSpecificBumpPtrAllocator<Cut> cutAllocator;
   TrackedSpecificBumpPtrAllocator<CutSet> cutSetAllocator;
@@ -876,13 +891,10 @@ private:
 
   /// Function to match cuts against available patterns.
   /// Set during enumeration and used when finalizing cut sets.
-  llvm::function_ref<std::optional<MatchedPattern>(const Cut &)> matchCut;
+  llvm::function_ref<SmallVector<MatchedPattern, 1>(const Cut &)> matchCut;
 
   /// Flat logic network representation used during enumeration/rewrite.
   LogicNetwork logicNetwork;
-
-  /// Statistics for cut enumeration (number of cuts allocated, etc.).
-  CutEnumeratorStats stats;
 
 public:
   /// Get the logic network (read-only).
@@ -1060,10 +1072,11 @@ private:
   getMatchingPatternsFromTruthTable(const Cut &cut) const;
 
   /// Match a cut against available patterns and compute arrival time.
-  std::optional<MatchedPattern> patternMatchCut(const Cut &cut);
+  SmallVector<MatchedPattern, 1> patternMatchCut(const Cut &cut);
 
   /// Perform the actual circuit rewriting using selected patterns.
-  LogicalResult runBottomUpRewrite(Operation *topOp);
+  LogicalResult runBottomUpRewrite(Operation *topOp, const CutCover &cover);
+  LogicalResult rewriteNativeCover(Operation *topOp, const CutCover &cover);
 
   /// Configuration options
   const CutRewriterOptions &options;

@@ -137,10 +137,16 @@ struct TechLibraryPattern : public CutRewritePattern {
   }
 
   /// Match the cut set against this library primitive
-  std::optional<MatchResult> match(CutEnumerator &, const Cut &cut,
+  std::optional<MatchResult> match(CutEnumerator &enumerator, const Cut &cut,
                                    const MatchBinding &binding) const override {
-    if (!binding.hasNegation())
-      return MatchResult(area, delay);
+    std::optional<MatchResult::NativeCost> native;
+    if (enumerator.getOptions().phaseAdapter)
+      native = MatchResult::NativeCost{module, area, delay};
+    if (!binding.hasNegation()) {
+      MatchResult result(area, delay);
+      result.nativeCost = native;
+      return result;
+    }
     // The per-input delay model cannot represent an output inverter on a
     // zero-input constant cell. Keep such matches on the direct path above.
     if (!fastestInverter || cut.inputs.empty())
@@ -168,6 +174,7 @@ struct TechLibraryPattern : public CutRewritePattern {
     }
     MatchResult result;
     result.area = totalArea;
+    result.nativeCost = native;
     result.setOwnedDelays(std::move(delays));
     result.setImplementation(std::move(implementation));
     return result;
@@ -359,6 +366,15 @@ struct TechMapperPass : public impl::TechMapperBase<TechMapperPass> {
     options.npnTable = npnTable.get();
     options.additionalCutRankings.push_back({compareCutsByAreaFlow, 1});
     options.additionalCutRankings.push_back({compareCutsByArea, 1});
+    if (phaseAwareRecovery && fastestInverter) {
+      options.phaseAdapter =
+          CutPhaseAdapter{fastestInverter->module.getOperation(),
+                          fastestInverter->area, fastestInverter->delay};
+      options.maxMatchesPerCut = 4;
+      options.maxFanoutWindows = maxFanoutWindows;
+      if (maxFanoutWindows)
+        options.recoveryRounds.push_back({CutRecovery::FanoutWindow});
+    }
     std::atomic<uint64_t> numCutsCreatedCount = 0;
     std::atomic<uint64_t> numCutSetsCreatedCount = 0;
     std::atomic<uint64_t> numCutsRewrittenCount = 0;
