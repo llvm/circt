@@ -413,14 +413,14 @@ hw.module @wires(in %in4: i4, in %in8: i8, out a: i4, out b: i8, out c: i8) {
 
   // Packed arrays.
 
-  %subscript = sv.array_index_inout %myArray1[%in4] : !sv.net<!hw.array<42 x i8>>, i4
+  %subscript = sv.array_index %myArray1[%in4] : !sv.net<!hw.array<42 x i8>>, i4
   // CHECK-NEXT: assign myArray1[in4] = in8;
   sv.assign %subscript, %in8 : !sv.net<i8>, i8
 
   %memout1 = sv.read_inout %subscript : !sv.net<i8>
 
     // Unpacked arrays, and unpacked arrays of packed arrays.
-  %subscriptu = sv.array_index_inout %myUArray1[%in4] : !sv.net<!hw.uarray<42 x i8>>, i4
+  %subscriptu = sv.array_index %myUArray1[%in4] : !sv.net<!hw.uarray<42 x i8>>, i4
   // CHECK-NEXT: assign myUArray1[in4] = in8;
   sv.assign %subscriptu, %in8 : !sv.net<i8>, i8
 
@@ -690,7 +690,7 @@ hw.module @longvariadic(in %a: i8, out b: i8) {
 hw.module @ArrayLHS(in %clock: i1) {
   %false = hw.constant false
   %memory_r_en_pipe = sv.var  : !sv.var<!hw.uarray<1xi1>>
-  %3 = sv.array_index_inout %memory_r_en_pipe[%false] : !sv.var<!hw.uarray<1xi1>>, i1
+  %3 = sv.array_index %memory_r_en_pipe[%false] : !sv.var<!hw.uarray<1xi1>>, i1
   sv.alwaysff(posedge %clock)  {
     sv.passign %3, %false : !sv.var<i1>, i1
   }

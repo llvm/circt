@@ -241,7 +241,7 @@ hw.module @array_reg_mux_2(in %clock: i1, in %arg0: i8, in %arg1: i8, in %sel: i
   // CHECK:     sv.bpassign %casez_tmp, %1 : !sv.var<i8>, i8
   // CHECK:   }
   // CHECK: }
-  %1 = sv.array_index_inout %reg[%sel] : !sv.var<!hw.array<2xi8>>, i1
+  %1 = sv.array_index %reg[%sel] : !sv.var<!hw.array<2xi8>>, i1
   // CHECK: %2 = sv.read_inout %casez_tmp : !sv.var<i8>
   %2 = sv.read_inout %1 : !sv.var<i8>
   // CHECK: hw.output %2 : i8
@@ -287,7 +287,7 @@ hw.module @array_reg_mux_4(in %arg0: i8, in %arg1: i8, in %arg2: i8,
   // CHECK:     sv.bpassign %casez_tmp, %3 : !sv.var<i8>, i8
   // CHECK:   }
   // CHECK: }
-  %1 = sv.array_index_inout %reg[%sel] : !sv.var<!hw.array<4xi8>>, i2
+  %1 = sv.array_index %reg[%sel] : !sv.var<!hw.array<4xi8>>, i2
   // CHECK: %4 = sv.read_inout %casez_tmp : !sv.var<i8>
   %2 = sv.read_inout %1 : !sv.var<i8>
   // CHECK: hw.output %4 : i8

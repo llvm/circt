@@ -106,7 +106,7 @@ static bool isSelfWrite(Value dst, Value src) {
         return isSelfWrite(toField.getInput(), extract.getInput());
       })
       .Case<hw::ArrayGetOp>([&](auto get) {
-        auto toGet = dyn_cast<sv::ArrayIndexInOutOp>(dstOp);
+        auto toGet = dyn_cast<sv::ArrayIndexOp>(dstOp);
         if (!toGet || toGet.getIndex().getType() != get.getIndex().getType())
           return false;
         auto toIdx = getInt(toGet.getIndex());
@@ -172,7 +172,7 @@ bool PrettifyVerilogPass::splitArrayAssignment(OpBuilder &builder,
     auto loc = op.getLoc();
     auto index = hw::ConstantOp::create(builder, loc, zero);
 
-    auto field = sv::ArrayIndexInOutOp::create(builder, loc, dst, index);
+    auto field = sv::ArrayIndexOp::create(builder, loc, dst, index);
     if (!splitAssignment(builder, field, value))
       sv::PAssignOp::create(builder, loc, field, value);
     return true;
@@ -261,7 +261,7 @@ bool PrettifyVerilogPass::splitArrayAssignment(OpBuilder &builder,
     if (i == last)
       continue;
     auto index = hw::ConstantOp::create(builder, loc, i);
-    auto field = sv::ArrayIndexInOutOp::create(builder, loc, dst, index);
+    auto field = sv::ArrayIndexOp::create(builder, loc, dst, index);
     if (!splitAssignment(builder, field, value))
       sv::PAssignOp::create(builder, loc, field, value);
     last = i;
@@ -512,7 +512,7 @@ void PrettifyVerilogPass::processPostOrder(Block &body) {
     // block as their use.  This will allow the verilog emitter to inline
     // constant expressions and avoids ReadInOutOp from preventing motion.
     if (matchPattern(&op, mlir::m_Constant()) ||
-        isa<sv::ReadInOutOp, sv::ArrayIndexInOutOp, sv::StructFieldInOutOp,
+        isa<sv::ReadInOutOp, sv::ArrayIndexOp, sv::StructFieldInOutOp,
             sv::IndexedPartSelectInOutOp, hw::ParamValueOp>(op)) {
       sinkOrCloneOpToUses(&op);
       continue;

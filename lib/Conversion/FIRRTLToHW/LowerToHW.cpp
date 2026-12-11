@@ -3233,12 +3233,12 @@ Value FIRRTLLowering::getReadValue(Value v) {
     builder.setInsertionPoint(&theModule.getBodyBlock()->front());
   }
 
-  // Instead of creating `ReadInOutOp` for `ArrayIndexInOutOp`, create
+  // Instead of creating `ReadInOutOp` for `ArrayIndexOp`, create
   // `ArrayGetOp` for root arrays.
-  if (auto arrayIndexInout = v.getDefiningOp<sv::ArrayIndexInOutOp>()) {
-    result = getReadValue(arrayIndexInout.getInput());
+  if (auto arrayIndex = v.getDefiningOp<sv::ArrayIndexOp>()) {
+    result = getReadValue(arrayIndex.getInput());
     result = builder.createOrFold<hw::ArrayGetOp>(result,
-                                                  arrayIndexInout.getIndex());
+                                                  arrayIndex.getIndex());
   } else {
     // Otherwise, create a read inout operation.
     result = builder.createOrFold<sv::ReadInOutOp>(v);
@@ -3480,11 +3480,11 @@ FailureOr<Value> FIRRTLLowering::lowerSubindex(SubindexOp op, Value input) {
               .getNumElements()),
       op.getIndex());
 
-  // If the input has an inout type, we need to lower to ArrayIndexInOutOp;
+  // If the input has an inout type, we need to lower to ArrayIndexOp;
   // otherwise hw::ArrayGetOp.
   Value result;
   if (sv::getHandleElementType(input.getType()))
-    result = builder.createOrFold<sv::ArrayIndexInOutOp>(input, iIdx);
+    result = builder.createOrFold<sv::ArrayIndexOp>(input, iIdx);
   else
     result = builder.createOrFold<hw::ArrayGetOp>(input, iIdx);
   if (auto *definingOp = result.getDefiningOp())
@@ -3504,11 +3504,11 @@ FailureOr<Value> FIRRTLLowering::lowerSubaccess(SubaccessOp op, Value input) {
     return failure();
   }
 
-  // If the input has an inout type, we need to lower to ArrayIndexInOutOp;
+  // If the input has an inout type, we need to lower to ArrayIndexOp;
   // otherwise, lower the op to array indexing.
   Value result;
   if (sv::getHandleElementType(input.getType()))
-    result = builder.createOrFold<sv::ArrayIndexInOutOp>(input, valueIdx);
+    result = builder.createOrFold<sv::ArrayIndexOp>(input, valueIdx);
   else
     result = createArrayIndexing(input, valueIdx);
   if (auto *definingOp = result.getDefiningOp())

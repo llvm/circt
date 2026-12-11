@@ -413,12 +413,12 @@ hw.module @MMIOAxiReadWriteMux(out cmd : !hw.typealias<@pycde::@MMIOIntermediate
 // CHECK-LABEL:  hw.module @UnpackedArrayInout() {
 // CHECK-NEXT:     %vec_a = sv.var : !sv.var<!hw.uarray<16xi32>>
 // CHECK-NEXT:     %c0_i4 = hw.constant 0 : i4
-// CHECK-NEXT:     [[R0:%.+]] = sv.array_index_inout %vec_a[%c0_i4] : !sv.var<!hw.uarray<16xi32>>, i4
+// CHECK-NEXT:     [[R0:%.+]] = sv.array_index %vec_a[%c0_i4] : !sv.var<!hw.uarray<16xi32>>, i4
 // CHECK-NEXT:     sv.read_inout [[R0]] : !sv.var<i32>
 hw.module @UnpackedArrayInout() {
     %vec_a = sv.var : !sv.var<!hw.uarray<16xsi32>>
     %1 = hw.constant 0 : i4
-    %2 = sv.array_index_inout %vec_a[%1] : !sv.var<!hw.uarray<16xsi32>>, i4
+    %2 = sv.array_index %vec_a[%1] : !sv.var<!hw.uarray<16xsi32>>, i4
     %3 = sv.read_inout %2 : !sv.var<si32>
 }
 

@@ -1505,7 +1505,7 @@ struct ArraySlice {
     if (!op)
       return std::nullopt;
     return TypeSwitch<Operation *, std::optional<ArraySlice>>(op)
-        .Case<hw::ArrayGetOp, ArrayIndexInOutOp>(
+        .Case<hw::ArrayGetOp, ArrayIndexOp>(
             [](auto arrayIndex) -> std::optional<ArraySlice> {
               hw::ConstantOp constant =
                   arrayIndex.getIndex()

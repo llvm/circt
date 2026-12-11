@@ -326,13 +326,12 @@ SmallVector<Value> FirRegLowering::createRandomizationVector(OpBuilder &builder,
         if (!iter.getType().isInteger(arrayIndexWith))
           iterValue = comb::ExtractOp::create(builder, loc, iterValue, 0,
                                               arrayIndexWith);
-        auto lhs =
-            sv::ArrayIndexInOutOp::create(builder, loc, logic, iterValue);
+        auto lhs = sv::ArrayIndexOp::create(builder, loc, logic, iterValue);
         sv::BPAssignOp::create(builder, loc, lhs, rhs);
       });
   builder.setInsertionPointAfter(forLoop);
   for (uint64_t x = 0; x < numRandomCalls; ++x) {
-    auto lhs = sv::ArrayIndexInOutOp::create(
+    auto lhs = sv::ArrayIndexOp::create(
         builder, loc, logic,
         getOrCreateConstant(loc, APInt(arrayIndexWith, x)));
     randValues.push_back(lhs.getResult());
@@ -595,7 +594,7 @@ void FirRegLowering::createTree(OpBuilder &builder, Value reg, Value term,
     // Create an array index op just after `reg`.
     OpBuilder::InsertionGuard guard(builder);
     builder.setInsertionPointAfterValue(reg);
-    return sv::ArrayIndexInOutOp::create(builder, reg.getLoc(), reg, idx);
+    return sv::ArrayIndexOp::create(builder, reg.getLoc(), reg, idx);
   };
 
   SmallVector<Value, 8> opsToDelete;
@@ -809,7 +808,7 @@ void FirRegLowering::initializeRegisterElements(Location loc,
     for (unsigned i = 0, e = array.getNumElements(); i < e; ++i) {
       auto index = getOrCreateConstant(loc, APInt(llvm::Log2_64_Ceil(e), i));
       initializeRegisterElements(
-          loc, builder, sv::ArrayIndexInOutOp::create(builder, loc, reg, index),
+          loc, builder, sv::ArrayIndexOp::create(builder, loc, reg, index),
           randomSource, pos);
     }
   } else if (auto structType = hw::type_dyn_cast<hw::StructType>(type)) {

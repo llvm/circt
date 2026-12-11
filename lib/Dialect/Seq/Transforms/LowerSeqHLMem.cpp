@@ -107,8 +107,7 @@ public:
             Location l = loc;
             // Perform write upon write enable being high.
             sv::IfOp::create(rewriter, loc, en, [&] {
-              Value memLoc =
-                  sv::ArrayIndexInOutOp::create(rewriter, l, svMem, a);
+              Value memLoc = sv::ArrayIndexOp::create(rewriter, l, svMem, a);
               sv::PAssignOp::create(rewriter, l, memLoc, d);
             });
           }
@@ -139,7 +138,7 @@ public:
 
       // Create a combinational read.
       Value memLoc =
-          sv::ArrayIndexInOutOp::create(rewriter, loc, svMem, readAddress);
+          sv::ArrayIndexOp::create(rewriter, loc, svMem, readAddress);
       Value readData = sv::ReadInOutOp::create(rewriter, loc, memLoc);
       if (latency > 0) {
         // Register the read data.

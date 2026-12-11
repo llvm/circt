@@ -579,7 +579,7 @@ LogicalResult ManifestRomLowering::createRomModule(
       comb::ExtractOp::create(rewriter, loc, inputAddress, 0, addrBits);
   Value inputAddresReg = seq::CompRegOp::create(rewriter, loc, slimmedIdx, clk);
   auto readIdx =
-      sv::ArrayIndexInOutOp::create(rewriter, loc, manifestReg, inputAddresReg);
+      sv::ArrayIndexOp::create(rewriter, loc, manifestReg, inputAddresReg);
   auto readData = sv::ReadInOutOp::create(rewriter, loc, readIdx);
   Value readDataReg = seq::CompRegOp::create(rewriter, loc, readData, clk);
   if (auto *term = romBody->getTerminator())
