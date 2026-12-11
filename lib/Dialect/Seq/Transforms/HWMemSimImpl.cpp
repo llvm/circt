@@ -109,8 +109,8 @@ static bool valueDefinedBeforeOp(Value value, Operation *op) {
 // annotations.
 static Value getMemoryRead(ImplicitLocOpBuilder &b, Value memory, Value addr,
                            bool addMuxPragmas) {
-  auto slot = sv::ReadInOutOp::create(
-      b, sv::ArrayIndexInOutOp::create(b, memory, addr));
+  auto slot =
+      sv::ReadInOutOp::create(b, sv::ArrayIndexRefOp::create(b, memory, addr));
   // If we don't want to add mux pragmas, just return the read value.
   if (!addMuxPragmas ||
       cast<hw::UnpackedArrayType>(
@@ -383,7 +383,7 @@ void HWMemSimImpl::generateMemory(HWModuleOp op, FirMemory mem) {
             b.createOrFold<comb::AndOp>(wmask.value(), writeWMode, false),
             false);
         sv::IfOp::create(b, wcond, [&]() {
-          Value slotReg = sv::ArrayIndexInOutOp::create(b, reg, writeAddr);
+          Value slotReg = sv::ArrayIndexRefOp::create(b, reg, writeAddr);
           sv::PAssignOp::create(
               b,
               b.createOrFold<sv::IndexedPartSelectInOutOp>(
@@ -441,7 +441,7 @@ void HWMemSimImpl::generateMemory(HWModuleOp op, FirMemory mem) {
         // Guard by corresponding mask bit.
         auto wcond = b.createOrFold<comb::AndOp>(en, wmask.value(), false);
         sv::IfOp::create(b, wcond, [&]() {
-          auto slot = sv::ArrayIndexInOutOp::create(b, reg, addr);
+          auto slot = sv::ArrayIndexRefOp::create(b, reg, addr);
           sv::PAssignOp::create(
               b,
               b.createOrFold<sv::IndexedPartSelectInOutOp>(
@@ -640,7 +640,7 @@ void HWMemSimImpl::generateMemory(HWModuleOp op, FirMemory mem) {
                         llvm::Log2_64_Ceil(mem.depth)))
                   iterValue = b.createOrFold<comb::ExtractOp>(
                       iterValue, 0, llvm::Log2_64_Ceil(mem.depth));
-                auto lhs = sv::ArrayIndexInOutOp::create(b, reg, iterValue);
+                auto lhs = sv::ArrayIndexRefOp::create(b, reg, iterValue);
                 auto rhs = b.createOrFold<comb::ExtractOp>(
                     sv::ReadInOutOp::create(b, randomMemReg), 0, mem.dataWidth);
                 sv::BPAssignOp::create(b, lhs, rhs);

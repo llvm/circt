@@ -28,7 +28,7 @@ public:
     return TypeSwitch<Operation *, ResultType>(op)
         .template Case<
             // Expressions
-            ReadInOutOp, ArrayIndexInOutOp, VerbatimExprOp, VerbatimExprSEOp,
+            ReadInOutOp, ArrayIndexRefOp, VerbatimExprOp, VerbatimExprSEOp,
             IndexedPartSelectInOutOp, IndexedPartSelectOp, StructFieldInOutOp,
             ConstantXOp, ConstantZOp, ConstantStrOp, MacroRefExprOp,
             MacroRefExprSEOp, UnpackedArrayCreateOp, UnpackedOpenArrayCastOp,
@@ -104,7 +104,7 @@ public:
 
   // Expressions
   HANDLE(ReadInOutOp, Unhandled);
-  HANDLE(ArrayIndexInOutOp, Unhandled);
+  HANDLE(ArrayIndexRefOp, Unhandled);
   HANDLE(VerbatimExprOp, Unhandled);
   HANDLE(VerbatimExprSEOp, Unhandled);
   HANDLE(IndexedPartSelectInOutOp, Unhandled);

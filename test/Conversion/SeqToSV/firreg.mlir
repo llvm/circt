@@ -131,17 +131,17 @@ hw.module @lowering(in %clk : !seq.clock, in %rst : i1, in %in : i32, out a : i3
   // CHECK-NEXT:         sv.for %i = %c0_i4 to %c-8_i4 step %c1_i4 : i4 {
   // CHECK-NEXT:           %RANDOM = sv.macro.ref.expr.se @RANDOM() : () -> i32
   // CHECK-NEXT:           %24 = comb.extract %i from 0 : (i4) -> i3
-  // CHECK-NEXT:           %25 = sv.array_index_inout %_RANDOM[%24] : !sv.var<!hw.uarray<8xi32>>, i3
+  // CHECK-NEXT:           %25 = sv.array_index_ref %_RANDOM[%24] : !sv.var<!hw.uarray<8xi32>>, i3
   // CHECK-NEXT:           sv.bpassign %25, %RANDOM : !sv.var<i32>, i32
   // CHECK-NEXT:         }
-  // CHECK-NEXT:         %8 = sv.array_index_inout %_RANDOM[%c0_i3] : !sv.var<!hw.uarray<8xi32>>, i3
-  // CHECK-NEXT:         %9 = sv.array_index_inout %_RANDOM[%c1_i3] : !sv.var<!hw.uarray<8xi32>>, i3
-  // CHECK-NEXT:         %10 = sv.array_index_inout %_RANDOM[%c2_i3] : !sv.var<!hw.uarray<8xi32>>, i3
-  // CHECK-NEXT:         %11 = sv.array_index_inout %_RANDOM[%c3_i3] : !sv.var<!hw.uarray<8xi32>>, i3
-  // CHECK-NEXT:         %12 = sv.array_index_inout %_RANDOM[%c-4_i3] : !sv.var<!hw.uarray<8xi32>>, i3
-  // CHECK-NEXT:         %13 = sv.array_index_inout %_RANDOM[%c-3_i3] : !sv.var<!hw.uarray<8xi32>>, i3
-  // CHECK-NEXT:         %14 = sv.array_index_inout %_RANDOM[%c-2_i3] : !sv.var<!hw.uarray<8xi32>>, i3
-  // CHECK-NEXT:         %15 = sv.array_index_inout %_RANDOM[%c-1_i3] : !sv.var<!hw.uarray<8xi32>>, i3
+  // CHECK-NEXT:         %8 = sv.array_index_ref %_RANDOM[%c0_i3] : !sv.var<!hw.uarray<8xi32>>, i3
+  // CHECK-NEXT:         %9 = sv.array_index_ref %_RANDOM[%c1_i3] : !sv.var<!hw.uarray<8xi32>>, i3
+  // CHECK-NEXT:         %10 = sv.array_index_ref %_RANDOM[%c2_i3] : !sv.var<!hw.uarray<8xi32>>, i3
+  // CHECK-NEXT:         %11 = sv.array_index_ref %_RANDOM[%c3_i3] : !sv.var<!hw.uarray<8xi32>>, i3
+  // CHECK-NEXT:         %12 = sv.array_index_ref %_RANDOM[%c-4_i3] : !sv.var<!hw.uarray<8xi32>>, i3
+  // CHECK-NEXT:         %13 = sv.array_index_ref %_RANDOM[%c-3_i3] : !sv.var<!hw.uarray<8xi32>>, i3
+  // CHECK-NEXT:         %14 = sv.array_index_ref %_RANDOM[%c-2_i3] : !sv.var<!hw.uarray<8xi32>>, i3
+  // CHECK-NEXT:         %15 = sv.array_index_ref %_RANDOM[%c-1_i3] : !sv.var<!hw.uarray<8xi32>>, i3
   // CHECK-NEXT:         %16 = sv.read_inout %8 : !sv.var<i32>
   // CHECK-NEXT:         sv.bpassign %rA, %16 : !sv.var<i32>, i32
   // CHECK-NEXT:         %17 = sv.read_inout %9 : !sv.var<i32>
@@ -212,10 +212,10 @@ hw.module private @UninitReg1(in %clock : !seq.clock, in %reset : i1, in %cond :
   // CHECK:              sv.for %i = %{{false.*}} to %{{true.*}} step %{{true.*}} : i1 {
   // CHECK-NEXT:           %RANDOM = sv.macro.ref.expr.se @RANDOM() : () -> i32
   // CHECK-NEXT:           %6 = comb.extract %i from 0 : (i1) -> i0
-  // CHECK-NEXT:           %7 = sv.array_index_inout %_RANDOM[%6] : !sv.var<!hw.uarray<1xi32>>, i0
+  // CHECK-NEXT:           %7 = sv.array_index_ref %_RANDOM[%6] : !sv.var<!hw.uarray<1xi32>>, i0
   // CHECK-NEXT:           sv.bpassign %7, %RANDOM : !sv.var<i32>, i32
   // CHECK-NEXT:         }
-  // CHECK-NEXT:         %3 = sv.array_index_inout %_RANDOM[%c0_i0] : !sv.var<!hw.uarray<1xi32>>, i0
+  // CHECK-NEXT:         %3 = sv.array_index_ref %_RANDOM[%c0_i0] : !sv.var<!hw.uarray<1xi32>>, i0
   // CHECK-NEXT:         %4 = sv.read_inout %3 : !sv.var<i32>
   // CHECK-NEXT:         %5 = comb.extract %4 from 0 : (i32) -> i2
   // CHECK-NEXT:         sv.bpassign %count, %5 : !sv.var<i2>, i2
@@ -318,12 +318,12 @@ hw.module private @InitReg1(in %clock: !seq.clock, in %reset: i1, in %io_d: i32,
   // CHECK-NEXT:          %_RANDOM = sv.var : !sv.var<!hw.uarray<3xi32>>
   // CHECK-NEXT:          sv.for %i = %c0_i2 to %c-1_i2 step %c1_i2 : i2 {
   // CHECK-NEXT:            %RANDOM = sv.macro.ref.expr.se @RANDOM() : () -> i32
-  // CHECK-NEXT:            %14 = sv.array_index_inout %_RANDOM[%i] : !sv.var<!hw.uarray<3xi32>>, i2
+  // CHECK-NEXT:            %14 = sv.array_index_ref %_RANDOM[%i] : !sv.var<!hw.uarray<3xi32>>, i2
   // CHECK-NEXT:            sv.bpassign %14, %RANDOM : !sv.var<i32>, i32
   // CHECK-NEXT:          }
-  // CHECK-NEXT:          %8 = sv.array_index_inout %_RANDOM[%c0_i2] : !sv.var<!hw.uarray<3xi32>>, i2
-  // CHECK-NEXT:          %9 = sv.array_index_inout %_RANDOM[%c1_i2] : !sv.var<!hw.uarray<3xi32>>, i2
-  // CHECK-NEXT:          %10 = sv.array_index_inout %_RANDOM[%c-2_i2] : !sv.var<!hw.uarray<3xi32>>, i2
+  // CHECK-NEXT:          %8 = sv.array_index_ref %_RANDOM[%c0_i2] : !sv.var<!hw.uarray<3xi32>>, i2
+  // CHECK-NEXT:          %9 = sv.array_index_ref %_RANDOM[%c1_i2] : !sv.var<!hw.uarray<3xi32>>, i2
+  // CHECK-NEXT:          %10 = sv.array_index_ref %_RANDOM[%c-2_i2] : !sv.var<!hw.uarray<3xi32>>, i2
   // CHECK-NEXT:          %11 = sv.read_inout %8 : !sv.var<i32>
   // CHECK-NEXT:          sv.bpassign %reg, %11 : !sv.var<i32>, i32
   // CHECK-NEXT:          %12 = sv.read_inout %9 : !sv.var<i32>
@@ -368,11 +368,11 @@ hw.module private @UninitReg42(in %clock: !seq.clock, in %reset: i1, in %cond: i
   // CHECK-NEXT:         sv.for %i = %c0_i2 to %c-2_i2 step %c1_i2 : i2 {
   // CHECK-NEXT:           %RANDOM = sv.macro.ref.expr.se @RANDOM() : () -> i32
   // CHECK-NEXT:           %9 = comb.extract %i from 0 : (i2) -> i1
-  // CHECK-NEXT:           %10 = sv.array_index_inout %_RANDOM[%9] : !sv.var<!hw.uarray<2xi32>>, i1
+  // CHECK-NEXT:           %10 = sv.array_index_ref %_RANDOM[%9] : !sv.var<!hw.uarray<2xi32>>, i1
   // CHECK-NEXT:           sv.bpassign %10, %RANDOM : !sv.var<i32>, i32
   // CHECK-NEXT:         }
-  // CHECK-NEXT:         %3 = sv.array_index_inout %_RANDOM[%false] : !sv.var<!hw.uarray<2xi32>>, i1
-  // CHECK-NEXT:         %4 = sv.array_index_inout %_RANDOM[%true] : !sv.var<!hw.uarray<2xi32>>, i1
+  // CHECK-NEXT:         %3 = sv.array_index_ref %_RANDOM[%false] : !sv.var<!hw.uarray<2xi32>>, i1
+  // CHECK-NEXT:         %4 = sv.array_index_ref %_RANDOM[%true] : !sv.var<!hw.uarray<2xi32>>, i1
   // CHECK-NEXT:         %5 = sv.read_inout %3 : !sv.var<i32>
   // CHECK-NEXT:         %6 = sv.read_inout %4 : !sv.var<i32>
   // CHECK-NEXT:         %7 = comb.extract %6 from 0 : (i32) -> i10
@@ -414,16 +414,16 @@ hw.module private @init1DVector(in %clock: !seq.clock, in %a: !hw.array<2xi1>, o
   // CHECK-NEXT:       sv.for %i = %false to %true step %true : i1 {
   // CHECK-NEXT:         %RANDOM = sv.macro.ref.expr.se @RANDOM() : () -> i32
   // CHECK-NEXT:         %8 = comb.extract %i from 0 : (i1) -> i0
-  // CHECK-NEXT:         %9 = sv.array_index_inout %_RANDOM[%8] : !sv.var<!hw.uarray<1xi32>>, i0
+  // CHECK-NEXT:         %9 = sv.array_index_ref %_RANDOM[%8] : !sv.var<!hw.uarray<1xi32>>, i0
   // CHECK-NEXT:         sv.bpassign %9, %RANDOM : !sv.var<i32>, i32
   // CHECK-NEXT:       }
-  // CHECK-NEXT:       %1 = sv.array_index_inout %_RANDOM[%c0_i0] : !sv.var<!hw.uarray<1xi32>>, i0
+  // CHECK-NEXT:       %1 = sv.array_index_ref %_RANDOM[%c0_i0] : !sv.var<!hw.uarray<1xi32>>, i0
   // CHECK-NEXT:       %2 = sv.read_inout %1 : !sv.var<i32>
   // CHECK-NEXT:       %3 = comb.extract %2 from 0 : (i32) -> i2
-  // CHECK-NEXT:       %4 = sv.array_index_inout %r[%false] : !sv.var<!hw.array<2xi1>>, i1
+  // CHECK-NEXT:       %4 = sv.array_index_ref %r[%false] : !sv.var<!hw.array<2xi1>>, i1
   // CHECK-NEXT:       %5 = comb.extract %3 from 1 : (i2) -> i1
   // CHECK-NEXT:       sv.bpassign %4, %5 : !sv.var<i1>, i1
-  // CHECK-NEXT:       %6 = sv.array_index_inout %r[%true] : !sv.var<!hw.array<2xi1>>, i1
+  // CHECK-NEXT:       %6 = sv.array_index_ref %r[%true] : !sv.var<!hw.array<2xi1>>, i1
   // CHECK-NEXT:       %7 = comb.extract %3 from 0 : (i2) -> i1
   // CHECK-NEXT:       sv.bpassign %6, %7 : !sv.var<i1>, i1
 
@@ -461,14 +461,14 @@ hw.module private @init2DVector(in %clock: !seq.clock, in %a: !hw.array<1xarray<
   // CHECK-NEXT:         sv.for %i = %false to %true step %true : i1 {
   // CHECK-NEXT:           %RANDOM = sv.macro.ref.expr.se @RANDOM() : () -> i32
   // CHECK-NEXT:           %6 = comb.extract %i from 0 : (i1) -> i0
-  // CHECK-NEXT:           %7 = sv.array_index_inout %_RANDOM[%6] : !sv.var<!hw.uarray<1xi32>>, i0
+  // CHECK-NEXT:           %7 = sv.array_index_ref %_RANDOM[%6] : !sv.var<!hw.uarray<1xi32>>, i0
   // CHECK-NEXT:           sv.bpassign %7, %RANDOM : !sv.var<i32>, i32
   // CHECK-NEXT:         }
-  // CHECK-NEXT:         %1 = sv.array_index_inout %_RANDOM[%c0_i0] : !sv.var<!hw.uarray<1xi32>>, i0
+  // CHECK-NEXT:         %1 = sv.array_index_ref %_RANDOM[%c0_i0] : !sv.var<!hw.uarray<1xi32>>, i0
   // CHECK-NEXT:         %2 = sv.read_inout %1 : !sv.var<i32>
   // CHECK-NEXT:         %3 = comb.extract %2 from 0 : (i32) -> i1
-  // CHECK-NEXT:         %4 = sv.array_index_inout %r[%c0_i0] : !sv.var<!hw.array<1xarray<1xi1>>>, i0
-  // CHECK-NEXT:         %5 = sv.array_index_inout %4[%c0_i0] : !sv.var<!hw.array<1xi1>>, i0
+  // CHECK-NEXT:         %4 = sv.array_index_ref %r[%c0_i0] : !sv.var<!hw.array<1xarray<1xi1>>>, i0
+  // CHECK-NEXT:         %5 = sv.array_index_ref %4[%c0_i0] : !sv.var<!hw.array<1xi1>>, i0
   // CHECK-NEXT:         sv.bpassign %5, %3 : !sv.var<i1>, i1
   // CHECK:            }
   // CHECK-NEXT:     }
@@ -602,8 +602,8 @@ hw.module @ArrayElements(in %a: !hw.array<2xi1>, in %clock: !seq.clock, in %cond
   %5 = comb.mux bin %cond, %0, %2 : i1
   %6 = hw.array_create %5, %4 : i1
   hw.output %r : !hw.array<2xi1>
-  // CHECK:      %[[r1:.+]] = sv.array_index_inout %r[%false] : !sv.var<!hw.array<2xi1>>, i1
-  // CHECK-NEXT: %[[r2:.+]] = sv.array_index_inout %r[%true] : !sv.var<!hw.array<2xi1>>, i1
+  // CHECK:      %[[r1:.+]] = sv.array_index_ref %r[%false] : !sv.var<!hw.array<2xi1>>, i1
+  // CHECK-NEXT: %[[r2:.+]] = sv.array_index_ref %r[%true] : !sv.var<!hw.array<2xi1>>, i1
   // CHECK:      sv.always posedge %clock {
   // CHECK-NEXT:   sv.if %cond {
   // CHECK-NEXT:     sv.passign %[[r2]], %0 : !sv.var<i1>, i1
@@ -650,7 +650,7 @@ hw.module @Subaccess(in %clock: !seq.clock, in %en: i1, in %addr: i2, in %data: 
   %11 = comb.mux bin %10, %data, %2 : i32
   %12 = hw.array_create %11, %8, %5 : i32
   hw.output %r : !hw.array<3xi32>
-  // CHECK:     %[[IDX:.+]] = sv.array_index_inout %r[%addr] : !sv.var<!hw.array<3xi32>>, i2
+  // CHECK:     %[[IDX:.+]] = sv.array_index_ref %r[%addr] : !sv.var<!hw.array<3xi32>>, i2
   // CHECK:        sv.always posedge %clock {
   // CHECK-NEXT:     sv.if %en {
   // CHECK-NEXT:       sv.passign %[[IDX]], %data : !sv.var<i32>, i32
@@ -711,10 +711,10 @@ hw.module @NestedSubaccess(in %clock: !seq.clock, in %en_0: i1, in %en_1: i1, in
   %31 = comb.mux bin %en_1, %27, %30 : !hw.array<3xi32>
   %32 = hw.array_create %26, %24, %22 : i32
   %33 = comb.mux bin %en_0, %31, %32 : !hw.array<3xi32>
-  // CHECK:        %[[IDX3:.+]] = sv.array_index_inout %r[%addr_2] : !sv.var<!hw.array<3xi32>>, i2
-  // CHECK:        %[[IDX2:.+]] = sv.array_index_inout %r[%addr_1] : !sv.var<!hw.array<3xi32>>, i2
-  // CHECK:        %[[IDX1:.+]] = sv.array_index_inout %r[%addr_0] : !sv.var<!hw.array<3xi32>>, i2
-  // CHECK:        %[[IDX4:.+]] = sv.array_index_inout %r[%addr_3] : !sv.var<!hw.array<3xi32>>, i2
+  // CHECK:        %[[IDX3:.+]] = sv.array_index_ref %r[%addr_2] : !sv.var<!hw.array<3xi32>>, i2
+  // CHECK:        %[[IDX2:.+]] = sv.array_index_ref %r[%addr_1] : !sv.var<!hw.array<3xi32>>, i2
+  // CHECK:        %[[IDX1:.+]] = sv.array_index_ref %r[%addr_0] : !sv.var<!hw.array<3xi32>>, i2
+  // CHECK:        %[[IDX4:.+]] = sv.array_index_ref %r[%addr_3] : !sv.var<!hw.array<3xi32>>, i2
   // CHECK:        sv.always posedge %clock {
   // CHECK-NEXT:   sv.if %en_0 {
   // CHECK-NEXT:     sv.if %en_1 {

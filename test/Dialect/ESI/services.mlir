@@ -133,13 +133,13 @@ esi.pure_module @LoopbackCosimPure {
 // CONN:         %chanOutput_0, %ready_1 = esi.wrap.vr %[[MEMREAD:.*]], %valid_3 : !esi.channel<i64, ValidReady>
 // CONN:         %rawOutput_2, %valid_3 = esi.unwrap.vr %readAddress, %ready_1 : !esi.channel<ui5, ValidReady>
 // CONN:         %[[ADDR:.*]] = hw.bitcast %rawOutput_2 : (ui5) -> i5
-// CONN:         %[[MEMREADIO:.*]] = sv.array_index_inout %MemA[%[[ADDR]]] : !sv.var<!hw.uarray<20xi64>>, i5
+// CONN:         %[[MEMREADIO:.*]] = sv.array_index_ref %MemA[%[[ADDR]]] : !sv.var<!hw.uarray<20xi64>>, i5
 // CONN:         %[[MEMREAD]] = sv.read_inout %[[MEMREADIO]] : !sv.var<i64>
 // CONN:         %[[CLOCK:.+]] = seq.from_clock %clk
 // CONN:         sv.alwaysff(posedge %[[CLOCK]]) {
 // CONN:           sv.if %[[ANDVR]] {
 // CONN:             %[[ADDR:.*]] = hw.bitcast %address : (ui5) -> i5
-// CONN:             %[[ARRIDX:.*]] = sv.array_index_inout %MemA[%[[ADDR]]] : !sv.var<!hw.uarray<20xi64>>, i5
+// CONN:             %[[ARRIDX:.*]] = sv.array_index_ref %MemA[%[[ADDR]]] : !sv.var<!hw.uarray<20xi64>>, i5
 // CONN:             sv.passign %[[ARRIDX]], %data : !sv.var<i64>, i64
 // CONN:           }
 // CONN:         }(syncreset : posedge %rst) {

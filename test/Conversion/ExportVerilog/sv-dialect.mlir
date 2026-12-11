@@ -545,12 +545,12 @@ hw.module @reg_0(in %in4: i4, in %in8: i8, in %in8_2: i8, out a: i8, out b: i8) 
   // CHECK-NEXT: assign myReg = in8;
   sv.var_assign %myReg, %in8 {sv.attributes = [#sv.attribute<"assign_attr", emitAsComment>]} : i8
 
-  %subscript1 = sv.array_index_inout %myRegArray1[%in4] : !sv.var<!hw.array<42 x i8>>, i4
+  %subscript1 = sv.array_index_ref %myRegArray1[%in4] : !sv.var<!hw.array<42 x i8>>, i4
   sv.var_assign %subscript1, %in8 : i8   // CHECK-NEXT: assign myRegArray1[in4] = in8;
 
   %regout = sv.read_inout %myReg : !sv.var<i8>
 
-  %subscript2 = sv.array_index_inout %myRegArray1[%in4] : !sv.var<!hw.array<42 x i8>>, i4
+  %subscript2 = sv.array_index_ref %myRegArray1[%in4] : !sv.var<!hw.array<42 x i8>>, i4
   %memout = sv.read_inout %subscript2 : !sv.var<i8>
 
   %unpacked_array = sv.unpacked_array_create %in8, %in8_2 : (i8, i8) -> !hw.uarray<2xi8>
@@ -962,8 +962,8 @@ hw.module @inlineProceduralWiresWithLongNames(in %clock: i1, in %in: i1) {
   %1 = sv.read_inout %bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb : !sv.net<i1>
   %r = sv.var  : !sv.var<!hw.uarray<1xi1>>
   %s = sv.var  : !sv.var<!hw.uarray<1xi1>>
-  %2 = sv.array_index_inout %r[%0] : !sv.var<!hw.uarray<1xi1>>, i1
-  %3 = sv.array_index_inout %s[%1] : !sv.var<!hw.uarray<1xi1>>, i1
+  %2 = sv.array_index_ref %r[%0] : !sv.var<!hw.uarray<1xi1>>, i1
+  %3 = sv.array_index_ref %s[%1] : !sv.var<!hw.uarray<1xi1>>, i1
   // CHECK: always_ff
   sv.alwaysff(posedge %clock)  {
     // CHECK-NEXT: r[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa] <= in;
@@ -1451,7 +1451,7 @@ hw.module @zeroWidthArrayIndex(in %clock : i1, in %data : i64) {
   sv.alwaysff(posedge %clock) {
     %c0_i0_1 = hw.constant 0 : i0
     // CHECK: reg_0[/*Zero width*/ 1'b0] <= data;
-    %0 = sv.array_index_inout %reg[%c0_i0_1] : !sv.var<!hw.uarray<1xi64>>, i0
+    %0 = sv.array_index_ref %reg[%c0_i0_1] : !sv.var<!hw.uarray<1xi64>>, i0
     sv.passign %0, %data : !sv.var<i64>, i64
   }
 }
@@ -1712,10 +1712,10 @@ hw.module private @InlineReadInout() {
   %r1 = sv.var  : !sv.var<i2>
   sv.initial {
     %_RANDOM = sv.var  : !sv.var<!hw.uarray<1xi32>>
-    %2 = sv.array_index_inout %_RANDOM[%c0_i32] : !sv.var<!hw.uarray<1xi32>>, i32
+    %2 = sv.array_index_ref %_RANDOM[%c0_i32] : !sv.var<!hw.uarray<1xi32>>, i32
     %RAMDOM = sv.verbatim.expr.se "`RAMDOM" : () -> i32 {symbols = []}
     sv.bpassign %2, %RAMDOM : !sv.var<i32>, i32
-    %3 = sv.array_index_inout %_RANDOM[%c0_i32] : !sv.var<!hw.uarray<1xi32>>, i32
+    %3 = sv.array_index_ref %_RANDOM[%c0_i32] : !sv.var<!hw.uarray<1xi32>>, i32
     %4 = sv.read_inout %3 : !sv.var<i32>
     // CHECK: automatic logic [31:0] _RANDOM[0:0];
     // CHECK: _RANDOM[32'h0] = `RAMDOM;
@@ -1916,7 +1916,7 @@ hw.module @ForStatement(in %a: i5) {
     // CHECK-NEXT: end
     sv.for %i = %c0_i2 to %c-1_i2 step %c1_i2 : i2 {
       %RANDOM = sv.macro.ref.expr.se @RANDOM() : ()->i32
-      %index = sv.array_index_inout %_RANDOM[%i] : !sv.var<!hw.uarray<3xi32>>, i2
+      %index = sv.array_index_ref %_RANDOM[%i] : !sv.var<!hw.uarray<3xi32>>, i2
       sv.bpassign %index, %RANDOM : !sv.var<i32>, i32
     }
   }
