@@ -90,16 +90,17 @@ struct DeleteInstanceFunction : public RuntimeFunction {
   }
 };
 
-/// A runtime lifecycle function taking the model state.
+/// A runtime lifecycle function taking the model state and returning the
+/// instance's termination status.
 struct LifecycleFunction : public RuntimeFunction {
   /*
-   void arcRuntimeIR_<name>(uint8_t *modelState);
+   uint64_t arcRuntimeIR_<name>(uint8_t *modelState);
   */
   LifecycleFunction(ImplicitLocOpBuilder &builder, StringRef name) {
     auto ptrTy = LLVM::LLVMPointerType::get(builder.getContext());
-    auto voidTy = LLVM::LLVMVoidType::get(builder.getContext());
     llvmFuncOp = LLVM::LLVMFuncOp::create(
-        builder, name, LLVM::LLVMFunctionType::get(voidTy, {ptrTy}));
+        builder, name,
+        LLVM::LLVMFunctionType::get(builder.getI64Type(), {ptrTy}));
     setModelStateArgAttrs(builder, 0, true);
   }
 };

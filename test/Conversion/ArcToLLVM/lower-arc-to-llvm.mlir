@@ -386,23 +386,31 @@ arc.model @fooModelName io !hw.modty<> storageBytes 1234567 initial @fooModelIni
   arc.alloc_state %arg0 {offset = 16 : i32} : (!arc.storage) -> !arc.state<i42>
 }
 
-// Instances go through the runtime's lifecycle functions.
+// Instances go through the runtime's lifecycle functions, which report the
+// termination status.
 // CHECK-LABEL: llvm.func @RuntimeInstance
-func.func @RuntimeInstance() {
+func.func @RuntimeInstance() -> i64 {
   // CHECK:      [[STATE:%.+]] = llvm.call @arcRuntimeIR_allocInstance
-  // CHECK-NEXT: llvm.call @arcRuntimeIR_initialize([[STATE]]) : (!llvm.ptr) -> ()
-  // CHECK-NEXT: llvm.call @arcRuntimeIR_eval([[STATE]]) : (!llvm.ptr) -> ()
-  // CHECK-NEXT: llvm.call @arcRuntimeIR_finalize([[STATE]]) : (!llvm.ptr) -> ()
+  // CHECK-NEXT: llvm.call @arcRuntimeIR_initialize([[STATE]]) : (!llvm.ptr) -> i64
+  // CHECK-NEXT: [[FINAL:%.+]] = llvm.call @arcRuntimeIR_finalize([[STATE]]) : (!llvm.ptr) -> i64
   // CHECK-NEXT: llvm.call @arcRuntimeIR_deleteInstance([[STATE]])
-  // CHECK-NEXT: llvm.return
-  arc.sim.instantiate @fooModelName as %model runtime @arcRuntimeModel_fooModelSym() {
-    arc.sim.step %model : !arc.sim.instance<@fooModelName>
+  // CHECK-NEXT: llvm.return [[FINAL]]
+  %status = arc.sim.instantiate @fooModelName as %model runtime @arcRuntimeModel_fooModelSym() {
   }
-  return
+  return %status : i64
+}
+
+// CHECK-LABEL: llvm.func @Step
+// CHECK-SAME: ([[STATE:%.+]]: !llvm.ptr)
+func.func @Step(%model: !arc.sim.instance<@fooModelName>) -> i64 {
+  // CHECK-NEXT: [[STATUS:%.+]] = llvm.call @arcRuntimeIR_eval([[STATE]]) : (!llvm.ptr) -> i64
+  // CHECK-NEXT: llvm.return [[STATUS]]
+  %0 = arc.sim.step %model : !arc.sim.instance<@fooModelName>
+  return %0 : i64
 }
 
 llvm.func @arcRuntimeIR_allocInstance(!llvm.ptr, !llvm.ptr) -> !llvm.ptr
 llvm.func @arcRuntimeIR_deleteInstance(!llvm.ptr)
-llvm.func @arcRuntimeIR_initialize(!llvm.ptr)
-llvm.func @arcRuntimeIR_eval(!llvm.ptr)
-llvm.func @arcRuntimeIR_finalize(!llvm.ptr)
+llvm.func @arcRuntimeIR_initialize(!llvm.ptr) -> i64
+llvm.func @arcRuntimeIR_eval(!llvm.ptr) -> i64
+llvm.func @arcRuntimeIR_finalize(!llvm.ptr) -> i64

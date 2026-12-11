@@ -80,13 +80,13 @@ arcRuntimeIR_allocInstance(const ArcRuntimeModelInfo *model, const char *args);
 ARC_IR_EXPORT void arcRuntimeIR_deleteInstance(uint8_t *modelState);
 
 /// Run the model's initial procedures. See `arcRuntimeInitialize`.
-ARC_IR_EXPORT void arcRuntimeIR_initialize(uint8_t *modelState);
+ARC_IR_EXPORT uint64_t arcRuntimeIR_initialize(uint8_t *modelState);
 
 /// Evaluate one step of the model. See `arcRuntimeEval`.
-ARC_IR_EXPORT void arcRuntimeIR_eval(uint8_t *modelState);
+ARC_IR_EXPORT uint64_t arcRuntimeIR_eval(uint8_t *modelState);
 
 /// Run the model's final procedures. See `arcRuntimeFinalize`.
-ARC_IR_EXPORT void arcRuntimeIR_finalize(uint8_t *modelState);
+ARC_IR_EXPORT uint64_t arcRuntimeIR_finalize(uint8_t *modelState);
 
 /// Prints a formatted string to stdout.
 ///

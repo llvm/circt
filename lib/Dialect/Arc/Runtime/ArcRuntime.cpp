@@ -69,14 +69,16 @@ void arcRuntimeDeleteInstance(ArcState *instance) {
 
 uint64_t arcRuntimeGetAPIVersion() { return ARC_RUNTIME_API_VERSION; }
 
-void arcRuntimeInitialize(ArcState *instance) {
-  getModelInstance(instance)->initialize();
+uint64_t arcRuntimeInitialize(ArcState *instance) {
+  return getModelInstance(instance)->initialize();
 }
 
-void arcRuntimeEval(ArcState *instance) { getModelInstance(instance)->eval(); }
+uint64_t arcRuntimeEval(ArcState *instance) {
+  return getModelInstance(instance)->eval();
+}
 
-void arcRuntimeFinalize(ArcState *instance) {
-  getModelInstance(instance)->finalize();
+uint64_t arcRuntimeFinalize(ArcState *instance) {
+  return getModelInstance(instance)->finalize();
 }
 
 ArcState *arcRuntimeGetStateFromModelState(uint8_t *modelState,
@@ -98,16 +100,16 @@ uint8_t *arcRuntimeIR_allocInstance(const ArcRuntimeModelInfo *model,
   return statePtr->modelState;
 }
 
-void arcRuntimeIR_initialize(uint8_t *modelState) {
-  arcRuntimeInitialize(arcRuntimeGetStateFromModelState(modelState, 0));
+uint64_t arcRuntimeIR_initialize(uint8_t *modelState) {
+  return arcRuntimeInitialize(arcRuntimeGetStateFromModelState(modelState, 0));
 }
 
-void arcRuntimeIR_eval(uint8_t *modelState) {
-  arcRuntimeEval(arcRuntimeGetStateFromModelState(modelState, 0));
+uint64_t arcRuntimeIR_eval(uint8_t *modelState) {
+  return arcRuntimeEval(arcRuntimeGetStateFromModelState(modelState, 0));
 }
 
-void arcRuntimeIR_finalize(uint8_t *modelState) {
-  arcRuntimeFinalize(arcRuntimeGetStateFromModelState(modelState, 0));
+uint64_t arcRuntimeIR_finalize(uint8_t *modelState) {
+  return arcRuntimeFinalize(arcRuntimeGetStateFromModelState(modelState, 0));
 }
 
 void arcRuntimeIR_deleteInstance(uint8_t *modelState) {

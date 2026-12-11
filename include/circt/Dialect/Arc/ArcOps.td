@@ -1046,15 +1046,21 @@ def SimInstantiateOp : ArcOp<"sim.instantiate",
     model can be used from within the associated region, modelling its lifetime.
     The model's initial procedures run before the region, and its final
     procedures run after the region.
+
+    The result is the instance's termination status after the final procedures
+    have run. It is zero if the simulation was not terminated, and the non-zero
+    status of the termination otherwise.
   }];
   let regions = (region SizedRegion<1>:$body);
+  let results = (outs I64:$status);
 
   let arguments = (ins OptionalAttr<FlatSymbolRefAttr>:$runtimeModel,
                        OptionalAttr<StrAttr>:$runtimeArgs);
   let hasRegionVerifier = 1;
   let hasCustomAssemblyFormat = 1;
   let builders = [OpBuilder<(ins), [{
-      build($_builder, $_state, FlatSymbolRefAttr{}, StringAttr{});
+      build($_builder, $_state, $_builder.getI64Type(), FlatSymbolRefAttr{},
+            StringAttr{});
     }]>];
 }
 
@@ -1098,6 +1104,11 @@ def SimStepOp : ArcOp<"sim.step",
     Evaluates one step of the simulation for the provided model instance,
     updating ports accordingly.
 
+    The result is the instance's termination status after the step: zero if
+    the simulation is still running, and the non-zero status of the
+    termination otherwise. Once the simulation is terminated, further steps do
+    not evaluate the model anymore.
+
     If `timePostIncrement` is provided, the instance's simulation time will be
     incremented by the given number in femtoseconds _after_ the step has been
     evaluated.
@@ -1116,12 +1127,14 @@ def SimStepOp : ArcOp<"sim.step",
   }];
   let arguments = (ins SimModelInstance:$instance,
                        Optional<I64>:$timePostIncrement);
+  let results = (outs I64:$status);
   let assemblyFormat =
     [{ $instance (`by` $timePostIncrement^)? attr-dict
         `:` qualified(type($instance)) }];
    let builders = [
     OpBuilder<(ins "mlir::Value":$instance), [{
-      build($_builder, $_state, instance, /*timePostIncrement=*/ Value{});
+      build($_builder, $_state, $_builder.getI64Type(), instance,
+            /*timePostIncrement=*/ Value{});
     }]>
   ];
 }

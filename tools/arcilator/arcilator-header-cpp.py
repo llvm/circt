@@ -76,8 +76,17 @@ public:
     runtimeInstance = nullptr;
   }
 
-  void eval() {
-    arcRuntimeEval(runtimeInstance);
+  /// Run the model's final procedures. Happens automatically on destruction
+  /// if not called explicitly. Returns the termination status, which is
+  /// non-zero if the simulation has been terminated.
+  uint64_t finalize() {
+    return arcRuntimeFinalize(runtimeInstance);
+  }
+
+  /// Evaluate the model. Returns the termination status, which is non-zero
+  /// once the simulation has been terminated.
+  uint64_t eval() {
+    return arcRuntimeEval(runtimeInstance);
   }
 
   ValueChangeDump<{{ model.name }}Layout> vcd(std::basic_ostream<char> &os) {
