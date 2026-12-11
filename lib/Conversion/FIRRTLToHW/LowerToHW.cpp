@@ -3237,8 +3237,8 @@ Value FIRRTLLowering::getReadValue(Value v) {
   // `ArrayGetOp` for root arrays.
   if (auto arrayIndex = v.getDefiningOp<sv::ArrayIndexOp>()) {
     result = getReadValue(arrayIndex.getInput());
-    result = builder.createOrFold<hw::ArrayGetOp>(result,
-                                                  arrayIndex.getIndex());
+    result =
+        builder.createOrFold<hw::ArrayGetOp>(result, arrayIndex.getIndex());
   } else {
     // Otherwise, create a read inout operation.
     result = builder.createOrFold<sv::ReadInOutOp>(v);
