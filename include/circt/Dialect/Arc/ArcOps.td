@@ -589,14 +589,15 @@ def CurrentTimeOp : ArcOp<"current_time", [
 }
 
 def TerminateOp : ArcOp<"terminate", [
-  MemoryEffects<[MemWrite]>
+  MemoryEffects<[MemRead, MemWrite]>
 ]> {
-  let summary = "Request simulation termination";
+  let summary = "Terminate the simulation immediately";
   let description = [{
-    Sets a termination flag in the model's context.
-    It unconditionally writes 1 for success or 2 for failure.
-    This allows the simulation to exit gracefully after the current
-    evaluation cycle.
+    Terminates the simulation with a success or failure status. The instance's
+    termination status becomes 1 for success or 2 for failure, unless the
+    simulation has already terminated. Control never returns from this
+    operation. Instead, execution stops immediately and resumes in the
+    simulation driver. Any subsequent operations are unreachable.
   }];
 
   let arguments = (ins

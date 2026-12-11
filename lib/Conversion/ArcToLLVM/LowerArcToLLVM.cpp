@@ -1022,27 +1022,31 @@ struct SimPrintFormattedProcOpLowering
   StringCache &stringCache;
 };
 
+/// Lowers `arc.terminate` to a call to the runtime's termination function,
+/// which records the status and does not return.
 struct TerminateOpLowering : public OpConversionPattern<arc::TerminateOp> {
   using OpConversionPattern::OpConversionPattern;
 
   LogicalResult
   matchAndRewrite(arc::TerminateOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto loc = op.getLoc();
-
-    auto i8Type = rewriter.getI8Type();
+    auto moduleOp = op->getParentOfType<ModuleOp>();
     auto ptrType = LLVM::LLVMPointerType::get(rewriter.getContext());
+    auto i64Type = rewriter.getI64Type();
+    auto func = LLVM::lookupOrCreateFn(
+        rewriter, moduleOp, runtime::APICallbacks::symNameTerminate,
+        {ptrType, i64Type}, LLVM::LLVMVoidType::get(rewriter.getContext()));
+    if (failed(func))
+      return failure();
+    func->setNoreturn(true);
+    func->setNoUnwind(true);
 
-    Value flagPtr = LLVM::GEPOp::create(
-        rewriter, loc, ptrType, i8Type, adaptor.getArcContext(),
-        ArrayRef<LLVM::GEPArg>{arc::kTerminateFlagOffset});
-
-    uint8_t statusCode = op.getSuccess() ? 1 : 2;
-    Value codeVal = LLVM::ConstantOp::create(
-        rewriter, loc, i8Type, rewriter.getI8IntegerAttr(statusCode));
-
-    LLVM::StoreOp::create(rewriter, loc, codeVal, flagPtr);
-
+    auto status = LLVM::ConstantOp::create(rewriter, op.getLoc(), i64Type,
+                                           op.getSuccess()
+                                               ? arc::kTerminateSuccessStatus
+                                               : arc::kTerminateFailureStatus);
+    LLVM::CallOp::create(rewriter, op.getLoc(), func.value(),
+                         ValueRange{adaptor.getArcContext(), status});
     rewriter.eraseOp(op);
     return success();
   }
