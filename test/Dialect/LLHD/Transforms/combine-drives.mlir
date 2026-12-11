@@ -376,3 +376,28 @@ hw.module @UnionArrayElementWholeDrives(in %u0 : !hw.union<x: i42, y: i1337>, in
 }
 
 func.func private @useSigI42(%arg0: !llhd.ref<i42>)
+
+// CHECK-LABEL: @NetIntegerSlices
+hw.module @NetIntegerSlices(in %a : i12, in %b : i13, out o : i25) {
+  %c0_i5 = hw.constant 0 : i5
+  %c12_i5 = hw.constant 12 : i5
+  // CHECK: %n = llhd.net wire
+  // CHECK-NEXT: %[[AGG:.+]] = comb.concat %b, %a : i13, i12
+  // CHECK-NEXT: llhd.assign_net %n, %[[AGG]] : i25
+  %n = llhd.net wire : <i25>
+  %0 = llhd.net.extract %n from %c0_i5 : <i25> -> <i12>
+  llhd.assign_net %0, %a : i12
+  %1 = llhd.net.extract %n from %c12_i5 : <i25> -> <i13>
+  llhd.assign_net %1, %b : i13
+  %2 = llhd.prb_net %n : i25
+  hw.output %2 : i25
+}
+
+// CHECK-LABEL: @NetPartiallyDriven
+hw.module @NetPartiallyDriven(in %a : i12) {
+  %c0_i5 = hw.constant 0 : i5
+  // CHECK: llhd.assign_net %{{.+}}, %a : i12
+  %n = llhd.net wire : <i25>
+  %0 = llhd.net.extract %n from %c0_i5 : <i25> -> <i12>
+  llhd.assign_net %0, %a : i12
+}
