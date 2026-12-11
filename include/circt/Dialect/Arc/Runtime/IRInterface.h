@@ -91,6 +91,17 @@ ARC_IR_EXPORT uint64_t arcRuntimeIR_run(uint8_t *modelState);
 /// Run the model's final procedures. See `arcRuntimeFinalize`.
 ARC_IR_EXPORT uint64_t arcRuntimeIR_finalize(uint8_t *modelState);
 
+/// Terminate the simulation immediately with the given non-zero status.
+///
+/// If the simulation has already been terminated, the earlier status is kept.
+/// Does not return. Control resumes in the runtime's lifecycle function that
+/// is currently executing the model, which reports the termination status to
+/// its caller. The model must not call this function outside of one of the
+/// lifecycle functions, and no frame between the lifecycle function and the
+/// call may hold state that needs destruction, since termination skips it.
+ARC_IR_EXPORT [[noreturn]] void arcRuntimeIR_terminate(uint8_t *modelState,
+                                                       uint64_t status);
+
 /// Prints a formatted string to stdout.
 ///
 /// `fmt` is an array of `FmtDescriptor` objects, ending in a descriptor with

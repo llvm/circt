@@ -355,30 +355,6 @@ func.func @NextWakeup(%state: !arc.storage, %t: i64) -> i64 {
 }
 
 
-// CHECK-LABEL: llvm.func @test_success_eval
-// CHECK-SAME: (%[[STATE:.*]]: !llvm.ptr, %[[COND:.*]]: i1)
-func.func @test_success_eval(%state: !arc.storage, %cond: i1) {
-  %ctx = arc.as_context %state : !arc.storage
-  // CHECK-NEXT: %[[GEP:.*]] = llvm.getelementptr %[[STATE]][8] : (!llvm.ptr) -> !llvm.ptr, i8
-  // CHECK-NEXT: %[[VAL:.*]] = llvm.mlir.constant(1 : i8) : i8
-  // CHECK-NEXT: llvm.store %[[VAL]], %[[GEP]] : i8, !llvm.ptr
-  // CHECK-NEXT: llvm.return
-  arc.terminate %ctx, true
-  return
-}
-
-// CHECK-LABEL: llvm.func @test_failure_eval
-// CHECK-SAME: (%[[STATE:.*]]: !llvm.ptr, %[[COND:.*]]: i1)
-func.func @test_failure_eval(%state: !arc.storage, %cond: i1) {
-  %ctx = arc.as_context %state : !arc.storage
-  // CHECK-NEXT: %[[GEP_FAIL:.*]] = llvm.getelementptr %[[STATE]][8] : (!llvm.ptr) -> !llvm.ptr, i8
-  // CHECK-NEXT: %[[VAL_FAIL:.*]] = llvm.mlir.constant(2 : i8) : i8
-  // CHECK-NEXT: llvm.store %[[VAL_FAIL]], %[[GEP_FAIL]] : i8, !llvm.ptr
-  // CHECK-NEXT: llvm.return
-  arc.terminate %ctx, false
-  return
-}
-
 // The model is removed.
 // CHECK-NOT: arc.model
 arc.model @fooModelName io !hw.modty<> storageBytes 1234567 initial @fooModelInit eval @fooModelEval {
