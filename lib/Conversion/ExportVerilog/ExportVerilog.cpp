@@ -1548,6 +1548,13 @@ public:
                            emitError);
   }
 
+  template <typename PPS>
+  void emitEnumFieldName(PPS &ps, hw::EnumFieldAttr attr) {
+    if (auto *package = fieldNameResolver.getEnumFieldPackage(attr))
+      ps << PPExtString(getSymOpName(package)) << "::";
+    ps << PPSaveString(fieldNameResolver.getEnumFieldName(attr));
+  }
+
   //===--------------------------------------------------------------------===//
   // Mutable state while emitting a module body.
 
@@ -1842,8 +1849,7 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
             enumType.getFields().getAsRange<StringAttr>(), os,
             [&](auto enumerator) {
               os << emitter.fieldNameResolver.getEnumFieldName(
-                  hw::EnumFieldAttr::get(loc, enumerator, enumPrefixType),
-                  emitter.currentPackage);
+                  hw::EnumFieldAttr::get(loc, enumerator, enumPrefixType));
             });
         os << "}";
         return true;
@@ -3570,7 +3576,7 @@ SubExprInfo ExprEmitter::visitTypeOp(StructInjectOp op) {
 }
 
 SubExprInfo ExprEmitter::visitTypeOp(EnumConstantOp op) {
-  ps << PPSaveString(emitter.fieldNameResolver.getEnumFieldName(op.getField()));
+  emitter.emitEnumFieldName(ps, op.getField());
   return {Selection, IsUnsigned};
 }
 
@@ -5824,8 +5830,8 @@ LogicalResult StmtEmitter::visitSV(CaseOp op) {
             });
           })
           .Case<CaseEnumPattern>([&](auto enumPattern) {
-            ps << PPExtString(emitter.fieldNameResolver.getEnumFieldName(
-                cast<hw::EnumFieldAttr>(enumPattern->attr())));
+            emitter.emitEnumFieldName(
+                ps, cast<hw::EnumFieldAttr>(enumPattern->attr()));
           })
           .Case<CaseExprPattern>([&](auto) {
             emitExpression(op.getCaseValues()[caseValueIndex++], ops);

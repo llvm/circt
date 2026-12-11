@@ -140,8 +140,11 @@ struct FieldNameResolver {
   /// case a prefix can be inferred for the provided enum type (the enum type is
   /// a type alias), the prefix will be applied. If not, the raw field name
   /// is returned.
-  std::string getEnumFieldName(hw::EnumFieldAttr attr,
-                               Operation *currentPackage = nullptr);
+  std::string getEnumFieldName(hw::EnumFieldAttr attr);
+
+  /// Returns the package qualifier needed outside \p currentPackage, or null.
+  Operation *getEnumFieldPackage(hw::EnumFieldAttr attr,
+                                 Operation *currentPackage = nullptr);
 
 private:
   void setRenamedFieldName(StringAttr fieldName, StringAttr newFieldName);
