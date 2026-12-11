@@ -668,20 +668,22 @@ def StructuralNameOpInterface : OpInterface<"StructuralNameOpInterface"> {
     temporary wire after it.
 
     The name does not depend on how the operands are named: the caller passes
-    a function that returns an operand's name, and decides how deep it looks,
+    a function that prints an operand's name, and decides how deep it looks,
     the prefix it adds and how long a name may be.
   }];
   let methods = [
     InterfaceMethod<[{
-      Infer a name for the result from the operation and the names of its
-      operands. `getOperandName` returns the name of an operand, or an empty
-      string if it has none. Return the name and the mnemonic of the operation
-      alone, or `std::nullopt` if the result cannot be named, for example
-      because an operand that the name needs has no name.
+      Print a name for the result, made from the operation and the names of its
+      operands, to `os`. `printOperandName` prints the name of an operand, or
+      fails if it has none. Return the mnemonic of the operation alone, for
+      example `and` for `and2_a_b`, which the caller can use when the name is
+      too long. Return an empty string if the result cannot be named, for
+      example because an operand that the name needs has no name; `os` may then
+      hold part of a name, which the caller discards.
     }],
-    "std::optional<::circt::hw::StructuralName>", "inferStructuralName",
-    (ins "::llvm::function_ref<::llvm::StringRef(::mlir::Value)>":
-         $getOperandName)>,
+    "::llvm::StringRef", "inferStructuralName",
+    (ins "::circt::hw::OperandNamePrinter":$printOperandName,
+         "::llvm::raw_ostream &":$os)>,
   ];
 }
 

@@ -676,37 +676,41 @@ LogicalResult TruthTableOp::verify() {
 // StructuralNameOpInterface
 //===----------------------------------------------------------------------===//
 
-std::optional<hw::StructuralName>
-AddOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
-  return hw::inferStructuralNameFromOperands("add", getInputs(), getOperandName,
+StringRef AddOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                     raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("add", getInputs(),
+                                             printOperandName, os,
                                              /*variadic=*/true);
 }
 
-std::optional<hw::StructuralName>
-SubOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
+StringRef SubOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                     raw_ostream &os) {
   return hw::inferStructuralNameFromOperands("sub", getOperands(),
-                                             getOperandName);
+                                             printOperandName, os);
 }
 
-std::optional<hw::StructuralName>
-AndOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
-  return hw::inferStructuralNameFromOperands("and", getInputs(), getOperandName,
+StringRef AndOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                     raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("and", getInputs(),
+                                             printOperandName, os,
                                              /*variadic=*/true);
 }
 
-std::optional<hw::StructuralName>
-OrOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
-  return hw::inferStructuralNameFromOperands("or", getInputs(), getOperandName,
+StringRef OrOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                    raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("or", getInputs(),
+                                             printOperandName, os,
                                              /*variadic=*/true);
 }
 
 /// Name a binary not "not_<operand>", any other xor "xor<count>_<operands>".
-std::optional<hw::StructuralName>
-XorOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
+StringRef XorOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                     raw_ostream &os) {
   if (isBinaryNot())
     return hw::inferStructuralNameFromOperands("not", getInputs()[0],
-                                               getOperandName);
-  return hw::inferStructuralNameFromOperands("xor", getInputs(), getOperandName,
+                                               printOperandName, os);
+  return hw::inferStructuralNameFromOperands("xor", getInputs(),
+                                             printOperandName, os,
                                              /*variadic=*/true);
 }
 
@@ -738,46 +742,51 @@ static StringRef getStructuralNameMnemonic(ICmpPredicate predicate) {
   llvm_unreachable("unknown comparison predicate");
 }
 
-std::optional<hw::StructuralName>
-ICmpOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
+StringRef ICmpOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                      raw_ostream &os) {
   return hw::inferStructuralNameFromOperands(
-      getStructuralNameMnemonic(getPredicate()), getOperands(), getOperandName);
+      getStructuralNameMnemonic(getPredicate()), getOperands(),
+      printOperandName, os);
 }
 
 /// Name a mux after its condition.
-std::optional<hw::StructuralName>
-MuxOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
-  return hw::inferStructuralNameFromOperands("mux", getCond(), getOperandName);
+StringRef MuxOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                     raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("mux", getCond(), printOperandName,
+                                             os);
 }
 
-std::optional<hw::StructuralName> ReplicateOp::inferStructuralName(
-    function_ref<StringRef(Value)> getOperandName) {
-  return hw::inferStructuralNameFromOperands("rep", getInput(), getOperandName);
+StringRef
+ReplicateOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                 raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("rep", getInput(),
+                                             printOperandName, os);
 }
 
 /// Name a zero or sign extension "zext_<value>" or "sext_<value>" after the
 /// value it extends, any other concatenation "cat<count>_<operands>" after
 /// all of its operands.
-std::optional<hw::StructuralName>
-ConcatOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
+StringRef ConcatOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                        raw_ostream &os) {
   auto inputs = getInputs();
   if (inputs.size() == 2) {
     Value value = inputs[1];
     if (auto cst = inputs[0].getDefiningOp<hw::ConstantOp>())
       if (cst.getValue().isZero())
         return hw::inferStructuralNameFromOperands("zext", value,
-                                                   getOperandName);
+                                                   printOperandName, os);
     if (auto rep = inputs[0].getDefiningOp<ReplicateOp>())
       if (auto sign = rep.getInput().getDefiningOp<ExtractOp>())
         if (sign.getInput() == value && hw::getBitWidth(sign.getType()) == 1 &&
             static_cast<int64_t>(sign.getLowBit()) + 1 ==
                 hw::getBitWidth(value.getType()))
           return hw::inferStructuralNameFromOperands("sext", value,
-                                                     getOperandName);
+                                                     printOperandName, os);
   }
   if (inputs.size() < 2)
-    return std::nullopt;
-  return hw::inferStructuralNameFromOperands("cat", inputs, getOperandName,
+    return {};
+  return hw::inferStructuralNameFromOperands("cat", inputs, printOperandName,
+                                             os,
                                              /*variadic=*/true);
 }
 

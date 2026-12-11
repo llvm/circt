@@ -1389,49 +1389,47 @@ void EmitterBase::emitComment(StringAttr comment) {
   }
 }
 
-/// Return `name`, a name derived from the names of an expression's operands,
-/// or the name of the operation alone, "_<mnemonic>", if `name` is longer than
-/// the `maximumStructuralNameLength` lowering option.
-static StringAttr getLengthLimitedName(MLIRContext *context, StringRef name,
-                                       StringRef mnemonic,
-                                       const LoweringOptions &options) {
-  if (name.size() <= options.maximumStructuralNameLength)
-    return StringAttr::get(context, name);
-  return StringAttr::get(context, "_" + mnemonic);
-}
-
 // NOLINTBEGIN(misc-no-recursion)
 static StringAttr inferStructuralName(Value expr,
                                       const LoweringOptions *options);
 
-/// Return the name of an already-named operand without leading underscores,
-/// the unsigned decimal value of a constant operand, or an empty string. The
-/// operand's own operands are not looked at, so a name derived from operand
-/// names looks one level deep.
-static StringRef getOperandName(Value operand) {
+/// Print the name of an already-named operand without leading underscores, or
+/// the unsigned decimal value of a constant operand. Fail if the operand has no
+/// name. The operand's own operands are not looked at, so a name derived from
+/// operand names looks one level deep.
+static LogicalResult printOperandName(Value operand, raw_ostream &os) {
   if (auto cst = operand.getDefiningOp<hw::ConstantOp>()) {
-    SmallString<32> value;
-    cst.getValue().toStringUnsigned(value);
-    return StringAttr::get(operand.getContext(), value).strref();
+    cst.getValue().print(os, /*isSigned=*/false);
+    return success();
   }
-  auto name = inferStructuralName(operand, /*options=*/nullptr);
-  if (!name)
-    return {};
-  return name.strref().ltrim('_');
+  StringRef name;
+  if (auto attr = inferStructuralName(operand, /*options=*/nullptr))
+    name = attr.strref().ltrim('_');
+  if (name.empty())
+    return failure();
+  os << name;
+  return success();
 }
 
 /// Name an expression after its operation and the names of its operands, or
-/// return an empty attribute if its operation does not name it.
+/// return an empty attribute if its operation does not name it. A name longer
+/// than the `maximumStructuralNameLength` lowering option is the name of the
+/// operation alone, "_<mnemonic>".
 static StringAttr nameFromOperation(Operation *op,
                                     const LoweringOptions &options) {
   auto namable = dyn_cast<hw::StructuralNameOpInterface>(op);
   if (!namable)
     return {};
-  auto name = namable.inferStructuralName(getOperandName);
-  if (!name)
+  SmallString<32> name("_");
+  llvm::raw_svector_ostream os(name);
+  StringRef mnemonic = namable.inferStructuralName(printOperandName, os);
+  if (mnemonic.empty())
     return {};
-  return getLengthLimitedName(op->getContext(), "_" + name->name,
-                              name->mnemonic, options);
+  if (name.size() > options.maximumStructuralNameLength) {
+    name.resize(1);
+    name += mnemonic;
+  }
+  return StringAttr::get(op->getContext(), name);
 }
 
 /// Given an expression that is spilled into a temporary wire, try to synthesize
