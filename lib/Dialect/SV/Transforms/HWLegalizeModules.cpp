@@ -175,7 +175,7 @@ bool HWLegalizeModulesPass::tryLoweringPackedArrayOp(Operation &op) {
         getOp.getResult().replaceAllUsesWith(readWire);
         return true;
       })
-      .Case([&](sv::ArrayIndexOp indexOp) {
+      .Case([&](sv::ArrayIndexRefOp indexOp) {
         // Skip index ops with constant index.
         auto index = indexOp.getIndex();
         if (auto *definingOp = index.getDefiningOp())
@@ -192,7 +192,7 @@ bool HWLegalizeModulesPass::tryLoweringPackedArrayOp(Operation &op) {
         auto ty = hw::type_cast<hw::ArrayType>(elementType);
         OpBuilder builder(&op);
         auto loc = op.getLoc();
-        const auto indexValues = createIndexValuePairs<sv::ArrayIndexOp>(
+        const auto indexValues = createIndexValuePairs<sv::ArrayIndexRefOp>(
             builder, loc, ty, indexOp.getInput());
         SmallVector<Value> caseValues;
         for (const auto &[_, element] : indexValues) {
@@ -222,8 +222,8 @@ bool HWLegalizeModulesPass::tryLoweringPackedArrayOp(Operation &op) {
         const auto indexValues = createIndexValuePairs<hw::ArrayGetOp>(
             builder, loc, ty, assignOp.getSrc());
         for (const auto &[index, srcElement] : indexValues) {
-          auto dstElement =
-              sv::ArrayIndexOp::create(builder, loc, assignOp.getDest(), index);
+          auto dstElement = sv::ArrayIndexRefOp::create(
+              builder, loc, assignOp.getDest(), index);
           sv::PAssignOp::create(builder, loc, dstElement, srcElement);
         }
 
@@ -345,7 +345,7 @@ bool HWLegalizeModulesPass::processUsers(Operation &op, Value value,
 
               return false;
             })
-            .Case([&](sv::ArrayIndexOp indexOp) {
+            .Case([&](sv::ArrayIndexRefOp indexOp) {
               if (auto indexAndBitWidth =
                       tryExtractIndexAndBitWidth(indexOp.getIndex())) {
                 indexOp.replaceAllUsesWith(mapping[indexAndBitWidth->first]);

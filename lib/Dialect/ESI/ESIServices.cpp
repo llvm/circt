@@ -324,7 +324,7 @@ instantiateSystemVerilogMemory(ServiceImplementReqOp implReq,
       Value signlessAddress = hw::BitcastOp::create(
           b, b.getIntegerType(llvm::Log2_64_Ceil(ramDecl.getDepth())),
           unsignedAddress);
-      Value memLoc = sv::ArrayIndexOp::create(b, mem, signlessAddress);
+      Value memLoc = sv::ArrayIndexRefOp::create(b, mem, signlessAddress);
       auto readData = sv::ReadInOutOp::create(b, memLoc);
 
       // Set the data on the response.
@@ -348,7 +348,7 @@ instantiateSystemVerilogMemory(ServiceImplementReqOp implReq,
           sv::IfOp::create(b, go, [&] {
             Value signlessAddress = hw::BitcastOp::create(
                 b, b.getIntegerType(llvm::Log2_64_Ceil(ramDecl.getDepth())), a);
-            Value memLoc = sv::ArrayIndexOp::create(b, mem, signlessAddress);
+            Value memLoc = sv::ArrayIndexRefOp::create(b, mem, signlessAddress);
             sv::PAssignOp::create(b, memLoc, d);
           });
         }

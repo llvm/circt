@@ -211,8 +211,8 @@ class SVHandleIndexConstraint<string value, string handleValue>
                   "sv::getHandleOfElementType($_self, getAnyHWArrayElementType("
                                            "getHandleElementType($_self)))">;
 
-def ArrayIndexOp
- : SVOp<"array_index",
+def ArrayIndexRefOp
+ : SVOp<"array_index_ref",
         [Pure, SVHandleIndexConstraint<"result", "input">]> {
   let summary = "Index an inout memory to produce an inout element";
   let description = "See SV Spec 11.5.2.";

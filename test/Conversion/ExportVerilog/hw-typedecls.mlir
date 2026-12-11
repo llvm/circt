@@ -108,7 +108,7 @@ hw.module @testAggregateInout(in %i: i1, out out1: i8, out out2: i1) {
   %array = sv.wire : !sv.net<!hw.typealias<@__hw_typedecls::@arr, !hw.array<16xi8>>>
   %str = sv.wire : !sv.net<!hw.typealias<@__hw_typedecls::@bar, !hw.struct<a: i1, b: i1>>>
   %c0_i4 = hw.constant 0 : i4
-  %0 = sv.array_index %array[%c0_i4] : !sv.net<!hw.typealias<@__hw_typedecls::@arr, !hw.array<16xi8>>>, i4
+  %0 = sv.array_index_ref %array[%c0_i4] : !sv.net<!hw.typealias<@__hw_typedecls::@arr, !hw.array<16xi8>>>, i4
   %1 = sv.struct_field_inout %str["a"] : !sv.net<!hw.typealias<@__hw_typedecls::@bar, !hw.struct<a: i1, b: i1>>>
   %2 = sv.read_inout %0 : !sv.net<i8>
   %3 = sv.read_inout %1 : !sv.net<i1>

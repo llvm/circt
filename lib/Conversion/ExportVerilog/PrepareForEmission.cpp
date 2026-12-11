@@ -1137,7 +1137,7 @@ static LogicalResult legalizeHWModule(Block &block,
 
       // Overwrite the injected value.
       auto target =
-          sv::ArrayIndexOp::create(builder, decl, arrayInjectOp.getIndex());
+          sv::ArrayIndexRefOp::create(builder, decl, arrayInjectOp.getIndex());
       sv::BPAssignOp::create(builder, target, arrayInjectOp.getElement());
 
       arrayInjectOp.erase();
@@ -1147,7 +1147,7 @@ static LogicalResult legalizeHWModule(Block &block,
     // Force array index expressions to be a simple name when the
     // `mitigateVivadoArrayIndexConstPropBug` option is set.
     if (options.mitigateVivadoArrayIndexConstPropBug &&
-        isa<ArraySliceOp, ArrayGetOp, ArrayIndexOp, IndexedPartSelectInOutOp,
+        isa<ArraySliceOp, ArrayGetOp, ArrayIndexRefOp, IndexedPartSelectInOutOp,
             IndexedPartSelectOp>(&op)) {
 
       // Check if the index expression is already a wire.

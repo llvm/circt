@@ -257,7 +257,7 @@ hw.module @ForStatement(in %aaaaaaaaaaa: i5, in %xxxxxxxxxxxxxxx : i2, in %yyyyy
     // CHECK-NEXT:    end{{.*}}
     sv.for %iiiiiiiiiiiiiiiiiiiiiiiii = %lowerBound to %upperBound step %step : i2 {
       %RANDOM = sv.macro.ref.expr.se @RANDOM() : () -> i32
-      %index = sv.array_index %_RANDOM[%iiiiiiiiiiiiiiiiiiiiiiiii] : !sv.var<!hw.uarray<3xi32>>, i2
+      %index = sv.array_index_ref %_RANDOM[%iiiiiiiiiiiiiiiiiiiiiiiii] : !sv.var<!hw.uarray<3xi32>>, i2
       sv.bpassign %index, %RANDOM : !sv.var<i32>, i32
     }
   }

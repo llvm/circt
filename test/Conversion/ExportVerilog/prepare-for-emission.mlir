@@ -13,15 +13,15 @@ hw.module @namehint_variadic(in %a: i3, out b: i3) {
 // CHECK-LABEL:  hw.module @outOfOrderInoutOperations
 hw.module @outOfOrderInoutOperations(in %a: i4, out c: i4) {
   // CHECK: %wire = sv.wire
-  // CHECK-NEXT: %0 = sv.array_index %wire[%false]
-  // CHECK-NEXT: %1 = sv.array_index %0[%false]
-  // CHECK-NEXT: %2 = sv.array_index %1[%false]
+  // CHECK-NEXT: %0 = sv.array_index_ref %wire[%false]
+  // CHECK-NEXT: %1 = sv.array_index_ref %0[%false]
+  // CHECK-NEXT: %2 = sv.array_index_ref %1[%false]
   // CHECK-NEXT: %3 = sv.read_inout %2
   %false = hw.constant false
   %0 = sv.read_inout %3 : !sv.net<i4>
-  %3 = sv.array_index %2[%false] : !sv.net<!hw.array<1xi4>>, i1
-  %2 = sv.array_index %1[%false] : !sv.net<!hw.array<1xarray<1xi4>>>, i1
-  %1 = sv.array_index %wire[%false] : !sv.net<!hw.array<1xarray<1xarray<1xi4>>>>, i1
+  %3 = sv.array_index_ref %2[%false] : !sv.net<!hw.array<1xi4>>, i1
+  %2 = sv.array_index_ref %1[%false] : !sv.net<!hw.array<1xarray<1xi4>>>, i1
+  %1 = sv.array_index_ref %wire[%false] : !sv.net<!hw.array<1xarray<1xarray<1xi4>>>>, i1
   %wire = sv.wire  : !sv.net<!hw.array<1xarray<1xarray<1xi4>>>>
   hw.output %0: i4
 }
