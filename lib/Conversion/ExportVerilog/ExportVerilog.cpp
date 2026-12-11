@@ -1536,12 +1536,17 @@ public:
 
   /// Prints a parameter attribute expression in a Verilog compatible way to the
   /// specified stream.  This returns the precedence of the generated string.
-  SubExprInfo printParamValue(Attribute value, raw_ostream &os,
-                              function_ref<InFlightDiagnostic()> emitError);
-
-  SubExprInfo printParamValue(Attribute value, raw_ostream &os,
+  template <typename PPS>
+  SubExprInfo printParamValue(PPS &ps, Attribute value,
                               VerilogPrecedence parenthesizeIfLooserThan,
                               function_ref<InFlightDiagnostic()> emitError);
+
+  template <typename PPS>
+  SubExprInfo printParamValue(PPS &ps, Attribute value,
+                              function_ref<InFlightDiagnostic()> emitError) {
+    return printParamValue(ps, value, VerilogPrecedence::LowestPrecedence,
+                           emitError);
+  }
 
   //===--------------------------------------------------------------------===//
   // Mutable state while emitting a module body.
@@ -1719,15 +1724,18 @@ static void emitDim(Attribute width, raw_ostream &os, Location loc,
       getIntAttr(loc.getContext(), typedAttr.getType(),
                  APInt(typedAttr.getType().getIntOrFloatBitWidth(), -1L, true));
   width = ParamExprAttr::get(PEO::Add, typedAttr, negOne);
-  os << '[';
+  TokenStringSaver saver;
+  PrettyPrinter pp(os, /*margin=*/0);
+  TokenStream<> ps(pp, saver);
+  ps << "[";
   if (!downTo)
-    os << "0:";
-  emitter.printParamValue(width, os, [loc, &emitter]() {
+    ps << "0:";
+  emitter.printParamValue(ps, width, [loc, &emitter]() {
     return emitter.emitError(loc, "invalid parameter in type");
   });
   if (downTo)
-    os << ":0";
-  os << ']';
+    ps << ":0";
+  ps << "]" << PP::eof;
 }
 
 /// Emit a list of packed dimensions.
@@ -2017,61 +2025,55 @@ void ModuleEmitter::printUnpackedTypePostfix(Type type, raw_ostream &os) {
 //===----------------------------------------------------------------------===//
 // Methods for formatting parameters.
 
-/// Prints a parameter attribute expression in a Verilog compatible way to the
-/// specified stream.  This returns the precedence of the generated string.
-SubExprInfo
-ModuleEmitter::printParamValue(Attribute value, raw_ostream &os,
-                               function_ref<InFlightDiagnostic()> emitError) {
-  return printParamValue(value, os, VerilogPrecedence::LowestPrecedence,
-                         emitError);
-}
-
 /// Helper that prints a parameter constant value in a Verilog compatible way.
 /// This returns the precedence of the generated string.
 // NOLINTBEGIN(misc-no-recursion)
+template <typename PPS>
 SubExprInfo
-ModuleEmitter::printParamValue(Attribute value, raw_ostream &os,
+ModuleEmitter::printParamValue(PPS &ps, Attribute value,
                                VerilogPrecedence parenthesizeIfLooserThan,
                                function_ref<InFlightDiagnostic()> emitError) {
   if (auto intAttr = dyn_cast<IntegerAttr>(value)) {
     IntegerType intTy = cast<IntegerType>(intAttr.getType());
     APInt value = intAttr.getValue();
 
-    // We omit the width specifier if the value is <= 32-bits in size, which
-    // makes this more compatible with unknown width extmodules.
-    if (intTy.getWidth() > 32) {
-      // Sign comes out before any width specifier.
-      if (value.isNegative() && (intTy.isSigned() || intTy.isSignless())) {
-        os << '-';
-        value = -value;
+    ps.invokeWithStringOS([&](auto &os) {
+      // We omit the width specifier if the value is <= 32-bits in size, which
+      // makes this more compatible with unknown width extmodules.
+      if (intTy.getWidth() > 32) {
+        // Sign comes out before any width specifier.
+        if (value.isNegative() && (intTy.isSigned() || intTy.isSignless())) {
+          os << '-';
+          value = -value;
+        }
+        if (intTy.isSigned())
+          os << intTy.getWidth() << "'sd";
+        else
+          os << intTy.getWidth() << "'d";
       }
-      if (intTy.isSigned())
-        os << intTy.getWidth() << "'sd";
-      else
-        os << intTy.getWidth() << "'d";
-    }
-    value.print(os, intTy.isSigned());
+      value.print(os, intTy.isSigned());
+    });
     return {Symbol, intTy.isSigned() ? IsSigned : IsUnsigned};
   }
   if (auto strAttr = dyn_cast<StringAttr>(value)) {
-    os << '"';
-    os.write_escaped(strAttr.getValue());
-    os << '"';
+    ps.writeQuotedEscaped(strAttr.getValue());
     return {Symbol, IsUnsigned};
   }
   if (auto fpAttr = dyn_cast<FloatAttr>(value)) {
     // TODO: relying on float printing to be precise is not a good idea.
-    os << fpAttr.getValueAsDouble();
+    ps.addAsString(fpAttr.getValueAsDouble());
     return {Symbol, IsUnsigned};
   }
   if (auto verbatimParam = dyn_cast<ParamVerbatimAttr>(value)) {
-    os << verbatimParam.getValue().getValue();
+    auto text = verbatimParam.getValue().getValue();
+    ps << PPExtString(text);
     return {Symbol, IsUnsigned};
   }
   if (auto parameterRef = dyn_cast<ParamDeclRefAttr>(value)) {
     // Get the name of this parameter (in case it got renamed).
-    os << state.globalNames.getParameterVerilogName(currentModuleOp,
-                                                    parameterRef.getName());
+    auto paramName = state.globalNames.getParameterVerilogName(
+        currentModuleOp, parameterRef.getName());
+    ps << PPExtString(paramName);
 
     // TODO: Should we support signed parameters?
     return {Symbol, IsUnsigned};
@@ -2080,7 +2082,8 @@ ModuleEmitter::printParamValue(Attribute value, raw_ostream &os,
   // Handle nested expressions.
   auto expr = dyn_cast<ParamExprAttr>(value);
   if (!expr) {
-    os << "<<UNKNOWN MLIRATTR: " << value << ">>";
+    ps.invokeWithStringOS(
+        [&](auto &os) { os << "<<UNKNOWN MLIRATTR: " << value << ">>"; });
     emitError() << " = " << value;
     return {LowestPrecedence, IsUnsigned};
   }
@@ -2184,25 +2187,24 @@ ModuleEmitter::printParamValue(Attribute value, raw_ostream &os,
     // If surrounding with signed/unsigned, inner expr doesn't need parens.
     auto subprec = operandSign.has_value() ? LowestPrecedence : subprecedence;
     if (operandSign.has_value())
-      os << (*operandSign == IsSigned ? "$signed(" : "$unsigned(");
-    auto signedness =
-        printParamValue(operand, os, subprec, emitError).signedness;
+      ps << (*operandSign == IsSigned ? "$signed(" : "$unsigned(");
+    auto subInfo = printParamValue(ps, operand, subprec, emitError);
     if (operandSign.has_value()) {
-      os << ')';
-      signedness = *operandSign;
+      ps << ")";
+      return *operandSign == IsSigned;
     }
-    return signedness == IsSigned;
+    return subInfo.signedness == IsSigned;
   };
 
   // Check outer precedence, wrap in parentheses if needed.
   if (prec > parenthesizeIfLooserThan)
-    os << '(';
+    ps << "(";
 
   // Emit opening portion of the operation.
   if (hasOpenClose)
-    os << openStr;
+    ps << PPExtString(openStr);
   else if (isUnary)
-    os << operatorStr;
+    ps << PPExtString(operatorStr);
 
   bool allOperandsSigned = emitOperand(expr.getOperands()[0]);
   for (auto op : expr.getOperands().drop_front()) {
@@ -2212,7 +2214,7 @@ ModuleEmitter::printParamValue(Attribute value, raw_ostream &os,
       if (auto integer = dyn_cast<IntegerAttr>(op)) {
         const APInt &value = integer.getValue();
         if (value.isNegative() && !value.isMinSignedValue()) {
-          os << " - ";
+          ps << " - ";
           allOperandsSigned &=
               emitOperand(IntegerAttr::get(op.getType(), -value));
           continue;
@@ -2220,13 +2222,13 @@ ModuleEmitter::printParamValue(Attribute value, raw_ostream &os,
       }
     }
 
-    os << operatorStr;
+    ps << PPExtString(operatorStr);
     allOperandsSigned &= emitOperand(op);
   }
   if (hasOpenClose)
-    os << closeStr;
+    ps << PPExtString(closeStr);
   if (prec > parenthesizeIfLooserThan) {
-    os << ')';
+    ps << ")";
     prec = Selection;
   }
   return {prec, allOperandsSigned ? IsSigned : IsUnsigned};
@@ -3249,10 +3251,8 @@ SubExprInfo ExprEmitter::visitTypeOp(ParamValueOp op) {
   if (hasSVAttributes(op))
     emitError(op, "SV attributes emission is unimplemented for the op");
 
-  return ps.invokeWithStringOS([&](auto &os) {
-    return emitter.printParamValue(op.getValue(), os, [&]() {
-      return op->emitOpError("invalid parameter use");
-    });
+  return emitter.printParamValue(ps, op.getValue(), [&]() {
+    return op->emitOpError("invalid parameter use");
   });
 }
 
@@ -5178,11 +5178,9 @@ LogicalResult StmtEmitter::visitSV(GenerateCaseOp op) {
   startStatement();
   ps.addCallback({op, true});
   ps << "case (";
-  ps.invokeWithStringOS([&](auto &os) {
-    emitter.printParamValue(
-        op.getCond(), os, VerilogPrecedence::Selection,
-        [&]() { return op->emitOpError("invalid case parameter"); });
-  });
+  emitter.printParamValue(
+      ps, op.getCond(), VerilogPrecedence::Selection,
+      [&]() { return op->emitOpError("invalid case parameter"); });
   ps << ")";
   setPendingNewline();
 
@@ -5208,10 +5206,8 @@ LogicalResult StmtEmitter::visitSV(GenerateCaseOp op) {
       if (!isa<mlir::TypedAttr>(patternAttr))
         ps << "default";
       else
-        ps.invokeWithStringOS([&](auto &os) {
-          emitter.printParamValue(
-              patternAttr, os, VerilogPrecedence::LowestPrecedence,
-              [&]() { return op->emitOpError("invalid case value"); });
+        emitter.printParamValue(ps, patternAttr, [&]() {
+          return op->emitOpError("invalid case value");
         });
 
       StringRef legalName =
@@ -5245,33 +5241,25 @@ LogicalResult StmtEmitter::visitSV(GenerateForOp op) {
     emitAssignLike(
         [&]() { ps << "genvar" << PP::nbsp << PPExtString(inductionVarName); },
         [&]() {
-          ps.invokeWithStringOS([&](auto &os) {
-            emitter.printParamValue(
-                op.getLowerBound(), os, VerilogPrecedence::LowestPrecedence,
-                [&]() { return op->emitOpError("invalid lower bound"); });
+          emitter.printParamValue(ps, op.getLowerBound(), [&]() {
+            return op->emitOpError("invalid lower bound");
           });
         },
         PPExtString("="));
     ps << PP::space;
 
-    emitAssignLike(
-        [&]() { ps << PPExtString(inductionVarName); },
-        [&]() {
-          ps.invokeWithStringOS([&](auto &os) {
-            emitter.printParamValue(
-                op.getUpperBound(), os, VerilogPrecedence::LowestPrecedence,
-                [&]() { return op->emitOpError("invalid upper bound"); });
-          });
-        },
-        PPExtString("<"));
+    emitAssignLike([&]() { ps << PPExtString(inductionVarName); },
+                   [&]() {
+                     emitter.printParamValue(ps, op.getUpperBound(), [&]() {
+                       return op->emitOpError("invalid upper bound");
+                     });
+                   },
+                   PPExtString("<"));
     ps << PP::space;
 
     ps << PPExtString(inductionVarName) << PP::nbsp << "+=" << PP::nbsp;
-    ps.invokeWithStringOS([&](auto &os) {
-      emitter.printParamValue(
-          op.getStep(), os, VerilogPrecedence::LowestPrecedence,
-          [&]() { return op->emitOpError("invalid step"); });
-    });
+    emitter.printParamValue(ps, op.getStep(),
+                            [&]() { return op->emitOpError("invalid step"); });
     ps << ") begin";
     StringRef blockName = op.getGenBlockName();
     if (!blockName.empty())
@@ -5910,11 +5898,9 @@ LogicalResult StmtEmitter::visitStmt(InstanceOp op) {
       ps << PPExtString(
           state.globalNames.getParameterVerilogName(moduleOp, param.getName()));
       ps << "(";
-      ps.invokeWithStringOS([&](auto &os) {
-        emitter.printParamValue(param.getValue(), os, [&]() {
-          return op->emitOpError("invalid instance parameter '")
-                 << param.getName().getValue() << "' value";
-        });
+      emitter.printParamValue(ps, param.getValue(), [&]() {
+        return op->emitOpError("invalid instance parameter '")
+               << param.getName().getValue() << "' value";
       });
       ps << ")";
     }
@@ -6409,10 +6395,8 @@ LogicalResult StmtEmitter::emitDeclaration(Operation *op) {
 
     if (auto localparam = dyn_cast<LocalParamOp>(op)) {
       ps << PP::space << "=" << PP::space;
-      ps.invokeWithStringOS([&](auto &os) {
-        emitter.printParamValue(localparam.getValue(), os, [&]() {
-          return op->emitOpError("invalid localparam value");
-        });
+      emitter.printParamValue(ps, localparam.getValue(), [&]() {
+        return op->emitOpError("invalid localparam value");
       });
     }
 
@@ -6775,12 +6759,10 @@ void ModuleEmitter::emitParameters(Operation *module, ArrayAttr params) {
 
             if (defaultValue) {
               ps << " = ";
-              ps.invokeWithStringOS([&](auto &os) {
-                printParamValue(defaultValue, os, [&]() {
-                  return module->emitError("parameter '")
-                         << paramAttr.getName().getValue()
-                         << "' has invalid value";
-                });
+              printParamValue(ps, defaultValue, [&]() {
+                return module->emitError("parameter '")
+                       << paramAttr.getName().getValue()
+                       << "' has invalid value";
               });
             }
           },
