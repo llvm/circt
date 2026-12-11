@@ -17,10 +17,13 @@
 #include "circt/Dialect/Comb/CombDialect.h"
 #include "circt/Dialect/Debug/DebugDialect.h"
 #include "circt/Dialect/Emit/EmitDialect.h"
+#include "circt/Dialect/FIRRTL/AnnotationDetails.h"
 #include "circt/Dialect/FIRRTL/CHIRRTLDialect.h"
 #include "circt/Dialect/FIRRTL/FIRParser.h"
+#include "circt/Dialect/FIRRTL/FIRRTLAnnotationHelper.h"
 #include "circt/Dialect/FIRRTL/FIRRTLDialect.h"
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
+#include "circt/Dialect/FIRRTL/Import/FIRAnnotations.h"
 #include "circt/Dialect/FIRRTL/Passes.h"
 #include "circt/Dialect/HW/HWDialect.h"
 #include "circt/Dialect/HW/HWOps.h"
@@ -56,6 +59,7 @@
 #include "mlir/Support/ToolUtilities.h"
 #include "mlir/Tools/Plugins/PassPlugin.h"
 #include "mlir/Transforms/Passes.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/Support/Chrono.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/FileSystem.h"
@@ -88,9 +92,23 @@ static cl::opt<InputFormatKind> inputFormat(
         clEnumValN(InputMLIRFile, "mlir", "Parse as .mlir or .mlirbc file")),
     cl::init(InputUnspecified), cl::cat(mainCategory));
 
-static cl::opt<std::string> inputFilename(cl::Positional,
-                                          cl::desc("<input file>"),
-                                          cl::init("-"), cl::cat(mainCategory));
+static cl::list<std::string>
+    inputFilenames(cl::Positional,
+                   cl::desc("<input files>; several inputs are compiled to "
+                            "low FIRRTL separately and linked into the first"),
+                   cl::cat(mainCategory));
+
+namespace {
+/// One input file given on the command line.
+struct InputFile {
+  /// The name as given, or "-" for standard input.
+  std::string filename;
+  /// The format to parse the input as, never `InputUnspecified`.
+  InputFormatKind format;
+  /// The contents of the input.
+  std::unique_ptr<llvm::MemoryBuffer> buffer;
+};
+} // namespace
 
 static cl::opt<bool>
     splitInputFile("split-input-file",
@@ -396,38 +414,22 @@ struct DumpIRPass
                                        cl::desc("filename"), cl::init("-")};
 };
 
-/// Process a single buffer of the input.
-static LogicalResult processBuffer(
-    MLIRContext &context, firtool::FirtoolOptions &firtoolOptions,
-    TimingScope &ts, llvm::SourceMgr &sourceMgr,
-    std::optional<std::unique_ptr<llvm::ToolOutputFile>> &outputFile) {
-
-  // Add the annotation file if one was explicitly specified.
-  unsigned numAnnotationFiles = 0;
-  for (const auto &inputAnnotationFilename : inputAnnotationFilenames) {
-    std::string annotationFilenameDetermined;
-    if (!sourceMgr.AddIncludeFile(inputAnnotationFilename, llvm::SMLoc(),
-                                  annotationFilenameDetermined)) {
-      llvm::errs() << "cannot open input annotation file '"
-                   << inputAnnotationFilename
-                   << "': No such file or directory\n";
-      return failure();
-    }
-    ++numAnnotationFiles;
-  }
-
-  // Parse the input.
+/// Parse the main buffer of `sourceMgr` in the given format.
+/// The `numAnnotationFiles` buffers after the main buffer are annotation files.
+static mlir::OwningOpRef<mlir::ModuleOp>
+parseBuffer(MLIRContext &context, firtool::FirtoolOptions &firtoolOptions,
+            TimingScope &ts, llvm::SourceMgr &sourceMgr, InputFormatKind format,
+            unsigned numAnnotationFiles) {
   mlir::OwningOpRef<mlir::ModuleOp> module;
 
   llvm::sys::TimePoint<> parseStartTime;
   if (verbosePassExecutions) {
     llvm::errs() << "[firtool] Running "
-                 << (inputFormat == InputFIRFile ? "fir" : "mlir")
-                 << " parser\n";
+                 << (format == InputFIRFile ? "fir" : "mlir") << " parser\n";
     parseStartTime = llvm::sys::TimePoint<>::clock::now();
   }
 
-  if (inputFormat == InputFIRFile) {
+  if (format == InputFIRFile) {
     auto parserTimer = ts.nest("FIR Parser");
     firrtl::FIRParserOptions options;
     options.infoLocatorHandling = infoLocHandling;
@@ -455,11 +457,11 @@ static LogicalResult processBuffer(
     module = importFIRFile(sourceMgr, &context, parserTimer, options);
   } else {
     auto parserTimer = ts.nest("MLIR Parser");
-    assert(inputFormat == InputMLIRFile);
+    assert(format == InputMLIRFile);
     module = parseSourceFile<ModuleOp>(sourceMgr, &context);
   }
   if (!module)
-    return failure();
+    return {};
 
   if (verbosePassExecutions) {
     auto elapsed = std::chrono::duration<double>(
@@ -469,6 +471,19 @@ static LogicalResult processBuffer(
                  << " sec\n";
   }
 
+  return module;
+}
+
+/// Run the pipeline on a parsed module and write the requested output.
+/// The `inputFilename` is the first input file, which locates black box
+/// resources.
+/// When linking low FIRRTL, the module holds several circuits which are linked
+/// into the one named `baseCircuitName` after each is lowered to low FIRRTL.
+static LogicalResult
+runPipeline(MLIRContext &context, firtool::FirtoolOptions &firtoolOptions,
+            TimingScope &ts, mlir::OwningOpRef<mlir::ModuleOp> &module,
+            std::optional<std::unique_ptr<llvm::ToolOutputFile>> &outputFile,
+            StringRef inputFilename, StringRef baseCircuitName) {
   // Apply any pass manager command line options.
   PassManager pm(&context);
   pm.enableVerifier(verifyPasses);
@@ -498,6 +513,13 @@ static LogicalResult processBuffer(
 
   if (failed(firtool::populateCHIRRTLToLowFIRRTL(pm, firtoolOptions)))
     return failure();
+
+  if (firtoolOptions.shouldLinkLowFIRRTL()) {
+    assert(!baseCircuitName.empty() && "linking needs a base circuit");
+    if (failed(firtool::populateLinkLowFIRRTL(pm, firtoolOptions,
+                                              baseCircuitName)))
+      return failure();
+  }
 
   if (!lowFIRRTLPassPlugin.empty())
     if (failed(parsePassPipeline(StringRef(lowFIRRTLPassPlugin), pm)))
@@ -596,6 +618,35 @@ static LogicalResult processBuffer(
   // exit.
   (void)module.release();
   return success();
+}
+
+/// Process a single buffer of `input`, held by `sourceMgr`.
+static LogicalResult processBuffer(
+    MLIRContext &context, firtool::FirtoolOptions &firtoolOptions,
+    TimingScope &ts, llvm::SourceMgr &sourceMgr, const InputFile &input,
+    std::optional<std::unique_ptr<llvm::ToolOutputFile>> &outputFile) {
+
+  // Add the annotation file if one was explicitly specified.
+  unsigned numAnnotationFiles = 0;
+  for (const auto &inputAnnotationFilename : inputAnnotationFilenames) {
+    std::string annotationFilenameDetermined;
+    if (!sourceMgr.AddIncludeFile(inputAnnotationFilename, llvm::SMLoc(),
+                                  annotationFilenameDetermined)) {
+      llvm::errs() << "cannot open input annotation file '"
+                   << inputAnnotationFilename
+                   << "': No such file or directory\n";
+      return failure();
+    }
+    ++numAnnotationFiles;
+  }
+
+  auto module = parseBuffer(context, firtoolOptions, ts, sourceMgr,
+                            input.format, numAnnotationFiles);
+  if (!module)
+    return failure();
+
+  return runPipeline(context, firtoolOptions, ts, module, outputFile,
+                     input.filename, /*baseCircuitName=*/{});
 }
 
 class FileLineColLocsAsNotesDiagnosticHandler : public ScopedDiagnosticHandler {
@@ -704,9 +755,11 @@ public:
 /// Process a single split of the input. This allocates a source manager and
 /// creates a regular or verifying diagnostic handler, depending on whether the
 /// user set the verifyDiagnostics option.
+/// The `buffer` is the buffer of `input`, or one split of it.
 static LogicalResult processInputSplit(
     MLIRContext &context, firtool::FirtoolOptions &firtoolOptions,
-    TimingScope &ts, std::unique_ptr<llvm::MemoryBuffer> buffer,
+    TimingScope &ts, const InputFile &input,
+    std::unique_ptr<llvm::MemoryBuffer> buffer,
     std::optional<std::unique_ptr<llvm::ToolOutputFile>> &outputFile) {
   // In LLVM commit b6a98b9, we started creating splits that don't have null
   // terminated buffers, which are assumed by our tool and the SourceMgr. Make
@@ -724,13 +777,15 @@ static LogicalResult processInputSplit(
                                                 &context /*, shouldShow */);
     FileLineColLocsAsNotesDiagnosticHandler addLocs(&context);
     ErrorDiagnosticDumper errorDumper(&context);
-    return processBuffer(context, firtoolOptions, ts, sourceMgr, outputFile);
+    return processBuffer(context, firtoolOptions, ts, sourceMgr, input,
+                         outputFile);
   }
 
   SourceMgrDiagnosticVerifierHandler sourceMgrHandler(sourceMgr, &context);
   ErrorDiagnosticDumper errorDumper(&context);
   context.printOpOnDiagnostic(false);
-  (void)processBuffer(context, firtoolOptions, ts, sourceMgr, outputFile);
+  (void)processBuffer(context, firtoolOptions, ts, sourceMgr, input,
+                      outputFile);
   return sourceMgrHandler.verify();
 }
 
@@ -738,11 +793,11 @@ static LogicalResult processInputSplit(
 /// corresponding option was specified.
 static LogicalResult
 processInput(MLIRContext &context, firtool::FirtoolOptions &firtoolOptions,
-             TimingScope &ts, std::unique_ptr<llvm::MemoryBuffer> input,
+             TimingScope &ts, InputFile &input,
              std::optional<std::unique_ptr<llvm::ToolOutputFile>> &outputFile) {
   if (!splitInputFile)
-    return processInputSplit(context, firtoolOptions, ts, std::move(input),
-                             outputFile);
+    return processInputSplit(context, firtoolOptions, ts, input,
+                             std::move(input.buffer), outputFile);
 
   // Emit an error if the user provides a separate annotation file alongside
   // split input. This is technically not a problem, but the user likely
@@ -758,12 +813,181 @@ processInput(MLIRContext &context, firtool::FirtoolOptions &firtoolOptions,
   }
 
   return splitAndProcessBuffer(
-      std::move(input),
+      std::move(input.buffer),
       [&](std::unique_ptr<MemoryBuffer> buffer, raw_ostream &) {
-        return processInputSplit(context, firtoolOptions, ts, std::move(buffer),
-                                 outputFile);
+        return processInputSplit(context, firtoolOptions, ts, input,
+                                 std::move(buffer), outputFile);
       },
       llvm::outs());
+}
+
+/// Route each annotation in the annotation files to the circuit named by its
+/// target.
+/// Annotations whose target names no circuit go to the base circuit.
+static LogicalResult routeAnnotationFiles(MLIRContext &context,
+                                          mlir::ModuleOp module,
+                                          firrtl::CircuitOp baseCircuit,
+                                          llvm::SourceMgr &sourceMgr) {
+  llvm::StringMap<firrtl::CircuitOp> circuits;
+  for (auto circuit : module.getOps<firrtl::CircuitOp>())
+    circuits[circuit.getName()] = circuit;
+
+  llvm::MapVector<firrtl::CircuitOp, SmallVector<Attribute>> routed;
+  for (const auto &filename : inputAnnotationFilenames) {
+    std::string fullPath;
+    auto bufferID = sourceMgr.AddIncludeFile(filename, SMLoc(), fullPath);
+    if (!bufferID) {
+      llvm::errs() << "cannot open input annotation file '" << filename
+                   << "': No such file or directory\n";
+      return failure();
+    }
+    auto loc = FileLineColLoc::get(&context, fullPath, 0, 0);
+    auto json = json::parse(sourceMgr.getMemoryBuffer(bufferID)->getBuffer());
+    if (auto err = json.takeError()) {
+      handleAllErrors(std::move(err), [&](const json::ParseError &a) {
+        emitError(loc, "Failed to parse JSON Annotations").attachNote()
+            << a.message();
+      });
+      return failure();
+    }
+    SmallVector<Attribute> annos;
+    json::Path::Root root;
+    if (!firrtl::importAnnotationsFromJSONRaw(json.get(), annos, root,
+                                              &context)) {
+      std::string message;
+      llvm::raw_string_ostream os(message);
+      root.printErrorContext(json.get(), os);
+      emitError(loc, "Invalid/unsupported annotation format").attachNote()
+          << message;
+      return failure();
+    }
+
+    for (auto anno : annos) {
+      auto circuit = baseCircuit;
+      if (auto target =
+              cast<DictionaryAttr>(anno).getAs<StringAttr>("target")) {
+        auto canonical = firrtl::canonicalizeTarget(target.getValue());
+        auto tokens = firrtl::tokenizePath(canonical);
+        if (tokens && !tokens->circuit.empty()) {
+          circuit = circuits.lookup(tokens->circuit);
+          if (!circuit)
+            return emitError(loc, "annotation target '")
+                   << target.getValue()
+                   << "' names a circuit that is not an input";
+        }
+      }
+      routed[circuit].push_back(anno);
+    }
+  }
+
+  // Annotation files append to the inline annotations of each circuit.
+  for (auto &[circuit, annos] : routed) {
+    SmallVector<Attribute> all;
+    if (auto inlineAnnos =
+            circuit->getAttrOfType<ArrayAttr>(firrtl::rawAnnotations))
+      llvm::append_range(all, inlineAnnos);
+    llvm::append_range(all, annos);
+    circuit->setAttr(firrtl::rawAnnotations, ArrayAttr::get(&context, all));
+  }
+  return success();
+}
+
+/// Parse every input into its own circuit, then compile them together, linking
+/// them into the circuit of the first input after lowering each to low FIRRTL.
+/// The `sourceMgr` reports diagnostics in any of the inputs and reads the
+/// annotation files.
+static LogicalResult parseAndLinkInputs(
+    MLIRContext &context, firtool::FirtoolOptions &firtoolOptions,
+    TimingScope &ts, llvm::SourceMgr &sourceMgr, ArrayRef<InputFile> inputs,
+    std::optional<std::unique_ptr<llvm::ToolOutputFile>> &outputFile) {
+  auto &firstInput = inputs.front();
+  mlir::OwningOpRef<mlir::ModuleOp> module(
+      mlir::ModuleOp::create(FileLineColLoc::get(
+          &context, firstInput.buffer->getBufferIdentifier(), 0, 0)));
+
+  for (auto &input : inputs) {
+    llvm::SourceMgr inputSourceMgr;
+    inputSourceMgr.AddNewSourceBuffer(
+        llvm::MemoryBuffer::getMemBuffer(input.buffer->getMemBufferRef()),
+        llvm::SMLoc());
+    inputSourceMgr.setIncludeDirs(includeDirs);
+    auto parsed = parseBuffer(context, firtoolOptions, ts, inputSourceMgr,
+                              input.format, /*numAnnotationFiles=*/0);
+    if (!parsed)
+      return failure();
+    for (auto &op : llvm::make_early_inc_range(*parsed->getBody())) {
+      if (!isa<firrtl::CircuitOp>(op))
+        return op.emitError("only FIRRTL circuits can be linked");
+      op.moveBefore(module->getBody(), module->getBody()->end());
+    }
+  }
+
+  // Circuit names identify the inputs for annotation targets and mangling.
+  firrtl::CircuitOp baseCircuit;
+  llvm::StringMap<firrtl::CircuitOp> circuits;
+  for (auto circuit : module->getOps<firrtl::CircuitOp>()) {
+    if (!baseCircuit)
+      baseCircuit = circuit;
+    auto [it, inserted] = circuits.try_emplace(circuit.getName(), circuit);
+    if (!inserted)
+      return circuit.emitError("circuit '")
+             << circuit.getName() << "' is defined by more than one input";
+  }
+  if (!baseCircuit)
+    return module->emitError("no FIRRTL circuit to link");
+
+  if (failed(routeAnnotationFiles(context, *module, baseCircuit, sourceMgr)))
+    return failure();
+
+  firtoolOptions.setLinkLowFIRRTL(true);
+  return runPipeline(context, firtoolOptions, ts, module, outputFile,
+                     firstInput.filename, baseCircuit.getName());
+}
+
+/// Process several inputs that are compiled separately and then linked.
+static LogicalResult processLinkedInputs(
+    MLIRContext &context, firtool::FirtoolOptions &firtoolOptions,
+    TimingScope &ts, ArrayRef<InputFile> inputs,
+    std::optional<std::unique_ptr<llvm::ToolOutputFile>> &outputFile) {
+  if (splitInputFile) {
+    llvm::errs() << "split input cannot be used with multiple input files\n";
+    return failure();
+  }
+
+  // One source manager sees every input so diagnostics can show any of them.
+  // The inputs keep ownership of their buffers.
+  llvm::SourceMgr sourceMgr;
+  for (auto &input : inputs)
+    sourceMgr.AddNewSourceBuffer(
+        llvm::MemoryBuffer::getMemBuffer(input.buffer->getMemBufferRef()),
+        llvm::SMLoc());
+  sourceMgr.setIncludeDirs(includeDirs);
+
+  if (!verifyDiagnostics) {
+    SourceMgrDiagnosticHandler sourceMgrHandler(sourceMgr, &context);
+    FileLineColLocsAsNotesDiagnosticHandler addLocs(&context);
+    ErrorDiagnosticDumper errorDumper(&context);
+    return parseAndLinkInputs(context, firtoolOptions, ts, sourceMgr, inputs,
+                              outputFile);
+  }
+
+  SourceMgrDiagnosticVerifierHandler sourceMgrHandler(sourceMgr, &context);
+  ErrorDiagnosticDumper errorDumper(&context);
+  context.printOpOnDiagnostic(false);
+  (void)parseAndLinkInputs(context, firtoolOptions, ts, sourceMgr, inputs,
+                           outputFile);
+  return sourceMgrHandler.verify();
+}
+
+/// Figure out the format of an input from its name or contents.
+static InputFormatKind detectInputFormat(StringRef filename,
+                                         llvm::MemoryBuffer &input) {
+  if (filename.ends_with(".fir"))
+    return InputFIRFile;
+  if (filename.ends_with(".mlir") || filename.ends_with(".mlirbc") ||
+      mlir::isBytecode(input))
+    return InputMLIRFile;
+  return InputUnspecified;
 }
 
 /// This implements the top-level logic for the firtool command, invoked once
@@ -776,27 +1000,30 @@ static LogicalResult executeFirtool(MLIRContext &context,
   applyDefaultTimingManagerCLOptions(tm);
   auto ts = tm.getRootScope();
 
-  // Set up the input file.
+  // Set up the input files.
+  SmallVector<std::string> filenames(inputFilenames.begin(),
+                                     inputFilenames.end());
+  if (filenames.empty())
+    filenames.push_back("-");
   std::string errorMessage;
-  auto input = openInputFile(inputFilename, &errorMessage);
-  if (!input) {
-    llvm::errs() << errorMessage << "\n";
-    return failure();
-  }
+  SmallVector<InputFile> inputs;
+  for (auto &filename : filenames) {
+    auto buffer = openInputFile(filename, &errorMessage);
+    if (!buffer) {
+      llvm::errs() << errorMessage << "\n";
+      return failure();
+    }
 
-  // Figure out the input format if unspecified.
-  if (inputFormat == InputUnspecified) {
-    if (StringRef(inputFilename).ends_with(".fir"))
-      inputFormat = InputFIRFile;
-    else if (StringRef(inputFilename).ends_with(".mlir") ||
-             StringRef(inputFilename).ends_with(".mlirbc") ||
-             mlir::isBytecode(*input))
-      inputFormat = InputMLIRFile;
-    else {
+    // Figure out the input format if unspecified.
+    auto format = inputFormat.getValue();
+    if (format == InputUnspecified)
+      format = detectInputFormat(filename, *buffer);
+    if (format == InputUnspecified) {
       llvm::errs() << "unknown input format: "
                       "specify with -format=fir or -format=mlir\n";
       return failure();
     }
+    inputs.push_back({filename, format, std::move(buffer)});
   }
 
   // Create the output directory or output file depending on our mode.
@@ -833,9 +1060,14 @@ static LogicalResult executeFirtool(MLIRContext &context,
                       sim::SimDialect>();
 
   // Process the input.
-  if (failed(processInput(context, firtoolOptions, ts, std::move(input),
-                          outputFile)))
+  if (inputs.size() == 1) {
+    if (failed(processInput(context, firtoolOptions, ts, inputs.front(),
+                            outputFile)))
+      return failure();
+  } else if (failed(processLinkedInputs(context, firtoolOptions, ts, inputs,
+                                        outputFile))) {
     return failure();
+  }
 
   // If the result succeeded and we're emitting a file, close it.
   if (outputFile.has_value())
