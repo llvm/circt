@@ -255,7 +255,7 @@ static StringRef getInputPortVerilogName(Operation *module, size_t portArgNum) {
 bool ExportVerilog::isVerilogExpression(Operation *op) {
   // These are SV dialect expressions.
   if (isa<ReadInOutOp, AggregateConstantOp, ArrayIndexInOutOp,
-          IndexedPartSelectInOutOp, StructFieldInOutOp, IndexedPartSelectOp,
+          IndexedPartSelectRefOp, StructFieldInOutOp, IndexedPartSelectOp,
           ParamValueOp, XMROp, XMRRefOp, SampledOp, EnumConstantOp, SFormatFOp,
           SystemFunctionOp, STimeOp, TimeOp, UnpackedArrayCreateOp,
           UnpackedOpenArrayCastOp, ConcatStrOp>(op))
@@ -2470,7 +2470,7 @@ private:
     return result;
   }
   SubExprInfo visitSV(ArrayIndexInOutOp op);
-  SubExprInfo visitSV(IndexedPartSelectInOutOp op);
+  SubExprInfo visitSV(IndexedPartSelectRefOp op);
   SubExprInfo visitSV(IndexedPartSelectOp op);
   SubExprInfo visitSV(StructFieldInOutOp op);
 
@@ -3350,7 +3350,7 @@ SubExprInfo ExprEmitter::visitSV(ArrayIndexInOutOp op) {
   return {Selection, arrayPrec.signedness};
 }
 
-SubExprInfo ExprEmitter::visitSV(IndexedPartSelectInOutOp op) {
+SubExprInfo ExprEmitter::visitSV(IndexedPartSelectRefOp op) {
   if (hasSVAttributes(op))
     emitError(op, "SV attributes emission is unimplemented for the op");
 

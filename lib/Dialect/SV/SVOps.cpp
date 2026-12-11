@@ -1526,9 +1526,8 @@ struct ArraySlice {
               /*end=*/
               hw::type_cast<hw::ArrayType>(slice.getType()).getNumElements()};
         })
-        .Case<sv::IndexedPartSelectInOutOp>(
-            [](sv::IndexedPartSelectInOutOp index)
-                -> std::optional<ArraySlice> {
+        .Case(
+            [](sv::IndexedPartSelectRefOp index) -> std::optional<ArraySlice> {
               auto constant = index.getBase().getDefiningOp<hw::ConstantOp>();
               if (!constant || index.getDecrement())
                 return std::nullopt;
@@ -1600,7 +1599,7 @@ static LogicalResult mergeNeiboringAssignments(AssignTy op,
   auto resultType = hw::ArrayType::get(
       hw::type_cast<hw::ArrayType>(src.array.getType()).getElementType(),
       src.size);
-  auto newDest = sv::IndexedPartSelectInOutOp::create(
+  auto newDest = sv::IndexedPartSelectRefOp::create(
       rewriter, op.getLoc(), dest.array, dest.start, dest.size);
   auto newSrc = hw::ArraySliceOp::create(rewriter, op.getLoc(), resultType,
                                          src.array, src.start);
@@ -1970,10 +1969,10 @@ LogicalResult WireOp::canonicalize(WireOp wire, PatternRewriter &rewriter) {
 }
 
 //===----------------------------------------------------------------------===//
-// IndexedPartSelectInOutOp
+// IndexedPartSelectRefOp
 //===----------------------------------------------------------------------===//
 
-// A helper function to infer a return type of IndexedPartSelectInOutOp.
+// A helper function to infer a return type of IndexedPartSelectRefOp.
 static Type getElementTypeOfWidth(Type type, int32_t width) {
   auto elemType = getHandleElementType(type);
   if (!elemType)
@@ -1988,7 +1987,7 @@ static Type getElementTypeOfWidth(Type type, int32_t width) {
   return getHandleOfElementType(type, newElem);
 }
 
-LogicalResult IndexedPartSelectInOutOp::inferReturnTypes(
+LogicalResult IndexedPartSelectRefOp::inferReturnTypes(
     MLIRContext *context, std::optional<Location> loc, ValueRange operands,
     DictionaryAttr attrs, mlir::PropertyRef properties,
     mlir::RegionRange regions, SmallVectorImpl<Type> &results) {
@@ -2010,7 +2009,7 @@ LogicalResult IndexedPartSelectInOutOp::inferReturnTypes(
   return success();
 }
 
-LogicalResult IndexedPartSelectInOutOp::verify() {
+LogicalResult IndexedPartSelectRefOp::verify() {
   unsigned inputWidth = 0, resultWidth = 0;
   auto opWidth = getWidth();
   auto inputElemTy = getHandleElementType(getInput().getType());
@@ -2036,7 +2035,7 @@ LogicalResult IndexedPartSelectInOutOp::verify() {
   return success();
 }
 
-OpFoldResult IndexedPartSelectInOutOp::fold(FoldAdaptor) {
+OpFoldResult IndexedPartSelectRefOp::fold(FoldAdaptor) {
   if (getType() == getInput().getType())
     return getInput();
   return {};

@@ -128,10 +128,10 @@ hw.module @M1<param1: i42>(in %clock : i1, in %cond : i1, in %val : i8) {
 
       %c2_i3 = hw.constant 2 : i3
       // CHECK-NEXT: partSelectReg[3'h2 +: 40] = 40'h2A;
-      %a = sv.indexed_part_select_inout %partSelectReg[%c2_i3 : 40] : !sv.var<i42>, i3
+      %a = sv.indexed_part_select_ref %partSelectReg[%c2_i3 : 40] : !sv.var<i42>, i3
       sv.bpassign %a, %c40 : !sv.var<i40>, i40
       // CHECK-NEXT: partSelectReg[3'h2 -: 40] = 40'h2A;
-      %b = sv.indexed_part_select_inout %partSelectReg[%c2_i3 decrement: 40] : !sv.var<i42>, i3
+      %b = sv.indexed_part_select_ref %partSelectReg[%c2_i3 decrement: 40] : !sv.var<i42>, i3
       sv.bpassign %b, %c40 : !sv.var<i40>, i40
     } else {
       // CHECK: wire42 = param_y;
@@ -574,9 +574,9 @@ hw.module @reg_1(in %in4: i4, in %in8: i8, out a : i3, out b : i5) {
   // CHECK-NEXT: assign myReg2[4'h7 -: 8] = in8;
 
   %c2_i3 = hw.constant 7 : i4
-  %a1 = sv.indexed_part_select_inout %myReg2[%c2_i3 : 8] : !sv.var<i18>, i4
+  %a1 = sv.indexed_part_select_ref %myReg2[%c2_i3 : 8] : !sv.var<i18>, i4
   sv.var_assign %a1, %in8 : i8
-  %b1 = sv.indexed_part_select_inout %myReg2[%c2_i3 decrement: 8] : !sv.var<i18>, i4
+  %b1 = sv.indexed_part_select_ref %myReg2[%c2_i3 decrement: 8] : !sv.var<i18>, i4
   sv.var_assign %b1, %in8 : i8
   %c3_i3 = hw.constant 3 : i4
   %r1 = sv.read_inout %myReg2 : !sv.var<i18>
@@ -623,7 +623,7 @@ hw.module @struct_field_inout2(in %a: !sv.net<!hw.struct<b: !hw.struct<c: i1>>>)
 hw.module @PartSelectInoutInline(in %v:i40) {
   %r = sv.var : !sv.var<i42>
   %c2_i3 = hw.constant 2 : i3
-  %a = sv.indexed_part_select_inout %r[%c2_i3 : 40] : !sv.var<i42>, i3
+  %a = sv.indexed_part_select_ref %r[%c2_i3 : 40] : !sv.var<i42>, i3
   // CHECK: initial
   // CHECK-NEXT:   r[3'h2 +: 40] = v;
   sv.initial {
@@ -1741,7 +1741,7 @@ hw.module @IndexPartSelectInoutArray(in %a: !hw.array<2xi1>, in %c: i1, in %d: i
   %r1 = sv.var  : !sv.var<!hw.array<3xi1>>
   sv.always posedge %d {
     // CHECK: r1[2'h0 +: 2] <= a;
-    %1 = sv.indexed_part_select_inout %r1[%c0_i2 : 2] : !sv.var<!hw.array<3xi1>>, i2
+    %1 = sv.indexed_part_select_ref %r1[%c0_i2 : 2] : !sv.var<!hw.array<3xi1>>, i2
     sv.passign %1, %a : !sv.var<!hw.array<2xi1>>, !hw.array<2xi1>
   }
   hw.output

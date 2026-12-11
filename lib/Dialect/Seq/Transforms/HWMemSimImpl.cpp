@@ -386,7 +386,7 @@ void HWMemSimImpl::generateMemory(HWModuleOp op, FirMemory mem) {
           Value slotReg = sv::ArrayIndexInOutOp::create(b, reg, writeAddr);
           sv::PAssignOp::create(
               b,
-              b.createOrFold<sv::IndexedPartSelectInOutOp>(
+              b.createOrFold<sv::IndexedPartSelectRefOp>(
                   slotReg,
                   b.createOrFold<ConstantOp>(b.getIntegerType(32),
                                              wmask.index() * mem.maskGran),
@@ -444,7 +444,7 @@ void HWMemSimImpl::generateMemory(HWModuleOp op, FirMemory mem) {
           auto slot = sv::ArrayIndexInOutOp::create(b, reg, addr);
           sv::PAssignOp::create(
               b,
-              b.createOrFold<sv::IndexedPartSelectInOutOp>(
+              b.createOrFold<sv::IndexedPartSelectRefOp>(
                   slot,
                   b.createOrFold<ConstantOp>(b.getIntegerType(32),
                                              wmask.index() * mem.maskGran),
@@ -628,7 +628,7 @@ void HWMemSimImpl::generateMemory(HWModuleOp op, FirMemory mem) {
                       else
                         truncInnerIndVar = b.createOrFold<comb::ExtractOp>(
                             innerIndVar, 0, llvm::Log2_64_Ceil(mem.dataWidth));
-                      auto lhs = sv::IndexedPartSelectInOutOp::create(
+                      auto lhs = sv::IndexedPartSelectRefOp::create(
                           b, randomMemReg, truncInnerIndVar, randomWidth,
                           false);
                       sv::BPAssignOp::create(b, lhs, rhs);

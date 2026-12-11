@@ -309,10 +309,10 @@ hw.module @MergeAssignments(in %a: !hw.array<4xi1>, in %clock: i1, out d: !hw.ar
   %read = sv.read_inout %r : !sv.var<!hw.array<4xi1>>
   sv.always posedge %clock {
     // CHECK: sv.always
-    // CHECK-NEXT:  %[[index:.+]] = sv.indexed_part_select_inout %r[%c0_i2 : 3] : !sv.var<!hw.array<4xi1>>, i2
+    // CHECK-NEXT:  %[[index:.+]] = sv.indexed_part_select_ref %r[%c0_i2 : 3] : !sv.var<!hw.array<4xi1>>, i2
     // CHECK-NEXT:  %[[slice:.+]] = hw.array_slice %a[%c0_i2] : (!hw.array<4xi1>) -> !hw.array<3xi1>
     // CHECK-NEXT:  sv.passign %[[index]], %[[slice]]
-    // CHECK-NEXT:  %[[index:.+]] = sv.indexed_part_select_inout %r[%c0_i2 : 3] : !sv.var<!hw.array<4xi1>>, i2
+    // CHECK-NEXT:  %[[index:.+]] = sv.indexed_part_select_ref %r[%c0_i2 : 3] : !sv.var<!hw.array<4xi1>>, i2
     // CHECK-NEXT:  %[[slice:.+]] = hw.array_slice %a[%c0_i2] : (!hw.array<4xi1>) -> !hw.array<3xi1>
     // CHECK-NEXT:  sv.bpassign %[[index]], %[[slice]]
     sv.passign %i0, %v0 : !sv.var<i1>, i1
