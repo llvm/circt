@@ -3217,6 +3217,7 @@ void FIRRTLLowering::runWithInsertionPointAtEndOfBlock(
 }
 
 /// Return a read value for the specified inout operation, auto-uniquing them.
+// NOLINTNEXTLINE(misc-no-recursion)
 Value FIRRTLLowering::getReadValue(Value v) {
   Value result = readInOutCreated.lookup(v);
   if (result)

@@ -175,7 +175,7 @@ bool HWLegalizeModulesPass::tryLoweringPackedArrayOp(Operation &op) {
         getOp.getResult().replaceAllUsesWith(readWire);
         return true;
       })
-      .Case<sv::ArrayIndexOp>([&](sv::ArrayIndexOp indexOp) {
+      .Case([&](sv::ArrayIndexOp indexOp) {
         // Skip index ops with constant index.
         auto index = indexOp.getIndex();
         if (auto *definingOp = index.getDefiningOp())
@@ -345,7 +345,7 @@ bool HWLegalizeModulesPass::processUsers(Operation &op, Value value,
 
               return false;
             })
-            .Case<sv::ArrayIndexOp>([&](sv::ArrayIndexOp indexOp) {
+            .Case([&](sv::ArrayIndexOp indexOp) {
               if (auto indexAndBitWidth =
                       tryExtractIndexAndBitWidth(indexOp.getIndex())) {
                 indexOp.replaceAllUsesWith(mapping[indexAndBitWidth->first]);
