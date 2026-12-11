@@ -80,6 +80,14 @@ MlirType arcStorageTypeGet(MlirContext ctx) {
   return wrap(StorageType::get(unwrap(ctx)));
 }
 
+bool arcTypeIsAContext(MlirType type) {
+  return llvm::isa<ContextType>(unwrap(type));
+}
+
+MlirType arcContextTypeGet(MlirContext ctx) {
+  return wrap(ContextType::get(unwrap(ctx)));
+}
+
 bool arcTypeIsASimModelInstance(MlirType type) {
   return llvm::isa<SimModelInstanceType>(unwrap(type));
 }
