@@ -12,7 +12,7 @@ module {
     // expected-warning @below {{internal to blackbox. Lowering to 0.}}
     hw.instance "bb" sym @bb @BlackBox() -> (out_clk: i1)
     %x = sv.xmr.ref @bbInternal : !sv.net<i1>
-    %r = sv.read_inout %x : !sv.net<i1>
+    %r = sv.read %x : !sv.net<i1>
     hw.output %r : i1
   }
 }

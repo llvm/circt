@@ -179,7 +179,7 @@ class M1(Module):
 # CHECK:           %[[VAL_12:.*]] = hw.array_create %[[VAL_9]], %[[VAL_10]], %[[VAL_11]] : !hw.array<3xi32>
 # CHECK:           %[[VAL_13:.*]] = sv.wire  : !sv.net<!hw.array<3xarray<3xi32>>>
 # CHECK:           sv.assign %[[VAL_13]], %[[VAL_12]] : !sv.net<!hw.array<3xarray<3xi32>>>, !hw.array<3xarray<3xi32>>
-# CHECK:           %[[VAL_14:.*]] = sv.read_inout %[[VAL_13]] : !sv.net<!hw.array<3xarray<3xi32>>>
+# CHECK:           %[[VAL_14:.*]] = sv.read %[[VAL_13]] : !sv.net<!hw.array<3xarray<3xi32>>>
 # CHECK:           hw.output %[[VAL_14]] : !hw.array<3xarray<3xi32>>
 # CHECK:         }
 

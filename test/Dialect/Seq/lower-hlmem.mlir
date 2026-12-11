@@ -16,10 +16,10 @@
 // CHECK:           %[[VAL_8:.*]] = hw.constant true
 // CHECK:           %[[VAL_9:.*]] = hw.constant 42 : i32
 // CHECK:           %[[VAL_10:.*]] = sv.array_index_inout %[[VAL_2]]{{\[}}%[[VAL_7]]] : !sv.var<!hw.uarray<4xi32>>, i2
-// CHECK:           %[[VAL_11:.*]] = sv.read_inout %[[VAL_10]] : !sv.var<i32>
+// CHECK:           %[[VAL_11:.*]] = sv.read %[[VAL_10]] : !sv.var<i32>
 // CHECK:           %[[VAL_12:.*]] = seq.compreg sym @myMemory_rdaddr0_dly0 %[[VAL_7]], %[[CLOCK]] : i2
 // CHECK:           %[[VAL_13:.*]] = sv.array_index_inout %[[VAL_2]]{{\[}}%[[VAL_12]]] : !sv.var<!hw.uarray<4xi32>>, i2
-// CHECK:           %[[VAL_14:.*]] = sv.read_inout %[[VAL_13]] : !sv.var<i32>
+// CHECK:           %[[VAL_14:.*]] = sv.read %[[VAL_13]] : !sv.var<i32>
 // CHECK:           %[[VAL_15:.*]] = seq.compreg sym @myMemory_rd0_reg %[[VAL_14]], %[[CLOCK]] : i32
 // CHECK:           hw.output
 // CHECK:         }

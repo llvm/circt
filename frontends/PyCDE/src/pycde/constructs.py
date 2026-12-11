@@ -47,7 +47,7 @@ def NamedWire(type_or_value: Union[Type, Signal], name: str):
       # canonicalizers to eliminate wires!
       uniq_name = _BlockContext.current().uniquify_symbol(name)
       self.wire_op = sv.WireOp(Net(type), name, sym_name=uniq_name)
-      read_val = sv.ReadInOutOp(self.wire_op)
+      read_val = sv.ReadOp(self.wire_op)
       super().__init__(read_val, type)
       self.name = name
 

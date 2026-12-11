@@ -136,7 +136,7 @@ firrtl.circuit "Simple" {
   }
 
   // CHECK-LABEL: hw.module private @Analog(in %a1 : !sv.net<i1>, out outClock : !seq.clock) {
-  // CHECK-NEXT:    [[READ:%.+]] = sv.read_inout %a1 : !sv.net<i1>
+  // CHECK-NEXT:    [[READ:%.+]] = sv.read %a1 : !sv.net<i1>
   // CHECK-NEXT:    [[CLK:%.+]] = seq.to_clock [[READ]]
   // CHECK-NEXT:    hw.output [[CLK]] : !seq.clock
   firrtl.module private @Analog(in %a1: !firrtl.analog<1>,

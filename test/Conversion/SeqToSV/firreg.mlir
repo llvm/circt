@@ -21,27 +21,27 @@ hw.module @lowering(in %clk : !seq.clock, in %rst : i1, in %in : i32, out a : i3
   %cst0 = hw.constant 0 : i32
 
   // CHECK: %rA = sv.var sym @regA : !sv.var<i32>
-  // CHECK: [[VAL_A:%.+]] = sv.read_inout %rA : !sv.var<i32>
+  // CHECK: [[VAL_A:%.+]] = sv.read %rA : !sv.var<i32>
   %rA = seq.firreg %in clock %clk sym @regA : i32
 
   // CHECK: %rB = sv.var sym @regB : !sv.var<i32>
-  // CHECK: [[VAL_B:%.+]] = sv.read_inout %rB : !sv.var<i32>
+  // CHECK: [[VAL_B:%.+]] = sv.read %rB : !sv.var<i32>
   %rB = seq.firreg %in clock %clk sym @regB reset sync %rst, %cst0 : i32
 
   // CHECK: %rC = sv.var sym @regC : !sv.var<i32>
-  // CHECK: [[VAL_C:%.+]] = sv.read_inout %rC : !sv.var<i32>
+  // CHECK: [[VAL_C:%.+]] = sv.read %rC : !sv.var<i32>
   %rC = seq.firreg %in clock %clk sym @regC reset async %rst, %cst0 : i32
 
   // CHECK: %rD = sv.var sym @regD : !sv.var<i32>
-  // CHECK: [[VAL_D:%.+]] = sv.read_inout %rD : !sv.var<i32>
+  // CHECK: [[VAL_D:%.+]] = sv.read %rD : !sv.var<i32>
   %rD = seq.firreg %in clock %clk sym @regD : i32
 
   // CHECK: %rE = sv.var sym @regE : !sv.var<i32>
-  // CHECK: [[VAL_E:%.+]] = sv.read_inout %rE : !sv.var<i32>
+  // CHECK: [[VAL_E:%.+]] = sv.read %rE : !sv.var<i32>
   %rE = seq.firreg %in clock %clk sym @regE reset sync %rst, %cst0 : i32
 
   // CHECK: %rF = sv.var sym @regF : !sv.var<i32>
-  // CHECK: [[VAL_F:%.+]] = sv.read_inout %rF : !sv.var<i32>
+  // CHECK: [[VAL_F:%.+]] = sv.read %rF : !sv.var<i32>
   %rF = seq.firreg %in clock %clk sym @regF reset async %rst, %cst0 : i32
 
   // CHECK: %rGnamed = sv.var sym @regG : !sv.var<i32>
@@ -142,21 +142,21 @@ hw.module @lowering(in %clk : !seq.clock, in %rst : i1, in %in : i32, out a : i3
   // CHECK-NEXT:         %13 = sv.array_index_inout %_RANDOM[%c-3_i3] : !sv.var<!hw.uarray<8xi32>>, i3
   // CHECK-NEXT:         %14 = sv.array_index_inout %_RANDOM[%c-2_i3] : !sv.var<!hw.uarray<8xi32>>, i3
   // CHECK-NEXT:         %15 = sv.array_index_inout %_RANDOM[%c-1_i3] : !sv.var<!hw.uarray<8xi32>>, i3
-  // CHECK-NEXT:         %16 = sv.read_inout %8 : !sv.var<i32>
+  // CHECK-NEXT:         %16 = sv.read %8 : !sv.var<i32>
   // CHECK-NEXT:         sv.bpassign %rA, %16 : !sv.var<i32>, i32
-  // CHECK-NEXT:         %17 = sv.read_inout %9 : !sv.var<i32>
+  // CHECK-NEXT:         %17 = sv.read %9 : !sv.var<i32>
   // CHECK-NEXT:         sv.bpassign %rB, %17 : !sv.var<i32>, i32
-  // CHECK-NEXT:         %18 = sv.read_inout %10 : !sv.var<i32>
+  // CHECK-NEXT:         %18 = sv.read %10 : !sv.var<i32>
   // CHECK-NEXT:         sv.bpassign %rC, %18 : !sv.var<i32>, i32
-  // CHECK-NEXT:         %19 = sv.read_inout %11 : !sv.var<i32>
+  // CHECK-NEXT:         %19 = sv.read %11 : !sv.var<i32>
   // CHECK-NEXT:         sv.bpassign %rD, %19 : !sv.var<i32>, i32
-  // CHECK-NEXT:         %20 = sv.read_inout %12 : !sv.var<i32>
+  // CHECK-NEXT:         %20 = sv.read %12 : !sv.var<i32>
   // CHECK-NEXT:         sv.bpassign %rE, %20 : !sv.var<i32>, i32
-  // CHECK-NEXT:         %21 = sv.read_inout %13 : !sv.var<i32>
+  // CHECK-NEXT:         %21 = sv.read %13 : !sv.var<i32>
   // CHECK-NEXT:         sv.bpassign %rF, %21 : !sv.var<i32>, i32
-  // CHECK-NEXT:         %22 = sv.read_inout %14 : !sv.var<i32>
+  // CHECK-NEXT:         %22 = sv.read %14 : !sv.var<i32>
   // CHECK-NEXT:         sv.bpassign %rGnamed, %22 : !sv.var<i32>, i32
-  // CHECK-NEXT:         %23 = sv.read_inout %15 : !sv.var<i32>
+  // CHECK-NEXT:         %23 = sv.read %15 : !sv.var<i32>
   // CHECK-NEXT:         sv.bpassign %rNoSym, %23 : !sv.var<i32>, i32
   // CHECK-NEXT:       }
   // CHECK-NEXT:       sv.if %rst {
@@ -179,7 +179,7 @@ hw.module private @UninitReg1(in %clock : !seq.clock, in %reset : i1, in %cond :
   // CHECK: %c0_i2 = hw.constant 0 : i2
   %c0_i2 = hw.constant 0 : i2
   // CHECK-NEXT: %count = sv.var sym @count : !sv.var<i2>
-  // CHECK-NEXT: %0 = sv.read_inout %count : !sv.var<i2>
+  // CHECK-NEXT: %0 = sv.read %count : !sv.var<i2>
   // CHECK-NEXT: %1 = comb.mux bin %cond, %value, %0 : i2
   // CHECK-NEXT: %2 = comb.mux bin %reset, %c0_i2, %1 : i2
   // CHECK-NEXT: sv.always posedge %clock {
@@ -216,7 +216,7 @@ hw.module private @UninitReg1(in %clock : !seq.clock, in %reset : i1, in %cond :
   // CHECK-NEXT:           sv.bpassign %7, %RANDOM : !sv.var<i32>, i32
   // CHECK-NEXT:         }
   // CHECK-NEXT:         %3 = sv.array_index_inout %_RANDOM[%c0_i0] : !sv.var<!hw.uarray<1xi32>>, i0
-  // CHECK-NEXT:         %4 = sv.read_inout %3 : !sv.var<i32>
+  // CHECK-NEXT:         %4 = sv.read %3 : !sv.var<i32>
   // CHECK-NEXT:         %5 = comb.extract %4 from 0 : (i32) -> i2
   // CHECK-NEXT:         sv.bpassign %count, %5 : !sv.var<i2>, i2
   // CHECK-NEXT:       }
@@ -236,7 +236,7 @@ hw.module private @UninitReg1_nonbin(in %clock : !seq.clock, in %reset : i1, in 
   // CHECK: %c0_i2 = hw.constant 0 : i2
   %c0_i2 = hw.constant 0 : i2
   // CHECK-NEXT: %count = sv.var sym @count : !sv.var<i2>
-  // CHECK-NEXT: %0 = sv.read_inout %count : !sv.var<i2>
+  // CHECK-NEXT: %0 = sv.read %count : !sv.var<i2>
   // CHECK-NEXT: %1 = comb.mux %cond, %value, %0 : i2
   // CHECK-NEXT: %2 = comb.mux %reset, %c0_i2, %1 : i2
   // CHECK-NEXT: sv.always posedge %clock {
@@ -280,11 +280,11 @@ hw.module private @InitReg1(in %clock: !seq.clock, in %reset: i1, in %io_d: i32,
 
   // DISABLED-NOT: sv.ifdef.procedural @RANDOMIZE_REG
   // COMMON:       %reg = sv.var sym @[[reg_sym:.+]] : !sv.var<i32>
-  // COMMON-NEXT:  %0 = sv.read_inout %reg : !sv.var<i32>
+  // COMMON-NEXT:  %0 = sv.read %reg : !sv.var<i32>
   // COMMON-NEXT:  %reg2 = sv.var sym @[[reg2_sym:.+]] : !sv.var<i32>
-  // COMMON-NEXT:  %1 = sv.read_inout %reg2 : !sv.var<i32>
+  // COMMON-NEXT:  %1 = sv.read %reg2 : !sv.var<i32>
   // COMMON-NEXT:  %reg3 = sv.var sym @[[reg3_sym:.+]] : !sv.var<i32>
-  // COMMON-NEXT:  %2 = sv.read_inout %reg3 : !sv.var<i32>
+  // COMMON-NEXT:  %2 = sv.read %reg3 : !sv.var<i32>
   // COMMON-NEXT:  %3 = comb.concat %false, %0 : i1, i32
   // COMMON-NEXT:  %4 = comb.concat %false, %1 : i1, i32
   // COMMON-NEXT:  %5 = comb.add %3, %4 : i33
@@ -324,11 +324,11 @@ hw.module private @InitReg1(in %clock: !seq.clock, in %reset: i1, in %io_d: i32,
   // CHECK-NEXT:          %8 = sv.array_index_inout %_RANDOM[%c0_i2] : !sv.var<!hw.uarray<3xi32>>, i2
   // CHECK-NEXT:          %9 = sv.array_index_inout %_RANDOM[%c1_i2] : !sv.var<!hw.uarray<3xi32>>, i2
   // CHECK-NEXT:          %10 = sv.array_index_inout %_RANDOM[%c-2_i2] : !sv.var<!hw.uarray<3xi32>>, i2
-  // CHECK-NEXT:          %11 = sv.read_inout %8 : !sv.var<i32>
+  // CHECK-NEXT:          %11 = sv.read %8 : !sv.var<i32>
   // CHECK-NEXT:          sv.bpassign %reg, %11 : !sv.var<i32>, i32
-  // CHECK-NEXT:          %12 = sv.read_inout %9 : !sv.var<i32>
+  // CHECK-NEXT:          %12 = sv.read %9 : !sv.var<i32>
   // CHECK-NEXT:          sv.bpassign %reg2, %12 : !sv.var<i32>, i32
-  // CHECK-NEXT:          %13 = sv.read_inout %10 : !sv.var<i32>
+  // CHECK-NEXT:          %13 = sv.read %10 : !sv.var<i32>
   // CHECK-NEXT:          sv.bpassign %reg3, %13 : !sv.var<i32>, i32
   // CHECK-NEXT:       }
   // COMMON-NEXT:      sv.if %reset {
@@ -373,8 +373,8 @@ hw.module private @UninitReg42(in %clock: !seq.clock, in %reset: i1, in %cond: i
   // CHECK-NEXT:         }
   // CHECK-NEXT:         %3 = sv.array_index_inout %_RANDOM[%false] : !sv.var<!hw.uarray<2xi32>>, i1
   // CHECK-NEXT:         %4 = sv.array_index_inout %_RANDOM[%true] : !sv.var<!hw.uarray<2xi32>>, i1
-  // CHECK-NEXT:         %5 = sv.read_inout %3 : !sv.var<i32>
-  // CHECK-NEXT:         %6 = sv.read_inout %4 : !sv.var<i32>
+  // CHECK-NEXT:         %5 = sv.read %3 : !sv.var<i32>
+  // CHECK-NEXT:         %6 = sv.read %4 : !sv.var<i32>
   // CHECK-NEXT:         %7 = comb.extract %6 from 0 : (i32) -> i10
   // CHECK-NEXT:         %8 = comb.concat %5, %7 : i32, i10
   // CHECK-NEXT:         sv.bpassign %count, %8 : !sv.var<i42>, i42
@@ -418,7 +418,7 @@ hw.module private @init1DVector(in %clock: !seq.clock, in %a: !hw.array<2xi1>, o
   // CHECK-NEXT:         sv.bpassign %9, %RANDOM : !sv.var<i32>, i32
   // CHECK-NEXT:       }
   // CHECK-NEXT:       %1 = sv.array_index_inout %_RANDOM[%c0_i0] : !sv.var<!hw.uarray<1xi32>>, i0
-  // CHECK-NEXT:       %2 = sv.read_inout %1 : !sv.var<i32>
+  // CHECK-NEXT:       %2 = sv.read %1 : !sv.var<i32>
   // CHECK-NEXT:       %3 = comb.extract %2 from 0 : (i32) -> i2
   // CHECK-NEXT:       %4 = sv.array_index_inout %r[%false] : !sv.var<!hw.array<2xi1>>, i1
   // CHECK-NEXT:       %5 = comb.extract %3 from 1 : (i2) -> i1
@@ -465,7 +465,7 @@ hw.module private @init2DVector(in %clock: !seq.clock, in %a: !hw.array<1xarray<
   // CHECK-NEXT:           sv.bpassign %7, %RANDOM : !sv.var<i32>, i32
   // CHECK-NEXT:         }
   // CHECK-NEXT:         %1 = sv.array_index_inout %_RANDOM[%c0_i0] : !sv.var<!hw.uarray<1xi32>>, i0
-  // CHECK-NEXT:         %2 = sv.read_inout %1 : !sv.var<i32>
+  // CHECK-NEXT:         %2 = sv.read %1 : !sv.var<i32>
   // CHECK-NEXT:         %3 = comb.extract %2 from 0 : (i32) -> i1
   // CHECK-NEXT:         %4 = sv.array_index_inout %r[%c0_i0] : !sv.var<!hw.array<1xarray<1xi1>>>, i0
   // CHECK-NEXT:         %5 = sv.array_index_inout %4[%c0_i0] : !sv.var<!hw.array<1xi1>>, i0
@@ -518,7 +518,7 @@ hw.module @issue1594(in %clock: !seq.clock, in %reset: i1, in %a: i1, out b: i1)
   %true = hw.constant true
   %false = hw.constant false
   %reset_n = sv.wire sym @__issue1594__reset_n  : !sv.net<i1>
-  %0 = sv.read_inout %reset_n : !sv.net<i1>
+  %0 = sv.read %reset_n : !sv.net<i1>
   %1 = comb.xor %reset, %true : i1
   sv.assign %reset_n, %1 : !sv.net<i1>, i1
   %r = seq.firreg %a clock %clock sym @__r__ reset sync %0, %false : i1
@@ -622,7 +622,7 @@ hw.module @AsyncResetUndriven(in %clock: !seq.clock, in %reset: i1, out q: i32) 
   %c0_i32 = hw.constant 0 : i32
   %r = seq.firreg %r clock %clock sym @r reset async %reset, %c0_i32 {firrtl.random_init_start = 0 : ui64} : i32
   hw.output %r : i32
-  // CHECK:      %[[regRead:[a-zA-Z0-9_]+]] = sv.read_inout %r
+  // CHECK:      %[[regRead:[a-zA-Z0-9_]+]] = sv.read %r
   // CHECK-NEXT: sv.always posedge %clock, posedge %reset
   // CHECK-NEXT:   sv.if %reset {
   // CHECK-NEXT:     sv.passign %r, %c0_i32
@@ -781,14 +781,14 @@ hw.module @with_preset(
 // CHECK-LABEL: @reg_of_clock_type
 hw.module @reg_of_clock_type(in %clk: !seq.clock, in %rst: i1, in %i: !seq.clock, out out: !seq.clock) {
   // CHECK: [[REG0:%.+]] = sv.var : !sv.var<i1>
-  // CHECK: [[REG0_READ:%.+]] = sv.read_inout [[REG0]] : !sv.var<i1>
+  // CHECK: [[REG0_READ:%.+]] = sv.read [[REG0]] : !sv.var<i1>
   %r0 = seq.firreg %i clock %clk : !seq.clock
 
   // CHECK: [[WIRE:%.+]] = hw.wire [[REG0_READ]]  : i1
   %r1 = hw.wire %r0 : !seq.clock
 
   // CHECK: [[REG2:%.+]] = sv.var : !sv.var<i1>
-  // CHECK: [[REG2_READ:%.+]] = sv.read_inout [[REG2]] : !sv.var<i1>
+  // CHECK: [[REG2_READ:%.+]] = sv.read [[REG2]] : !sv.var<i1>
   %r2 = seq.firreg %r1 clock %clk : !seq.clock
 
   // CHECK: sv.always posedge %clk {
@@ -810,7 +810,7 @@ hw.module @reg_of_clock_type(in %clk: !seq.clock, in %rst: i1, in %i: !seq.clock
 // CHECK-LABEL: @FirregClockType
 hw.module @FirregClockType(in %a : !seq.clock) {
   // CHECK: sv.var : !sv.var<i1>
-  // CHECK: sv.read_inout
+  // CHECK: sv.read
   // CHECK-NOT: seq.from_clock
   %false = hw.constant false
   %next = seq.to_clock %false
@@ -911,7 +911,7 @@ hw.module @RegMuxInlining2(in %clock: !seq.clock, in %reset: i1, in %a: i1, in %
 // CHECK-LABEL: @RegMuxInlining3
 hw.module @RegMuxInlining3(in %clock: !seq.clock, in %c: i1, out out: i8) {
   // CHECK: [[REG0:%.+]] = sv.var : !sv.var<i8>
-  // CHECK: [[REG0_READ:%.+]] = sv.read_inout [[REG0]]
+  // CHECK: [[REG0_READ:%.+]] = sv.read [[REG0]]
   %r1 = seq.firreg %0 clock %clock : i8
 
   // CHECK: [[REG1:%.+]] = sv.var : !sv.var<i8>
@@ -937,9 +937,9 @@ hw.module @RegMuxInlining3(in %clock: !seq.clock, in %c: i1, out out: i8) {
     %r2 = seq.firreg %mux clock %clock : i2
     hw.output %r2: i2
     //CHECK: %r1 = sv.var : !sv.var<i2>
-    //CHECK: %[[V1:.+]] = sv.read_inout %r1 : !sv.var<i2>
+    //CHECK: %[[V1:.+]] = sv.read %r1 : !sv.var<i2>
     //CHECK: %r2 = sv.var : !sv.var<i2>
-    //CHECK: %[[V2:.+]] = sv.read_inout %r2 : !sv.var<i2>
+    //CHECK: %[[V2:.+]] = sv.read %r2 : !sv.var<i2>
     //CHECK: sv.always posedge %clock {
     //CHECK:   sv.if %cond {
     //CHECK:     sv.passign %r2, %[[V1]] : !sv.var<i2>, i2
@@ -973,7 +973,7 @@ hw.module @RegUnderIfdef(in %clock : !seq.clock, in %reset : i1, in %value : i1)
   // CHECK: sv.initial {
   // CHECK:   sv.ifdef.procedural @MyMacro {
   // CHECK:     %[[REG:.*]] = sv.xmr.ref @RegUnderIfdef_reg : !sv.var<i1>
-  // CHECK:     %[[RNG:.*]] = sv.read_inout %{{.*}} : !sv.var<i32>
+  // CHECK:     %[[RNG:.*]] = sv.read %{{.*}} : !sv.var<i32>
   // CHECK:     %[[VAL:.*]] = comb.extract %[[RNG]] from 0 : (i32) -> i1
   // CHECK:     sv.bpassign %[[REG]], %[[VAL]] : !sv.var<i1>, i1
   // CHECK:   }
@@ -1006,7 +1006,7 @@ hw.module @RegUnderIfdefElse(in %clock : !seq.clock, in %reset : i1, in %value :
   // CHECK:   sv.ifdef.procedural @MyMacro {
   // CHECK:   } else {
   // CHECK:     %[[REG:.*]] = sv.xmr.ref @RegUnderIfdefElse_reg : !sv.var<i1>
-  // CHECK:     %[[RNG:.*]] = sv.read_inout %{{.*}} : !sv.var<i32>
+  // CHECK:     %[[RNG:.*]] = sv.read %{{.*}} : !sv.var<i32>
   // CHECK:     %[[VAL:.*]] = comb.extract %[[RNG]] from 0 : (i32) -> i1
   // CHECK:     sv.bpassign %[[REG]], %[[VAL]] : !sv.var<i1>, i1
   // CHECK:   }
@@ -1038,7 +1038,7 @@ hw.module @AsyncResetRegUnderIfdef(in %clock : !seq.clock, in %reset : i1, in %v
 
   // CHECK: sv.ifdef @MyMacro {
   // CHECK:   %reg = sv.var sym @reg : !sv.var<i1>
-  // CHECK:   %0 = sv.read_inout %reg : !sv.var<i1>
+  // CHECK:   %0 = sv.read %reg : !sv.var<i1>
   // CHECK:   sv.always posedge %clock, posedge %reset {
   // CHECK:     sv.if %reset {
   // CHECK:       sv.passign %reg, %false_0 : !sv.var<i1>, i1
@@ -1073,7 +1073,7 @@ hw.module @PresetRegUnderIfdef(in %clock : !seq.clock, in %value : i1) {
 
   // CHECK: sv.ifdef @MyMacro {
   // CHECK:   %reg = sv.var init %false sym @reg : !sv.var<i1>
-  // CHECK:   %0 = sv.read_inout %reg : !sv.var<i1>
+  // CHECK:   %0 = sv.read %reg : !sv.var<i1>
   // CHECK:   sv.always posedge %clock {
   // CHECK:     sv.passign %reg, %value : !sv.var<i1>, i1
   // CHECK:   }

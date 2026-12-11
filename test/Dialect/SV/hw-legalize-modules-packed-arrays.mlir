@@ -12,7 +12,7 @@ hw.module @reject_arrays(in %arg0: i8, in %arg1: i8, in %arg2: i8,
 
   // This needs full-on "legalize types" for the HW dialect.
   // expected-error @+1 {{unsupported packed array expression}}
-  %1 = sv.read_inout %reg : !sv.var<!hw.array<4xi8>>
+  %1 = sv.read %reg : !sv.var<!hw.array<4xi8>>
   hw.output %1 : !hw.array<4xi8>
 }
 }
@@ -40,7 +40,7 @@ hw.module @array_create_get_comb(in %arg0: i8, in %arg1: i8, in %arg2: i8, in %a
   // CHECK: }
   %0 = hw.array_create %arg3, %arg2, %arg1, %arg0 : i8
 
-  // CHECK: %0 = sv.read_inout %casez_tmp : !sv.var<i8>
+  // CHECK: %0 = sv.read %casez_tmp : !sv.var<i8>
   %1 = hw.array_get %0[%sel] : !hw.array<4xi8>, i2
 
   // CHECK: hw.output %0 : i8
@@ -69,7 +69,7 @@ hw.module @array_create_get_default(in %arg0: i8, in %arg1: i8, in %arg2: i8, in
     // CHECK:   }
     %three_array = hw.array_create %arg2, %arg1, %arg0 : i8
 
-    // CHECK:   %0 = sv.read_inout %casez_tmp : !sv.var<i8>
+    // CHECK:   %0 = sv.read %casez_tmp : !sv.var<i8>
     %2 = hw.array_get %three_array[%sel] : !hw.array<3xi8>, i2
 
     // CHECK:   %1 = comb.icmp eq %0, %arg2 : i8
@@ -109,7 +109,7 @@ hw.module @array_muxed_create_get_default(in %arg0: i8, in %arg1: i8, in %arg2: 
     // CHECK:   sv.bpassign %casez_tmp, %x_i8 : !sv.var<i8>, i8
     // CHECK: }
 
-    // CHECK: %3 = sv.read_inout %casez_tmp : !sv.var<i8>
+    // CHECK: %3 = sv.read %casez_tmp : !sv.var<i8>
     %2 = hw.array_get %muxed[%index_sel] : !hw.array<3xi8>, i2
 
     // CHECK: %4 = comb.icmp eq %3, %arg2 : i8
@@ -145,7 +145,7 @@ hw.module @array_create_concat_get_default(in %arg0: i8, in %arg1: i8, in %arg2:
     %two_array = hw.array_create %arg1, %arg0 : i8
     %three_array = hw.array_concat %one_array, %two_array : !hw.array<1xi8>, !hw.array<2xi8>
 
-    // CHECK:   %0 = sv.read_inout %casez_tmp : !sv.var<i8>
+    // CHECK:   %0 = sv.read %casez_tmp : !sv.var<i8>
     %2 = hw.array_get %three_array[%sel] : !hw.array<3xi8>, i2
 
     // CHECK:   %1 = comb.icmp eq %0, %arg2 : i8
@@ -176,7 +176,7 @@ hw.module @array_constant_get_comb(in %sel: i2, out a: i8) {
   // CHECK:   }
   // CHECK: }
   %0 = hw.aggregate_constant [0 : i8, 1 : i8, 2 : i8, 3 : i8] : !hw.array<4xi8>
-  // CHECK: %0 = sv.read_inout %casez_tmp : !sv.var<i8>
+  // CHECK: %0 = sv.read %casez_tmp : !sv.var<i8>
   %1 = hw.array_get %0[%sel] : !hw.array<4xi8>, i2
 
   // CHECK: hw.output %0 : i8
@@ -208,7 +208,7 @@ hw.module @array_muxed_constant_get_comb(in %array_sel: i1, in %index_sel: i2, o
   %0 = hw.aggregate_constant [0 : i8, 1 : i8, 2 : i8, 3 : i8] : !hw.array<4xi8>
   %1 = hw.aggregate_constant [4 : i8, 5 : i8, 6 : i8, 7 : i8] : !hw.array<4xi8>
   %muxed = comb.mux %array_sel, %0, %1 : !hw.array<4xi8>
-  // CHECK: %4 = sv.read_inout %casez_tmp : !sv.var<i8>
+  // CHECK: %4 = sv.read %casez_tmp : !sv.var<i8>
   %3 = hw.array_get %muxed[%index_sel] : !hw.array<4xi8>, i2
 
   // CHECK: hw.output %4 : i8
@@ -229,8 +229,8 @@ hw.module @array_reg_mux_2(in %clock: i1, in %arg0: i8, in %arg1: i8, in %sel: i
   // CHECK: }
   }
 
-  // CHECK: %0 = sv.read_inout %reg : !sv.var<i8>
-  // CHECK: %1 = sv.read_inout %reg_0 : !sv.var<i8>
+  // CHECK: %0 = sv.read %reg : !sv.var<i8>
+  // CHECK: %1 = sv.read %reg_0 : !sv.var<i8>
   // CHECK: %casez_tmp = sv.var : !sv.var<i8>
   // CHECK: sv.alwayscomb {
   // CHECK:   sv.case casez %sel : i1
@@ -242,8 +242,8 @@ hw.module @array_reg_mux_2(in %clock: i1, in %arg0: i8, in %arg1: i8, in %sel: i
   // CHECK:   }
   // CHECK: }
   %1 = sv.array_index_inout %reg[%sel] : !sv.var<!hw.array<2xi8>>, i1
-  // CHECK: %2 = sv.read_inout %casez_tmp : !sv.var<i8>
-  %2 = sv.read_inout %1 : !sv.var<i8>
+  // CHECK: %2 = sv.read %casez_tmp : !sv.var<i8>
+  %2 = sv.read %1 : !sv.var<i8>
   // CHECK: hw.output %2 : i8
   hw.output %2 : i8
 }
@@ -267,10 +267,10 @@ hw.module @array_reg_mux_4(in %arg0: i8, in %arg1: i8, in %arg2: i8,
     sv.passign %reg, %0 : !sv.var<!hw.array<4xi8>>, !hw.array<4xi8>
   // CHECK: }
   }
-  // CHECK: %0 = sv.read_inout %reg : !sv.var<i8>
-  // CHECK: %1 = sv.read_inout %reg_0 : !sv.var<i8>
-  // CHECK: %2 = sv.read_inout %reg_1 : !sv.var<i8>
-  // CHECK: %3 = sv.read_inout %reg_2 : !sv.var<i8>
+  // CHECK: %0 = sv.read %reg : !sv.var<i8>
+  // CHECK: %1 = sv.read %reg_0 : !sv.var<i8>
+  // CHECK: %2 = sv.read %reg_1 : !sv.var<i8>
+  // CHECK: %3 = sv.read %reg_2 : !sv.var<i8>
   // CHECK: %casez_tmp = sv.var : !sv.var<i8>
   // CHECK: sv.alwayscomb {
   // CHECK:   sv.case casez %sel : i2
@@ -288,8 +288,8 @@ hw.module @array_reg_mux_4(in %arg0: i8, in %arg1: i8, in %arg2: i8,
   // CHECK:   }
   // CHECK: }
   %1 = sv.array_index_inout %reg[%sel] : !sv.var<!hw.array<4xi8>>, i2
-  // CHECK: %4 = sv.read_inout %casez_tmp : !sv.var<i8>
-  %2 = sv.read_inout %1 : !sv.var<i8>
+  // CHECK: %4 = sv.read %casez_tmp : !sv.var<i8>
+  %2 = sv.read %1 : !sv.var<i8>
   // CHECK: hw.output %4 : i8
   hw.output %2 : i8
 }

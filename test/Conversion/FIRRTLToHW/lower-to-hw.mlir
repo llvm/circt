@@ -292,7 +292,7 @@ firrtl.circuit "Simple"   attributes {annotations = [{class =
     // CHECK: [[VERB1:%.+]] = sv.verbatim.expr "MAGIC_CONSTANT" : () -> i42
     // CHECK: [[VERB2:%.+]] = sv.verbatim.expr "$bits({{[{][{]0[}][}]}}, {{[{][{]1[}][}]}})"([[VERB1]]) : (i42) -> i32 {symbols = [@Simple]}
     // CHECK: [[VERB3:%.+]] = sv.verbatim.expr.se "$size({{[{][{]0[}][}]}}, {{[{][{]1[}][}]}})"([[VERB1]]) : (i42) -> !sv.net<i32> {symbols = [@Simple]}
-    // CHECK: [[VERB3READ:%.+]] = sv.read_inout [[VERB3]]
+    // CHECK: [[VERB3READ:%.+]] = sv.read [[VERB3]]
     // CHECK: [[VERB1EXT:%.+]] = comb.concat {{%.+}}, [[VERB1]] : i1, i42
     // CHECK: [[VERB2EXT:%.+]] = comb.concat {{%.+}}, [[VERB2]] : i11, i32
     // CHECK: [[ADD:%.+]] = comb.add bin [[VERB1EXT]], [[VERB2EXT]] : i43
@@ -806,9 +806,9 @@ firrtl.circuit "Simple"   attributes {annotations = [{class =
 
   // CHECK-LABEL: hw.module private @Analog(in %a1 : !sv.net<i1>, in %b1 : !sv.net<i1>,
   // CHECK:                          in %c1 : !sv.net<i1>, out outClock : !seq.clock) {
-  // CHECK-NEXT:   %0 = sv.read_inout %c1 : !sv.net<i1>
-  // CHECK-NEXT:   %1 = sv.read_inout %b1 : !sv.net<i1>
-  // CHECK-NEXT:   %2 = sv.read_inout %a1 : !sv.net<i1>
+  // CHECK-NEXT:   %0 = sv.read %c1 : !sv.net<i1>
+  // CHECK-NEXT:   %1 = sv.read %b1 : !sv.net<i1>
+  // CHECK-NEXT:   %2 = sv.read %a1 : !sv.net<i1>
   // CHECK-NEXT:   sv.ifdef @SYNTHESIS {
   // CHECK-NEXT:     sv.assign %a1, %1 : !sv.net<i1>, i1
   // CHECK-NEXT:     sv.assign %a1, %0 : !sv.net<i1>, i1
@@ -959,10 +959,10 @@ firrtl.circuit "Simple"   attributes {annotations = [{class =
   // CHECK-LABEL: IsInvalidIssue572
   // https://github.com/llvm/circt/issues/572
   firrtl.module private @IsInvalidIssue572(in %a: !firrtl.analog<1>) {
-    // CHECK-NEXT: %0 = sv.read_inout %a : !sv.net<i1>
+    // CHECK-NEXT: %0 = sv.read %a : !sv.net<i1>
 
     // CHECK-NEXT: %.invalid_analog = sv.wire : !sv.net<i1>
-    // CHECK-NEXT: %1 = sv.read_inout %.invalid_analog : !sv.net<i1>
+    // CHECK-NEXT: %1 = sv.read %.invalid_analog : !sv.net<i1>
     %0 = firrtl.invalidvalue : !firrtl.analog<1>
 
     // CHECK-NEXT: sv.ifdef @SYNTHESIS {
@@ -1659,7 +1659,7 @@ firrtl.circuit "Simple"   attributes {annotations = [{class =
     // CHECK-NEXT: %0 = comb.mux bin %mux2cell_in0, %mux2cell_in1, %mux2cell_in2 {sv.attributes = [#sv.attribute<"cadence map_to_mux", emitAsComment>]} : i32
     // CHECK-NEXT: %1 = sv.wire : !sv.net<i32>
     // CHECK-NEXT: sv.assign %1, %0 {sv.attributes = [#sv.attribute<"synopsys infer_mux_override", emitAsComment>]} : !sv.net<i32>, i32
-    // CHECK-NEXT: %2 = sv.read_inout %1 : !sv.net<i32>
+    // CHECK-NEXT: %2 = sv.read %1 : !sv.net<i32>
 
     %1 = firrtl.int.mux4cell(%sel2, %v3, %v2, %v1, %v0) : (!firrtl.uint<2>, !firrtl.uint<32>, !firrtl.uint<32>, !firrtl.uint<32>, !firrtl.uint<32>) -> !firrtl.uint<32>
     firrtl.matchingconnect %out2, %1 : !firrtl.uint<32>
@@ -1668,7 +1668,7 @@ firrtl.circuit "Simple"   attributes {annotations = [{class =
     // CHECK-NEXT: %4 = hw.array_get %mux4cell_in0[%mux4cell_in1] {sv.attributes = [#sv.attribute<"cadence map_to_mux", emitAsComment>]} : !hw.array<4xi32>, i2
     // CHECK-NEXT: %5 = sv.wire : !sv.net<i32>
     // CHECK-NEXT: sv.assign %5, %4 {sv.attributes = [#sv.attribute<"synopsys infer_mux_override", emitAsComment>]} : !sv.net<i32>, i32
-    // CHECK-NEXT: %6 = sv.read_inout %5 : !sv.net<i32>
+    // CHECK-NEXT: %6 = sv.read %5 : !sv.net<i32>
     // CHECK-NEXT: hw.output %2, %6 : i32, i32
   }
 
@@ -2032,7 +2032,7 @@ firrtl.circuit "InstanceChoiceTest" {
   // CHECK-LABEL: hw.module @InstanceChoiceUnit
   firrtl.module @InstanceChoiceUnit(in %in: !firrtl.uint<8>, out %out: !firrtl.uint<8>) {
     // CHECK:      %[[WIRE:.+]] = sv.wire
-    // CHECK:      %[[READ:.+]] = sv.read_inout %[[WIRE]]
+    // CHECK:      %[[READ:.+]] = sv.read %[[WIRE]]
     // CHECK:      sv.ifdef @targets$Opt$FPGA {
     // CHECK-NEXT:   sv.ifdef @targets$Opt$ASIC {
     // CHECK-NEXT:     sv.error "Multiple instance choice options defined for option 'Opt': 'targets$Opt$FPGA' and 'targets$Opt$ASIC'"

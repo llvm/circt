@@ -59,14 +59,14 @@ struct AddTapsPass : public arc::impl::AddTapsBase<AddTapsPass> {
   void tap(sv::WireOp wireOp) {
     if (!tapWires)
       return;
-    sv::ReadInOutOp readOp;
+    sv::ReadOp readOp;
     for (auto *user : wireOp->getUsers())
-      if (auto op = dyn_cast<sv::ReadInOutOp>(user))
+      if (auto op = dyn_cast<sv::ReadOp>(user))
         readOp = op;
 
     OpBuilder builder(wireOp);
     if (!readOp)
-      readOp = sv::ReadInOutOp::create(builder, wireOp.getLoc(), wireOp);
+      readOp = sv::ReadOp::create(builder, wireOp.getLoc(), wireOp);
     buildTap(builder, readOp.getLoc(), readOp, wireOp.getName());
   }
 

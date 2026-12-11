@@ -207,7 +207,7 @@ void StateEncoding::setEncoding(StateOp state, Value v, bool wire) {
         b, loc, stateType, b.getStringAttr("to_" + state.getName()),
         hw::InnerSymAttr::get(state.getNameAttr()));
     sv::VarAssignOp::create(b, loc, stateEncodingWire, v);
-    encodedValue = sv::ReadInOutOp::create(b, loc, stateEncodingWire);
+    encodedValue = sv::ReadOp::create(b, loc, stateEncodingWire);
   } else
     encodedValue = v;
   stateToValue[state] = encodedValue;
@@ -443,7 +443,7 @@ LogicalResult MachineOpConverter::dispatch() {
 
   auto nextStateWire =
       sv::VarOp::create(b, loc, stateType, b.getStringAttr("state_next"));
-  auto nextStateWireRead = sv::ReadInOutOp::create(b, loc, nextStateWire);
+  auto nextStateWireRead = sv::ReadOp::create(b, loc, nextStateWire);
   stateReg = seq::CompRegOp::create(
       b, loc, nextStateWireRead, clock, reset,
       /*reset value=*/encoding->encode(machineOp.getInitialStateOp()),
@@ -461,8 +461,8 @@ LogicalResult MachineOpConverter::dispatch() {
         b, varLoc, varType, b.getStringAttr(variableOp.getName() + "_next"));
     auto varResetVal = hw::ConstantOp::create(b, varLoc, initValueAttr);
     auto variableReg = seq::CompRegOp::create(
-        b, varLoc, sv::ReadInOutOp::create(b, varLoc, varNextState), clock,
-        reset, varResetVal, b.getStringAttr(variableOp.getName() + "_reg"));
+        b, varLoc, sv::ReadOp::create(b, varLoc, varNextState), clock, reset,
+        varResetVal, b.getStringAttr(variableOp.getName() + "_reg"));
     variableToRegister[variableOp] = variableReg;
     variableNextStateWires[variableOp] = varNextState;
     // Postpone value replacement until all logic has been created.
@@ -576,7 +576,7 @@ LogicalResult MachineOpConverter::dispatch() {
   llvm::SmallVector<Value> outputPortAssignments;
   for (auto outputAssignment : outputCaseAssignments)
     outputPortAssignments.push_back(
-        sv::ReadInOutOp::create(b, machineOp.getLoc(), outputAssignment.wire));
+        sv::ReadOp::create(b, machineOp.getLoc(), outputAssignment.wire));
 
   // Delete the default created output op and replace it with the output
   // muxes.

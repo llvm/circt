@@ -4,7 +4,7 @@
 
 // SV-LABEL: hw.module @basic(in %clk : i1, in %d : i8, out q : i8) {
 // SV:         %[[REG:.*]] = sv.var : !sv.var<i8>
-// SV:         %[[RD:.*]] = sv.read_inout %[[REG]] : !sv.var<i8>
+// SV:         %[[RD:.*]] = sv.read %[[REG]] : !sv.var<i8>
 // SV:         sv.alwaysff(posedge %clk) {
 // SV-NEXT:      sv.passign %[[REG]], %d : !sv.var<i8>, i8
 // SV-NEXT:    }
@@ -20,7 +20,7 @@ hw.module @basic(in %clk: !seq.clock, in %d: i8, out q: i8) {
 // SV:         }
 // SV:         %[[CST:.*]] = hw.constant 19 : i8
 // SV:         %[[REG:.*]] = sv.var init %[[CST]] : !sv.var<i8>
-// SV:         %[[RD:.*]] = sv.read_inout %[[REG]] : !sv.var<i8>
+// SV:         %[[RD:.*]] = sv.read %[[REG]] : !sv.var<i8>
 // SV:         sv.always posedge %clk {
 // SV-NEXT:      sv.passign %[[REG]], %d : !sv.var<i8>, i8
 // SV-NEXT:    }
@@ -43,7 +43,7 @@ hw.module @top(in %clk: !seq.clock, in %rst: i1, in %i: i32, in %s: !hw.struct<f
   // CHECK: %{{.+}} = seq.compreg %i, %clk reset %rst, %c0_i32  : i32
   // CHECK: %{{.+}} = seq.compreg %i, %clk : i32
   // SV: [[REG0:%.+]] = sv.var  : !sv.var<i32>
-  // SV: [[REG5:%.+]] = sv.read_inout [[REG0]] : !sv.var<i32>
+  // SV: [[REG5:%.+]] = sv.read [[REG0]] : !sv.var<i32>
   // SV: sv.alwaysff(posedge %clk)  {
   // SV:   sv.passign [[REG0]], %i : !sv.var<i32>, i32
   // SV: }(syncreset : posedge %rst)  {
@@ -54,7 +54,7 @@ hw.module @top(in %clk: !seq.clock, in %rst: i1, in %i: i32, in %s: !hw.struct<f
   // SV:   sv.passign [[REG1]], %i : !sv.var<i32>, i32
   // SV: }
   // ALWAYS: [[R0:%.+]] = sv.var : !sv.var<i32>
-  // ALWAYS: [[R0_VAL:%.+]] = sv.read_inout [[R0]] : !sv.var<i32>
+  // ALWAYS: [[R0_VAL:%.+]] = sv.read [[R0]] : !sv.var<i32>
   // ALWAYS: sv.always posedge %clk {
   // ALWAYS:   sv.if %rst {
   // ALWAYS:     sv.passign [[R0]], %c0_i32 : !sv.var<i32>, i32
@@ -128,7 +128,7 @@ hw.module @top_ce(in %clk: !seq.clock, in %rst: i1, in %ce: i1, in %i: i32) {
   %r0 = seq.compreg.ce %i, %clk, %ce reset %rst, %rv : i32
   // CHECK: %r0 = seq.compreg.ce %i, %clk, %ce reset %rst, %c0_i32  : i32
   // SV: [[REG_CE0:%.+]] = sv.var  : !sv.var<i32>
-  // SV: [[REG_CE5:%.+]] = sv.read_inout [[REG0]] : !sv.var<i32>
+  // SV: [[REG_CE5:%.+]] = sv.read [[REG0]] : !sv.var<i32>
   // SV: sv.alwaysff(posedge %clk)  {
   // SV:   sv.if %ce {
   // SV:     sv.passign [[REG_CE0]], %i : !sv.var<i32>, i32
@@ -137,7 +137,7 @@ hw.module @top_ce(in %clk: !seq.clock, in %rst: i1, in %ce: i1, in %i: i32) {
   // SV:   sv.passign [[REG_CE0]], %c0_i32 : !sv.var<i32>, i32
   // SV: }
   // ALWAYS: [[R0:%.+]] = sv.var : !sv.var<i32>
-  // ALWAYS: [[R0_VAL:%.+]] = sv.read_inout [[R0]] : !sv.var<i32>
+  // ALWAYS: [[R0_VAL:%.+]] = sv.read [[R0]] : !sv.var<i32>
   // ALWAYS: sv.always posedge %clk {
   // ALWAYS:   sv.if %rst {
   // ALWAYS:     sv.passign [[R0]], %c0_i32 : !sv.var<i32>, i32
@@ -155,14 +155,14 @@ hw.module @top_ce(in %clk: !seq.clock, in %rst: i1, in %ce: i1, in %i: i32) {
 // SV-LABEL: @reg_of_clock_type
 hw.module @reg_of_clock_type(in %clk: !seq.clock, in %rst: i1, in %i: !seq.clock, out out: !seq.clock) {
   // SV: [[REG0:%.+]] = sv.var : !sv.var<i1>
-  // SV: [[REG0_VAL:%.+]] = sv.read_inout [[REG0]] : !sv.var<i1>
+  // SV: [[REG0_VAL:%.+]] = sv.read [[REG0]] : !sv.var<i1>
   // SV: sv.alwaysff(posedge %clk) {
   // SV:   sv.passign [[REG0]], %i : !sv.var<i1>, i1
   // SV: }
   %r0 = seq.compreg %i, %clk : !seq.clock
 
   // SV: [[REG1:%.+]] = sv.var : !sv.var<i1>
-  // SV: [[REG1_VAL:%.+]] = sv.read_inout [[REG1]] : !sv.var<i1>
+  // SV: [[REG1_VAL:%.+]] = sv.read [[REG1]] : !sv.var<i1>
   // SV: sv.alwaysff(posedge %clk) {
   // SV:   sv.passign [[REG1]], [[REG0_VAL]] : !sv.var<i1>, i1
   // SV: }
@@ -199,7 +199,7 @@ hw.module @init_with_call(in %clk: !seq.clock, in %rst: i1, in %i: i32, in %s: !
 
   %add_from_immut = seq.from_immutable %add: (!seq.immutable<i32>) -> i32
   // SV:  [[REG]] = sv.var
-  // SV-NEXT: [[RESULT:%.+]] = sv.read_inout [[REG]]
+  // SV-NEXT: [[RESULT:%.+]] = sv.read [[REG]]
   // SV-NEXT: hw.output [[RESULT]]
 
   hw.output %add_from_immut: i32

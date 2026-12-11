@@ -88,7 +88,7 @@ hw.module @hoist_expressions(in %clock: i1, in %x: i8, in %y: i8, in %z: i8) {
   // CHECK: always @(posedge clock)
   // DISALLOW: always @(posedge clock)
   sv.always posedge %clock  {
-    %wireout = sv.read_inout %myWire : !sv.net<i8>
+    %wireout = sv.read %myWire : !sv.net<i8>
     %3 = comb.add %x, %wireout: i8
     %4 = comb.icmp eq %3, %z : i8
     // CHECK: if (x + myWire == z)
@@ -107,7 +107,7 @@ hw.module @hoist_expressions(in %clock: i1, in %x: i8, in %y: i8, in %z: i8) {
 hw.module @always_inline_expr(in %ro_clock_0: i1, in %ro_en_0: i1, in %ro_addr_0: i1, in %wo_clock_0: i1, in %wo_en_0: i1, in %wo_addr_0: i1, in %wo_mask_0: i1, in %wo_data_0: i5, out ro_data_0: i5) {
   %Memory = sv.var  : !sv.var<!hw.uarray<2xi5>>
   %0 = sv.array_index_inout %Memory[%ro_addr_0] : !sv.var<!hw.uarray<2xi5>>, i1
-  %1 = sv.read_inout %0 : !sv.var<i5>
+  %1 = sv.read %0 : !sv.var<i5>
   %x_i5 = sv.constantX : i5
   %2 = comb.mux %ro_en_0, %1, %x_i5 : i5
   sv.alwaysff(posedge %wo_clock_0)  {
@@ -161,7 +161,7 @@ hw.module @ReadInoutAggregate(in %clock: i1) {
     %false = hw.constant false
     %0 = sv.array_index_inout %register[%false] : !sv.var<!hw.array<1xstruct<a: i32>>>, i1
     %1 = sv.struct_field_inout %0["a"] : !sv.var<!hw.struct<a: i32>>
-    %2 = sv.read_inout %1 : !sv.var<i32>
+    %2 = sv.read %1 : !sv.var<i32>
     %3 = comb.extract %2 from 0 : (i32) -> i16
     %4 = comb.concat %c0_i16, %3 : i16, i16
     sv.passign %1, %4 : !sv.var<i32>, i32
@@ -233,7 +233,7 @@ hw.module @AggregateInline(in %clock: i1) {
     sv.passign %1, %4 : !sv.var<i32>, i32
   }
   %1 = sv.struct_field_inout %register["a"] : !sv.var<!hw.struct<a: i32>>
-  %2 = sv.read_inout %1 : !sv.var<i32>
+  %2 = sv.read %1 : !sv.var<i32>
   %3 = comb.extract %2 from 0 : (i32) -> i16
   // DISALLOW: assign [[GEN]] = register.a[15:0]
   // CHECK: assign [[GEN]] = register.a[15:0]
@@ -251,13 +251,13 @@ hw.module @hoist_reg(in %dummy : i32, out out : i17) {
   // DISALLOW: initial
   sv.initial {
     %tmp = sv.var {sv.no_automatic} : !sv.var<i32>
-    %17 = sv.read_inout %tmp : !sv.var<i32>
+    %17 = sv.read %tmp : !sv.var<i32>
     %29 = comb.xor %dummy, %17 : i32
     %32 = comb.extract %29 from 3 : (i32) -> i17
     sv.passign %res_reg, %32 : !sv.var<i17>, i17
   }
 
-  %res_reg_data = sv.read_inout %res_reg : !sv.var<i17>
+  %res_reg_data = sv.read %res_reg : !sv.var<i17>
   hw.output %res_reg_data : i17
 }
 

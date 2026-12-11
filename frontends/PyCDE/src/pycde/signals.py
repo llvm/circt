@@ -251,7 +251,7 @@ class SVHandleSignal(Signal):
   @property
   def read(self):
     if self.read_value is None:
-      self.read_value = _FromCirctValue(sv.ReadInOutOp.create(self).results[0])
+      self.read_value = _FromCirctValue(sv.ReadOp.create(self).results[0])
     return self.read_value
 
 

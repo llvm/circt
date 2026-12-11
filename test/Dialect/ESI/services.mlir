@@ -134,7 +134,7 @@ esi.pure_module @LoopbackCosimPure {
 // CONN:         %rawOutput_2, %valid_3 = esi.unwrap.vr %readAddress, %ready_1 : !esi.channel<ui5, ValidReady>
 // CONN:         %[[ADDR:.*]] = hw.bitcast %rawOutput_2 : (ui5) -> i5
 // CONN:         %[[MEMREADIO:.*]] = sv.array_index_inout %MemA[%[[ADDR]]] : !sv.var<!hw.uarray<20xi64>>, i5
-// CONN:         %[[MEMREAD]] = sv.read_inout %[[MEMREADIO]] : !sv.var<i64>
+// CONN:         %[[MEMREAD]] = sv.read %[[MEMREADIO]] : !sv.var<i64>
 // CONN:         %[[CLOCK:.+]] = seq.from_clock %clk
 // CONN:         sv.alwaysff(posedge %[[CLOCK]]) {
 // CONN:           sv.if %[[ANDVR]] {

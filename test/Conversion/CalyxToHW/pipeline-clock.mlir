@@ -7,7 +7,7 @@
 // seq.to_clock.
 
 // CHECK-LABEL: hw.module @main
-// CHECK-DAG:   %[[MU_CLK_VAL:.+]] = sv.read_inout %mu_clk
+// CHECK-DAG:   %[[MU_CLK_VAL:.+]] = sv.read %mu_clk
 // CHECK-DAG:   %[[SEQ_CLK:.+]] = seq.to_clock %[[MU_CLK_VAL]]
 // CHECK-DAG:   seq.compreg sym @mu_done %{{.+}}, %[[SEQ_CLK]]
 // CHECK-DAG:   seq.compreg.ce sym @mu_out %{{.+}}, %[[SEQ_CLK]]

@@ -101,7 +101,7 @@ hw.module @Expressions(in %in8: i8, in %in4: i4, in %clock: i1,
   %27 = comb.concat %c0_i2, %17 : i2, i2
 
   %w1 = sv.wire : !sv.net<i4>
-  %w1_use = sv.read_inout %w1 : !sv.net<i4>
+  %w1_use = sv.read %w1 : !sv.net<i4>
 
   sv.assign %w1, %3 : !sv.net<i4>, i4
   sv.assign %w1, %4 : !sv.net<i4>, i4
@@ -117,12 +117,12 @@ hw.module @Expressions(in %in8: i8, in %in4: i4, in %clock: i1,
   %30 = comb.concat %c0_i10, %21 : i10, i6
 
   %w2 = sv.wire : !sv.net<i16>
-  %w2_use = sv.read_inout %w2 : !sv.net<i16>
+  %w2_use = sv.read %w2 : !sv.net<i16>
   sv.assign %w2, %29 : !sv.net<i16>, i16
   sv.assign %w2, %30 : !sv.net<i16>, i16
 
   %w3 = sv.wire : !sv.net<i16>
-  %w3_use = sv.read_inout %w3 : !sv.net<i16>
+  %w3_use = sv.read %w3 : !sv.net<i16>
 
   // CHECK-DAG: assign out1a = ^in4;
   %p_res = comb.parity %in4 : i4
@@ -249,12 +249,12 @@ hw.module @Precedence(in %a: i4, in %b: i4, in %c: i4, out out1: i1, out out: i1
   %40 = comb.or %38, %39 : i1
   sv.assign %_out1_output, %40 : !sv.net<i1>, i1
   %41 = comb.xor %b, %c : i4
-  %42 = sv.read_inout %_out1_output : !sv.net<i1>
+  %42 = sv.read %_out1_output : !sv.net<i1>
   %43 = comb.concat %c0_i3, %42 : i3, i1
   %44 = comb.and %41, %43 : i4
   %45 = comb.concat %c0_i6, %44 : i6, i4
   sv.assign %_out_output, %45 : !sv.net<i10>, i10
-  %46 = sv.read_inout %_out_output : !sv.net<i10>
+  %46 = sv.read %_out_output : !sv.net<i10>
   %47 = comb.extract %46 from 2 : (i10) -> i8
   %48 = comb.concat %c0_i2, %47 : i2, i8
   sv.assign %_out_output, %48 : !sv.net<i10>, i10
@@ -337,7 +337,7 @@ hw.module @Wires(in %a: i4, out x: i4, out y: i4) {
   %wire5 = hw.wire %a sym @myWire : i4
   sv.verbatim "symRef1({{0}});" {symbols = [#hw.innerNameRef<@Wires::@myWire>]}
   %2 = sv.xmr.ref @myWirePath : !sv.net<i4>
-  %3 = sv.read_inout %2 : !sv.net<i4>
+  %3 = sv.read %2 : !sv.net<i4>
   sv.verbatim "symRef2({{0}});"(%3) : i4
 
   hw.output %wire1, %0 : i4, i4
@@ -351,7 +351,7 @@ hw.module @Vars() {
   // CHECK: symRef1(Vars.v);
   %v = sv.var sym @myVar : !sv.var<i4>
   %xmr = sv.xmr.ref @myVarPath : !sv.var<i4>
-  %value = sv.read_inout %xmr : !sv.var<i4>
+  %value = sv.read %xmr : !sv.var<i4>
   sv.verbatim "symRef1({{0}});"(%value) : i4
 }
 
@@ -643,7 +643,7 @@ hw.module @UninitReg1(in %clock: i1, in %reset: i1, in %cond: i1, in %value: i2)
   // CHECK: always_ff @(posedge clock)
   // CHECK-NEXT:   count <= ~{2{reset}} & (cond ? value : count);
 
-  %0 = sv.read_inout %count : !sv.var<i2>
+  %0 = sv.read %count : !sv.var<i2>
   %1 = comb.mux %cond, %value, %0 : i2
   %2 = comb.replicate %reset : (i1) -> i2
   %3 = comb.xor %2, %c-1_i2 : i2

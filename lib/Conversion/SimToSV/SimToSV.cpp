@@ -138,7 +138,7 @@ public:
       sv::BPAssignOp::create(rewriter, loc, reg, call);
     });
 
-    rewriter.replaceOpWithNewOp<sv::ReadInOutOp>(op, reg);
+    rewriter.replaceOpWithNewOp<sv::ReadOp>(op, reg);
     return success();
   }
 };
@@ -192,8 +192,8 @@ public:
                 ArrayRef<Value>{str, regv});
             sv::BPAssignOp::create(rewriter, loc, regf, call);
           });
-          Value readRegF = sv::ReadInOutOp::create(rewriter, loc, regf);
-          Value readRegV = sv::ReadInOutOp::create(rewriter, loc, regv);
+          Value readRegF = sv::ReadOp::create(rewriter, loc, regf);
+          Value readRegV = sv::ReadOp::create(rewriter, loc, regv);
           auto cstTrue = hw::ConstantOp::create(rewriter, loc, i32ty, 1);
           // Squash any X coming from the regf to 0.
           auto cmp = comb::ICmpOp::create(
@@ -202,8 +202,8 @@ public:
           sv::AssignOp::create(rewriter, loc, wirev, readRegV);
         });
 
-    Value readf = sv::ReadInOutOp::create(rewriter, loc, wiref);
-    Value readv = sv::ReadInOutOp::create(rewriter, loc, wirev);
+    Value readf = sv::ReadOp::create(rewriter, loc, wiref);
+    Value readv = sv::ReadOp::create(rewriter, loc, wirev);
 
     rewriter.replaceOp(op, {readf, readv});
     return success();
@@ -346,7 +346,7 @@ public:
          llvm::zip(op.getResultTypes(), op.getResults())) {
       temporaries.push_back(sv::VarOp::create(rewriter, op.getLoc(), type));
       reads.push_back(
-          sv::ReadInOutOp::create(rewriter, op.getLoc(), temporaries.back()));
+          sv::ReadOp::create(rewriter, op.getLoc(), temporaries.back()));
     }
 
     auto emitCall = [&]() {

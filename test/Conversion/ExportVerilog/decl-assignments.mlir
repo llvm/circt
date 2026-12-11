@@ -38,7 +38,7 @@ hw.module @AssignUnderIfdef(in %a : i8, out o : i8) {
   sv.ifdef @M {
     sv.assign %w, %a : !sv.net<i8>, i8
   }
-  %r = sv.read_inout %w : !sv.net<i8>
+  %r = sv.read %w : !sv.net<i8>
   hw.output %r : i8
 }
 
@@ -52,7 +52,7 @@ hw.module @BPAssignUnderIfdef(in %a : i8) {
     %v = sv.var : !sv.var<i8>
     sv.ifdef.procedural @M {
       sv.bpassign %v, %a : !sv.var<i8>, i8
-      %r = sv.read_inout %v : !sv.var<i8>
+      %r = sv.read %v : !sv.var<i8>
       sv.fwrite %fd, "%x"(%r) : i8
     }
   }

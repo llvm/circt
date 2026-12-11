@@ -33,7 +33,7 @@ hw.module @ExistingWire(in %a: !hw.array<16xi1>, in %b : i4, out c: i1) {
   %0 = comb.add %b, %c1_i4 : i4
   %existingWire = sv.wire : !sv.net<i4>
   sv.assign %existingWire, %0 : !sv.net<i4>, i4
-  %1 = sv.read_inout %existingWire : !sv.net<i4>
+  %1 = sv.read %existingWire : !sv.net<i4>
   %2 = hw.array_get %a[%1] : !hw.array<16xi1>, i4
   hw.output %2 : i1
 }
@@ -81,7 +81,7 @@ hw.module @ExistingVar(in %clock : i1, in %a : !hw.array<4xi8>, in %d : i2, out 
   sv.always posedge %clock {
     sv.passign %idx, %d : !sv.var<i2>, i2
   }
-  %0 = sv.read_inout %idx : !sv.var<i2>
+  %0 = sv.read %idx : !sv.var<i2>
   %1 = hw.array_get %a[%0] : !hw.array<4xi8>, i2
   hw.output %1 : i8
 }

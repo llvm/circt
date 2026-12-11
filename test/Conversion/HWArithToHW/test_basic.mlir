@@ -365,8 +365,8 @@ hw.module @backedges() {
 // CHECK-LABEL:   hw.module @wires() {
 // CHECK:           %[[VAL_0:.*]] = sv.wire  : !sv.net<i2>
 // CHECK:           %[[VAL_1:.*]] = sv.var  : !sv.var<i2>
-// CHECK:           %[[VAL_2:.*]] = sv.read_inout %[[VAL_0]] : !sv.net<i2>
-// CHECK:           %[[VAL_3:.*]] = sv.read_inout %[[VAL_1]] : !sv.var<i2>
+// CHECK:           %[[VAL_2:.*]] = sv.read %[[VAL_0]] : !sv.net<i2>
+// CHECK:           %[[VAL_3:.*]] = sv.read %[[VAL_1]] : !sv.var<i2>
 // CHECK:           %[[VAL_4:.*]] = comb.icmp eq %[[VAL_3]], %[[VAL_2]] : i2
 // CHECK:           %[[VAL_5:.*]] = hw.constant -2 : i2
 // CHECK:           sv.assign %[[VAL_0]], %[[VAL_5]] : !sv.net<i2>, i2
@@ -376,8 +376,8 @@ hw.module @backedges() {
 hw.module @wires () {
   %r52 = sv.wire  : !sv.net<ui2>
   %r53 = sv.var : !sv.var<ui2>
-  %0 = sv.read_inout %r52 : !sv.net<ui2>
-  %1 = sv.read_inout %r53 : !sv.var<ui2>
+  %0 = sv.read %r52 : !sv.net<ui2>
+  %1 = sv.read %r53 : !sv.var<ui2>
   %33 = hwarith.cast %0 : (ui2) -> i2
   %34 = hwarith.cast %1 : (ui2) -> i2
   %35 = comb.icmp eq %34, %33 : i2
@@ -414,12 +414,12 @@ hw.module @MMIOAxiReadWriteMux(out cmd : !hw.typealias<@pycde::@MMIOIntermediate
 // CHECK-NEXT:     %vec_a = sv.var : !sv.var<!hw.uarray<16xi32>>
 // CHECK-NEXT:     %c0_i4 = hw.constant 0 : i4
 // CHECK-NEXT:     [[R0:%.+]] = sv.array_index_inout %vec_a[%c0_i4] : !sv.var<!hw.uarray<16xi32>>, i4
-// CHECK-NEXT:     sv.read_inout [[R0]] : !sv.var<i32>
+// CHECK-NEXT:     sv.read [[R0]] : !sv.var<i32>
 hw.module @UnpackedArrayInout() {
     %vec_a = sv.var : !sv.var<!hw.uarray<16xsi32>>
     %1 = hw.constant 0 : i4
     %2 = sv.array_index_inout %vec_a[%1] : !sv.var<!hw.uarray<16xsi32>>, i4
-    %3 = sv.read_inout %2 : !sv.var<si32>
+    %3 = sv.read %2 : !sv.var<si32>
 }
 
 // -----

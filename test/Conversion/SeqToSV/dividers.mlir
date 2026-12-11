@@ -17,11 +17,11 @@ hw.module @divide_by_2(in %clock: !seq.clock, out by_2: !seq.clock) {
 
   // CHECK: [[REGISTER:%.+]] = sv.var
   // CHECK: sv.always posedge %clock {
-  // CHECK:   [[READ_ALWAYS:%.+]] = sv.read_inout [[REGISTER]] : !sv.var<i1>
+  // CHECK:   [[READ_ALWAYS:%.+]] = sv.read [[REGISTER]] : !sv.var<i1>
   // CHECK:   [[INVERTED:%.+]] = comb.xor [[READ_ALWAYS]], %true : i1
   // CHECK:   sv.bpassign [[REGISTER]], [[INVERTED]] : !sv.var<i1>, i1
   // CHECK: }
-  // CHECK: [[READ_OUTPUT:%.+]] = sv.read_inout [[REGISTER]] : !sv.var<i1>
+  // CHECK: [[READ_OUTPUT:%.+]] = sv.read [[REGISTER]] : !sv.var<i1>
   // CHECK: sv.initial {
   // CHECK:   sv.bpassign [[REGISTER]], %false : !sv.var<i1>, i1
   // CHECK: }
@@ -41,25 +41,25 @@ hw.module @divide_by_2(in %clock: !seq.clock, out by_2: !seq.clock) {
 hw.module @divide_by_8(in %clock: !seq.clock, out by_8: !seq.clock) {
   // CHECK: [[REGISTER_0:%.+]] = sv.var : !sv.var<i1>
   // CHECK: sv.always posedge %clock {
-  // CHECK:   [[REGISTER_0_READ:%.+]] = sv.read_inout [[REGISTER_0]] : !sv.var<i1>
+  // CHECK:   [[REGISTER_0_READ:%.+]] = sv.read [[REGISTER_0]] : !sv.var<i1>
   // CHECK:   [[INVERTED_0:%.+]] = comb.xor [[REGISTER_0_READ]], %true : i1
   // CHECK:   sv.bpassign [[REGISTER_0]], [[INVERTED_0]] : !sv.var<i1>, i1
   // CHECK: }
-  // CHECK: [[REGISTER_0_OUT:%.+]] = sv.read_inout [[REGISTER_0]] : !sv.var<i1>
+  // CHECK: [[REGISTER_0_OUT:%.+]] = sv.read [[REGISTER_0]] : !sv.var<i1>
   // CHECK: [[REGISTER_1:%.+]] = sv.var : !sv.var<i1>
   // CHECK: sv.always posedge [[REGISTER_0_OUT]] {
-  // CHECK:   [[REGISTER_1_READ:%.+]] = sv.read_inout [[REGISTER_1]] : !sv.var<i1>
+  // CHECK:   [[REGISTER_1_READ:%.+]] = sv.read [[REGISTER_1]] : !sv.var<i1>
   // CHECK:   [[INVERTED_1:%.+]] = comb.xor [[REGISTER_1_READ]], %true : i1
   // CHECK:   sv.bpassign [[REGISTER_1]], [[INVERTED_1]] : !sv.var<i1>, i1
   // CHECK: }
-  // CHECK: [[REGISTER_1_OUT:%.+]] = sv.read_inout [[REGISTER_1]] : !sv.var<i1>
+  // CHECK: [[REGISTER_1_OUT:%.+]] = sv.read [[REGISTER_1]] : !sv.var<i1>
   // CHECK: [[REGISTER_2:%.+]] = sv.var : !sv.var<i1>
   // CHECK: sv.always posedge [[REGISTER_1_OUT]] {
-  // CHECK:   [[REGISTER_2_READ:%.+]] = sv.read_inout [[REGISTER_2]] : !sv.var<i1>
+  // CHECK:   [[REGISTER_2_READ:%.+]] = sv.read [[REGISTER_2]] : !sv.var<i1>
   // CHECK:   [[INVERTED_2:%.+]] = comb.xor [[REGISTER_2_READ]], %true : i1
   // CHECK:   sv.bpassign [[REGISTER_2]], [[INVERTED_2]] : !sv.var<i1>, i1
   // CHECK: }
-  // CHECK: [[REGISTER_2_OUT:%.+]] = sv.read_inout [[REGISTER_2]] : !sv.var<i1>
+  // CHECK: [[REGISTER_2_OUT:%.+]] = sv.read [[REGISTER_2]] : !sv.var<i1>
   // CHECK: sv.initial {
   // CHECK:   sv.bpassign [[REGISTER_0]], %false : !sv.var<i1>, i1
   // CHECK:   sv.bpassign [[REGISTER_1]], %false : !sv.var<i1>, i1

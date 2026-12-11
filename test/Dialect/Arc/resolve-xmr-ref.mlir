@@ -58,13 +58,13 @@ module {
     hw.instance "mid_inst" sym @mid_inst @Mid() -> ()
 
     %0 = sv.xmr.ref @intSigPath : !sv.net<i32>
-    %1 = sv.read_inout %0 : !sv.net<i32>
+    %1 = sv.read %0 : !sv.net<i32>
     %2 = sv.xmr.ref @intPortPath : !sv.net<i32>
-    %3 = sv.read_inout %2 : !sv.net<i32>
+    %3 = sv.read %2 : !sv.net<i32>
     %4 = sv.xmr.ref @extPortPath : !sv.net<i1>
-    %5 = sv.read_inout %4 : !sv.net<i1>
+    %5 = sv.read %4 : !sv.net<i1>
     %6 = sv.xmr.ref @extSigPath : !sv.net<i1>
-    %7 = sv.read_inout %6 : !sv.net<i1>
+    %7 = sv.read %6 : !sv.net<i1>
 
     // CHECK: hw.output %[[MID_OUT_SIG]], %[[MID_OUT_PORT]], %[[MID_OUT_CLK]], %[[MID_OUT_SEC]] : i32, i32, i1, i1
     hw.output %1, %3, %5, %7 : i32, i32, i1, i1
@@ -102,10 +102,10 @@ module {
     %rb0 = sv.xmr.ref @reusePathB : !sv.net<i8>
     %ra1 = sv.xmr.ref @reusePathA : !sv.net<i8>
     %rb1 = sv.xmr.ref @reusePathB : !sv.net<i8>
-    %va0 = sv.read_inout %ra0 : !sv.net<i8>
-    %vb0 = sv.read_inout %rb0 : !sv.net<i8>
-    %va1 = sv.read_inout %ra1 : !sv.net<i8>
-    %vb1 = sv.read_inout %rb1 : !sv.net<i8>
+    %va0 = sv.read %ra0 : !sv.net<i8>
+    %vb0 = sv.read %rb0 : !sv.net<i8>
+    %va1 = sv.read %ra1 : !sv.net<i8>
+    %vb1 = sv.read %rb1 : !sv.net<i8>
     hw.output %va0, %vb0, %va1, %vb1 : i8, i8, i8, i8
   }
 
@@ -146,8 +146,8 @@ module {
     hw.instance "mid_inst" sym @mid_inst @MidCollision() -> ()
     %ca = sv.xmr.ref @collisionA : !sv.net<i1>
     %cb = sv.xmr.ref @collisionB : !sv.net<i4>
-    %va = sv.read_inout %ca : !sv.net<i1>
-    %vb = sv.read_inout %cb : !sv.net<i4>
+    %va = sv.read %ca : !sv.net<i1>
+    %vb = sv.read %cb : !sv.net<i4>
     hw.output %va, %vb : i1, i4
   }
 
@@ -186,8 +186,8 @@ module {
     hw.instance "mid_inst" sym @mid_inst @MidSameTypeCollision() -> ()
     %ca = sv.xmr.ref @sameTypeCollisionA : !sv.net<i1>
     %cb = sv.xmr.ref @sameTypeCollisionB : !sv.net<i1>
-    %va = sv.read_inout %ca : !sv.net<i1>
-    %vb = sv.read_inout %cb : !sv.net<i1>
+    %va = sv.read %ca : !sv.net<i1>
+    %vb = sv.read %cb : !sv.net<i1>
     hw.output %va, %vb : i1, i1
   }
 }

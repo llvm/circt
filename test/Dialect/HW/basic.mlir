@@ -66,8 +66,8 @@ hw.module @test1(in %arg0: i3, in %arg1: i1, in %arg2: !hw.array<1000xi8>, out r
   // CHECK-NEXT: %after1 = sv.wire : !sv.net<i4>
   %before1 = sv.wire name "after1" : !sv.net<i4>
 
-  // CHECK-NEXT: sv.read_inout %after1 : !sv.net<i4>
-  %read_before1 = sv.read_inout %before1 : !sv.net<i4>
+  // CHECK-NEXT: sv.read %after1 : !sv.net<i4>
+  %read_before1 = sv.read %before1 : !sv.net<i4>
 
   // CHECK-NEXT: %after2_conflict = sv.wire : !sv.net<i4>
   // CHECK-NEXT: %after2_conflict_0 = sv.wire name "after2_conflict" : !sv.net<i4>
@@ -172,7 +172,7 @@ hw.module @signed_arrays(in %arg0: si8, out out: !hw.array<2xsi8>) {
   // CHECK-NEXT: sv.assign %wireArray, %0 : !sv.net<!hw.array<2xsi8>>, !hw.array<2xsi8>
   sv.assign %wireArray, %0 : !sv.net<!hw.array<2xsi8>>, !hw.array<2xsi8>
 
-  %result = sv.read_inout %wireArray : !sv.net<!hw.array<2xsi8>>
+  %result = sv.read %wireArray : !sv.net<!hw.array<2xsi8>>
   hw.output %result : !hw.array<2xsi8>
 }
 

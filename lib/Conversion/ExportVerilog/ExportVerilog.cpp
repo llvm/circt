@@ -175,7 +175,7 @@ static bool isDuplicatableExpression(Operation *op) {
     auto *indexOp = array.getIndex().getDefiningOp();
     if (!indexOp || isa<ConstantOp>(indexOp))
       return true;
-    if (auto read = dyn_cast<ReadInOutOp>(indexOp)) {
+    if (auto read = dyn_cast<ReadOp>(indexOp)) {
       auto *readSrc = read.getInput().getDefiningOp();
       // A port or wire is ok to duplicate reads.
       return !readSrc || isa<sv::WireOp, LogicOp, sv::VarOp>(readSrc);
@@ -254,7 +254,7 @@ static StringRef getInputPortVerilogName(Operation *module, size_t portArgNum) {
 /// MemoryEffects should be checked if a client cares.
 bool ExportVerilog::isVerilogExpression(Operation *op) {
   // These are SV dialect expressions.
-  if (isa<ReadInOutOp, AggregateConstantOp, ArrayIndexInOutOp,
+  if (isa<ReadOp, AggregateConstantOp, ArrayIndexInOutOp,
           IndexedPartSelectInOutOp, StructFieldInOutOp, IndexedPartSelectOp,
           ParamValueOp, XMROp, XMRRefOp, SampledOp, EnumConstantOp, SFormatFOp,
           SystemFunctionOp, STimeOp, TimeOp, UnpackedArrayCreateOp,
@@ -730,7 +730,7 @@ static bool isOkToBitSelectFrom(Value v) {
 
   // Read_inout is valid to inline for bit-select. See `select` syntax on
   // SV spec A.8.4 (P1174).
-  if (auto read = v.getDefiningOp<ReadInOutOp>())
+  if (auto read = v.getDefiningOp<ReadOp>())
     return true;
 
   // Aggregate access can be inlined.
@@ -832,7 +832,7 @@ static bool isExpressionUnableToInline(Operation *op,
         continue;
 
       // Otherwise, this can only be inlined if is (already) a read of a wire.
-      auto read = dyn_cast<ReadInOutOp>(op);
+      auto read = dyn_cast<ReadOp>(op);
       if (!read)
         return true;
       if (!isa_and_nonnull<sv::WireOp, RegOp, sv::VarOp>(
@@ -1396,8 +1396,8 @@ StringAttr ExportVerilog::inferStructuralNameForTemporary(Value expr) {
   StringAttr result;
   bool addPrefixUnderScore = true;
 
-  // Look through read_inout.
-  if (auto read = expr.getDefiningOp<ReadInOutOp>())
+  // Look through sv.read.
+  if (auto read = expr.getDefiningOp<ReadOp>())
     return inferStructuralNameForTemporary(read.getInput());
 
   // Module ports carry names!
@@ -2454,7 +2454,7 @@ private:
   }
 
   // Noop cast operators.
-  SubExprInfo visitSV(ReadInOutOp op) {
+  SubExprInfo visitSV(ReadOp op) {
     auto result = emitSubExpr(op->getOperand(0), LowestPrecedence);
     emitSVAttributes(op);
     return result;
@@ -6243,7 +6243,7 @@ isExpressionEmittedInlineIntoProceduralDeclaration(Operation *op,
     // If this is an inout op, check that its inout op has no blocking
     // assignment. A register or logic might be mutated by a blocking assignment
     // so it is not always safe to inline.
-    if (auto readInout = dyn_cast<sv::ReadInOutOp>(expr)) {
+    if (auto readInout = dyn_cast<sv::ReadOp>(expr)) {
       auto *defOp = readInout.getOperand().getDefiningOp();
 
       // If it is a read from an inout port, it's unsafe to inline in general.
@@ -6268,7 +6268,7 @@ isExpressionEmittedInlineIntoProceduralDeclaration(Operation *op,
 
       // Check that it's safe for all users to be inlined.
       if (llvm::all_of(defOp->getResult(0).getUsers(), [&](Operation *op) {
-            return isa<ReadInOutOp, PAssignOp, AssignOp>(op);
+            return isa<ReadOp, PAssignOp, AssignOp>(op);
           }))
         continue;
       return false;
@@ -6309,7 +6309,7 @@ static AssignTy getSingleAssignAndCheckUsers(Operation *op) {
           return true;
         }
 
-        return isa<ReadInOutOp>(user);
+        return isa<ReadOp>(user);
       }))
     return singleAssign;
   return {};

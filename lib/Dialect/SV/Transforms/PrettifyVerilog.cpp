@@ -115,7 +115,7 @@ static bool isSelfWrite(Value dst, Value src) {
           return false;
         return isSelfWrite(toGet.getInput(), get.getInput());
       })
-      .Case<sv::ReadInOutOp>([&](auto read) { return dst == read.getInput(); })
+      .Case([&](sv::ReadOp read) { return dst == read.getInput(); })
       .Default([&](auto srcOp) { return false; });
 }
 
@@ -510,9 +510,9 @@ void PrettifyVerilogPass::processPostOrder(Block &body) {
 
     // Sink or duplicate constant ops and invisible "free" ops into the same
     // block as their use.  This will allow the verilog emitter to inline
-    // constant expressions and avoids ReadInOutOp from preventing motion.
+    // constant expressions and avoids ReadOp from preventing motion.
     if (matchPattern(&op, mlir::m_Constant()) ||
-        isa<sv::ReadInOutOp, sv::ArrayIndexInOutOp, sv::StructFieldInOutOp,
+        isa<sv::ReadOp, sv::ArrayIndexInOutOp, sv::StructFieldInOutOp,
             sv::IndexedPartSelectInOutOp, hw::ParamValueOp>(op)) {
       sinkOrCloneOpToUses(&op);
       continue;

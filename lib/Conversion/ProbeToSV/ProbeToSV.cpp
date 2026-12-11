@@ -314,7 +314,7 @@ LogicalResult LowerProbeToSVPass::rewrite(LoweringState &state) {
     auto xmr = sv::XMRRefOp::create(
         builder, sv::NetType::get(resolution.read.getResult().getType()), ref,
         builder.getStringAttr(""));
-    auto value = sv::ReadInOutOp::create(builder, xmr);
+    auto value = sv::ReadOp::create(builder, xmr);
     resolution.read.replaceAllUsesWith(value.getResult());
     resolution.read.erase();
   }

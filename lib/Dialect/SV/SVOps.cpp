@@ -1910,13 +1910,13 @@ LogicalResult WireOp::canonicalize(WireOp wire, PatternRewriter &rewriter) {
   if (wire.getInnerSymAttr())
     return failure();
 
-  // Wires have inout type, so they'll have assigns and read_inout operations
+  // Wires have inout type, so they'll have assigns and sv.read operations
   // that work on them.  If anything unexpected is found then leave it alone.
-  SmallVector<sv::ReadInOutOp> reads;
+  SmallVector<sv::ReadOp> reads;
   sv::AssignOp write;
 
   for (auto *user : wire->getUsers()) {
-    if (auto read = dyn_cast<sv::ReadInOutOp>(user)) {
+    if (auto read = dyn_cast<sv::ReadOp>(user)) {
       reads.push_back(read);
       continue;
     }
@@ -1924,7 +1924,7 @@ LogicalResult WireOp::canonicalize(WireOp wire, PatternRewriter &rewriter) {
     // Otherwise must be an assign, and we must not have seen a write yet.
     auto assign = dyn_cast<sv::AssignOp>(user);
     // Either the wire has more than one write or another kind of Op (other than
-    // AssignOp and ReadInOutOp), then can't optimize.
+    // AssignOp and ReadOp), then can't optimize.
     if (!assign || write)
       return failure();
 

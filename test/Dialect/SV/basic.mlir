@@ -343,7 +343,7 @@ hw.module @XMR_src(in %a : i23) {
   %xmr1 = sv.xmr isRooted a,b,c : !sv.net<i23>
   //CHECK-NEXT:   sv.xmr "a", "b", "c" : !sv.net<i3>
   %xmr2 = sv.xmr "a",b,c : !sv.net<i3>
-  %r = sv.read_inout %xmr1 : !sv.net<i23>
+  %r = sv.read %xmr1 : !sv.net<i23>
   sv.assign %xmr1, %a : !sv.net<i23>, i23
 }
 
@@ -359,13 +359,13 @@ hw.module @XMR_src(in %a : i23) {
     %b1 = sv.indexed_part_select_inout %myReg2 [%c2_i3 decrement:8] : !sv.var<i18>, i4
     sv.var_assign %b1, %in8 : i8
     %c3_i3 = hw.constant 3 : i4
-    %rc = sv.read_inout %myReg2 : !sv.var<i18>
+    %rc = sv.read %myReg2 : !sv.var<i18>
     %c = sv.indexed_part_select %rc [%c3_i3:3] : i18, i4
-    // CHECK: %[[v2:.+]] = sv.read_inout %myReg2 : !sv.var<i18>
+    // CHECK: %[[v2:.+]] = sv.read %myReg2 : !sv.var<i18>
     // CHECK: = sv.indexed_part_select %[[v2]][%[[c3_i4:.+]] : 3] : i18, i4
-    %rd = sv.read_inout %myReg2 : !sv.var<i18>
+    %rd = sv.read %myReg2 : !sv.var<i18>
     %d = sv.indexed_part_select %rd [%in4 decrement:5] : i18, i4
-    // CHECK: %[[v4:.+]] = sv.read_inout %myReg2 : !sv.var<i18>
+    // CHECK: %[[v4:.+]] = sv.read %myReg2 : !sv.var<i18>
     // CHECK: = sv.indexed_part_select %[[v4]][%[[in4:.+]]  decrement : 5] : i18, i4
     hw.output %c, %d : i3, i5
 }

@@ -59,7 +59,7 @@ private:
   void buildOutputSignals() override;
 
   // Readers of this port internal in the module.
-  llvm::SmallVector<sv::ReadInOutOp, 4> readers;
+  llvm::SmallVector<sv::ReadOp, 4> readers;
   // Writers of this port internal in the module.
   llvm::SmallVector<sv::AssignOp, 4> writers;
 
@@ -88,7 +88,7 @@ HWInOutPortConversion::HWInOutPortConversion(PortConverterImpl &converter,
 LogicalResult HWInOutPortConversion::init() {
   // Gather readers and writers (how to handle sv.passign?)
   for (auto *user : body->getArgument(origPort.argNum).getUsers()) {
-    if (auto read = dyn_cast<sv::ReadInOutOp>(user))
+    if (auto read = dyn_cast<sv::ReadOp>(user))
       readers.push_back(read);
     else if (auto write = dyn_cast<sv::AssignOp>(user))
       writers.push_back(write);
@@ -107,12 +107,12 @@ LogicalResult HWInOutPortConversion::init() {
 
 void HWInOutPortConversion::buildInputSignals() {
   if (hasReaders()) {
-    // Replace all sv::ReadInOutOp's with the new input.
+    // Replace all sv::ReadOp's with the new input.
     Value readValue =
         converter.createNewInput(origPort, readSuffix, type, readPort);
     Value origInput = body->getArgument(origPort.argNum);
     for (auto *user : llvm::make_early_inc_range(origInput.getUsers())) {
-      sv::ReadInOutOp read = dyn_cast<sv::ReadInOutOp>(user);
+      sv::ReadOp read = dyn_cast<sv::ReadOp>(user);
       if (!read)
         continue;
 
@@ -145,10 +145,10 @@ void HWInOutPortConversion::mapInputSignals(OpBuilder &b, Operation *inst,
                                             ArrayRef<Backedge> newResults) {
 
   if (hasReaders()) {
-    // Create a read_inout op at the instantiation point. This effectively
-    // pushes the read_inout op from the module to the instantiation site.
+    // Create an sv.read op at the instantiation point. This effectively
+    // pushes the sv.read op from the module to the instantiation site.
     newOperands[readPort.argNum] =
-        ReadInOutOp::create(b, inst->getLoc(), instValue).getResult();
+        ReadOp::create(b, inst->getLoc(), instValue).getResult();
   }
 
   if (hasWriters()) {

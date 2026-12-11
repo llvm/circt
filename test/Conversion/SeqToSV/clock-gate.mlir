@@ -9,7 +9,7 @@
 // CHECK:               sv.passign %[[VAL_2]], %[[VAL_1]] : !sv.var<i1>, i1
 // CHECK:             }
 // CHECK:           }
-// CHECK:           %[[VAL_5:.*]] = sv.read_inout %[[VAL_2]] : !sv.var<i1>
+// CHECK:           %[[VAL_5:.*]] = sv.read %[[VAL_2]] : !sv.var<i1>
 // CHECK:           %[[VAL_6:.*]] = comb.and %[[VAL_0]], %[[VAL_5]] : i1
 // CHECK:           hw.output %[[VAL_6]] : i1
 // CHECK:         }
@@ -28,7 +28,7 @@ hw.module @cg1(in %clk : !seq.clock, in %enable : i1, out gclk : !seq.clock) {
 // CHECK:               sv.passign %[[VAL_4]], %[[VAL_3]] : !sv.var<i1>, i1
 // CHECK:             }
 // CHECK:           }
-// CHECK:           %[[VAL_7:.*]] = sv.read_inout %[[VAL_4]] : !sv.var<i1>
+// CHECK:           %[[VAL_7:.*]] = sv.read %[[VAL_4]] : !sv.var<i1>
 // CHECK:           %[[VAL_8:.*]] = comb.and %[[VAL_0]], %[[VAL_7]] : i1
 // CHECK:           hw.output %[[VAL_8]] : i1
 // CHECK:         }

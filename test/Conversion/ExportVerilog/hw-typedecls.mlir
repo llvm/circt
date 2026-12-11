@@ -110,8 +110,8 @@ hw.module @testAggregateInout(in %i: i1, out out1: i8, out out2: i1) {
   %c0_i4 = hw.constant 0 : i4
   %0 = sv.array_index_inout %array[%c0_i4] : !sv.net<!hw.typealias<@__hw_typedecls::@arr, !hw.array<16xi8>>>, i4
   %1 = sv.struct_field_inout %str["a"] : !sv.net<!hw.typealias<@__hw_typedecls::@bar, !hw.struct<a: i1, b: i1>>>
-  %2 = sv.read_inout %0 : !sv.net<i8>
-  %3 = sv.read_inout %1 : !sv.net<i1>
+  %2 = sv.read %0 : !sv.net<i8>
+  %3 = sv.read %1 : !sv.net<i1>
   hw.output %2, %3 : i8, i1
 }
 
@@ -137,7 +137,7 @@ hw.module @testAliasLocalDecls(in %clk: i1, in %s: !hw.typealias<@__hw_typedecls
     sv.bpassign %l, %s : !sv.var<!hw.typealias<@__hw_typedecls::@bar, !hw.struct<a: i1, b: i1>>>, !hw.typealias<@__hw_typedecls::@bar, !hw.struct<a: i1, b: i1>>
     %lf = sv.var : !sv.var<!hw.typealias<@__hw_typedecls::@foo, i1>>
     sv.bpassign %lf, %f : !sv.var<!hw.typealias<@__hw_typedecls::@foo, i1>>, !hw.typealias<@__hw_typedecls::@foo, i1>
-    %v = sv.read_inout %l : !sv.var<!hw.typealias<@__hw_typedecls::@bar, !hw.struct<a: i1, b: i1>>>
+    %v = sv.read %l : !sv.var<!hw.typealias<@__hw_typedecls::@bar, !hw.struct<a: i1, b: i1>>>
     sv.passign %m, %v : !sv.var<!hw.typealias<@__hw_typedecls::@bar, !hw.struct<a: i1, b: i1>>>, !hw.typealias<@__hw_typedecls::@bar, !hw.struct<a: i1, b: i1>>
   }
 }

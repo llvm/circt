@@ -57,7 +57,7 @@ bool ExportVerilog::isSimpleReadOrPort(Value v) {
     return false;
   if (sv::getHandleElementType(v.getType()))
     return true;
-  auto read = dyn_cast<ReadInOutOp>(vOp);
+  auto read = dyn_cast<ReadOp>(vOp);
   if (!read)
     return false;
   auto *readSrc = read.getInput().getDefiningOp();
@@ -103,7 +103,7 @@ static void spillWiresForInstanceInputs(HWInstanceLike op) {
 
     auto newWire =
         sv::WireOp::create(builder, sv::NetType::get(src.getType()), nameTmp);
-    auto newWireRead = ReadInOutOp::create(builder, newWire);
+    auto newWireRead = ReadOp::create(builder, newWire);
     auto connect = AssignOp::create(builder, newWire, src);
     newWireRead->moveBefore(op);
     connect->moveBefore(op);
@@ -129,7 +129,7 @@ static void replacePortWithWire(ImplicitLocOpBuilder &builder, Operation *op,
   }
 
   while (!result.use_empty()) {
-    auto newRead = sv::ReadInOutOp::create(builder, newTarget);
+    auto newRead = sv::ReadOp::create(builder, newTarget);
     OpOperand &use = *result.getUses().begin();
     use.set(newRead);
     newRead->moveBefore(use.getOwner());
@@ -189,7 +189,7 @@ static void lowerInstanceResults(HWInstanceLike op) {
         builder, sv::NetType::get(result.getType()), nameTmp);
 
     while (!result.use_empty()) {
-      auto newWireRead = ReadInOutOp::create(builder, newWire);
+      auto newWireRead = ReadOp::create(builder, newWire);
       OpOperand &use = *result.getUses().begin();
       use.set(newWireRead);
       newWireRead->moveBefore(use.getOwner());
@@ -262,13 +262,13 @@ static void lowerUsersToTemporaryWire(Operation &op,
       newWire =
           sv::WireOp::create(builder, sv::NetType::get(wireElementType), name);
 
-    // Replace all uses with newWire. Wrap in ReadInOutOp if required.
+    // Replace all uses with newWire. Wrap in ReadOp if required.
     while (!result.use_empty()) {
       OpOperand &use = *result.getUses().begin();
       if (isResultInOut) {
         use.set(newWire);
       } else {
-        auto newWireRead = ReadInOutOp::create(builder, newWire);
+        auto newWireRead = ReadOp::create(builder, newWire);
         use.set(newWireRead);
         newWireRead->moveBefore(use.getOwner());
       }
@@ -276,10 +276,10 @@ static void lowerUsersToTemporaryWire(Operation &op,
 
     // Assign the original result to the temporary wire.
     Operation *connect;
-    ReadInOutOp resultRead;
+    ReadOp resultRead;
 
     if (isResultInOut)
-      resultRead = ReadInOutOp::create(builder, result);
+      resultRead = ReadOp::create(builder, result);
 
     if (isProceduralRegion)
       connect = BPAssignOp::create(
@@ -507,8 +507,8 @@ static bool rewriteSideEffectingExpr(Operation *op) {
   OpBuilder builder(parentOp);
   auto reg = VarOp::create(builder, op->getLoc(), opValue.getType());
 
-  // Everything using the expr now uses a read_inout of the reg.
-  auto value = ReadInOutOp::create(builder, op->getLoc(), reg);
+  // Everything using the expr now uses an sv.read of the reg.
+  auto value = ReadOp::create(builder, op->getLoc(), reg);
   opValue.replaceAllUsesWith(value);
 
   // We assign the side effect expr to the reg immediately after that expression
@@ -526,7 +526,7 @@ static bool hoistNonSideEffectExpr(Operation *op) {
   // Never hoist "always inline" expressions except for inout stuffs - they will
   // never generate a temporary and in fact must always be emitted inline.
   if (isExpressionAlwaysInline(op) &&
-      !(isa<sv::ReadInOutOp>(op) ||
+      !(isa<sv::ReadOp>(op) ||
         sv::getHandleElementType(op->getResult(0).getType())))
     return false;
 
@@ -728,7 +728,7 @@ static bool reuseExistingInOut(Operation *op, const LoweringOptions &options) {
   ImplicitLocOpBuilder builder(assign.getDest().getLoc(), op->getContext());
   for (OpOperand *use : uses) {
     builder.setInsertionPoint(use->getOwner());
-    auto read = ReadInOutOp::create(builder, assign.getDest());
+    auto read = ReadOp::create(builder, assign.getDest());
     use->set(read);
   }
   if (auto *destOp = assign.getDest().getDefiningOp())
@@ -762,7 +762,7 @@ bool EmittedExpressionStateManager::shouldSpillWireBasedOnState(Operation &op) {
   // or constant.
   if (op.getNumResults() == 0 ||
       sv::getHandleElementType(op.getResult(0).getType()) ||
-      isa<ReadInOutOp, ConstantOp>(op))
+      isa<ReadOp, ConstantOp>(op))
     return false;
 
   // If the operation is only used by an assignment, the op is already spilled
@@ -910,7 +910,7 @@ static void applyWireLowerings(Block &block,
     // assignment.
     if (assignPoint != declarePoint)
       builder.setInsertionPointAfterValue(decl);
-    auto readOp = sv::ReadInOutOp::create(builder, decl);
+    auto readOp = sv::ReadOp::create(builder, decl);
 
     // Replace the HW wire.
     hwWireOp.replaceAllUsesWith(readOp.getResult());
@@ -1106,7 +1106,7 @@ static LogicalResult legalizeHWModule(Block &block,
       // Have to create a separate read for each use to keep things legal.
       for (auto &use :
            llvm::make_early_inc_range(structCreateOp.getResult().getUses()))
-        use.set(ReadInOutOp::create(builder, wireOp));
+        use.set(ReadOp::create(builder, wireOp));
 
       structCreateOp.erase();
       continue;
@@ -1123,7 +1123,7 @@ static LogicalResult legalizeHWModule(Block &block,
       else
         decl = sv::VarOp::create(builder, arrayInjectOp.getType());
       for (auto &use : llvm::make_early_inc_range(arrayInjectOp->getUses()))
-        use.set(ReadInOutOp::create(builder, decl));
+        use.set(ReadOp::create(builder, decl));
 
       // Make sure we have a procedural region where we can first copy the input
       // array into `decl`, and then overwrite a single index.
@@ -1155,8 +1155,7 @@ static LogicalResult legalizeHWModule(Block &block,
       // Variables include registers, and `keep` on those blocks optimization.
       Value wireOp;
       Value readOp;
-      if (auto maybeReadOp =
-              op.getOperand(1).getDefiningOp<sv::ReadInOutOp>()) {
+      if (auto maybeReadOp = op.getOperand(1).getDefiningOp<sv::ReadOp>()) {
         if (isa_and_nonnull<sv::WireOp>(
                 maybeReadOp.getInput().getDefiningOp())) {
           wireOp = maybeReadOp.getInput();
@@ -1177,7 +1176,7 @@ static LogicalResult legalizeHWModule(Block &block,
           wireOp = sv::WireOp::create(builder, sv::NetType::get(type), name);
           AssignOp::create(builder, wireOp, op.getOperand(1));
         }
-        readOp = ReadInOutOp::create(builder, wireOp);
+        readOp = ReadOp::create(builder, wireOp);
       }
       op.setOperand(1, readOp);
 
@@ -1359,7 +1358,7 @@ static LogicalResult legalizeHWModule(Block &block,
 
     // If this is a an operation reading from a declaration, move it up,
     // along with the corresponding declaration.
-    if (auto readInOut = dyn_cast<ReadInOutOp>(op)) {
+    if (auto readInOut = dyn_cast<ReadOp>(op)) {
       auto *def = readInOut.getInput().getDefiningOp();
       if (isMovableDeclaration(def)) {
         op.moveBefore(&block.front());

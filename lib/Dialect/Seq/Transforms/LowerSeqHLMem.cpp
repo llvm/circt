@@ -140,7 +140,7 @@ public:
       // Create a combinational read.
       Value memLoc =
           sv::ArrayIndexInOutOp::create(rewriter, loc, svMem, readAddress);
-      Value readData = sv::ReadInOutOp::create(rewriter, loc, memLoc);
+      Value readData = sv::ReadOp::create(rewriter, loc, memLoc);
       if (latency > 0) {
         // Register the read data.
         readData = seq::CompRegOp::create(

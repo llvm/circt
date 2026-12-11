@@ -20,11 +20,11 @@ hw.module @ObservePorts(in %x: i4, in %y: i4, out u: i4, out v: i4) {
 hw.module @ObserveWires() {
   // CHECK-NEXT: arc.tap [[RD:%.+]] {names = ["x"]} : i4
   // CHECK-NEXT: %x = sv.wire
-  // CHECK-NEXT: [[RD]] = sv.read_inout %x
+  // CHECK-NEXT: [[RD]] = sv.read %x
   %x = sv.wire : !sv.net<i4>
-  %0 = sv.read_inout %x : !sv.net<i4>
+  %0 = sv.read %x : !sv.net<i4>
 
-  // CHECK-NEXT: [[RD:%.+]] = sv.read_inout %y
+  // CHECK-NEXT: [[RD:%.+]] = sv.read %y
   // CHECK-NEXT: arc.tap [[RD]] {names = ["y"]} : i4
   // CHECK-NEXT: %y = sv.wire
   %y = sv.wire : !sv.net<i4>

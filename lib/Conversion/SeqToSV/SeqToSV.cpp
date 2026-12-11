@@ -160,7 +160,7 @@ public:
 
     circt::sv::setSVAttributes(svReg, circt::sv::getSVAttributes(reg));
 
-    auto regVal = sv::ReadInOutOp::create(rewriter, loc, svReg);
+    auto regVal = sv::ReadOp::create(rewriter, loc, svReg);
 
     auto assignValue = [&] {
       createAssign(rewriter, reg.getLoc(), svReg, reg);
@@ -269,7 +269,7 @@ public:
         fromImmutableOp.getType());
     auto svReg = sv::VarOp::create(rewriter, loc, regTy);
 
-    auto regVal = sv::ReadInOutOp::create(rewriter, loc, svReg);
+    auto regVal = sv::ReadOp::create(rewriter, loc, svReg);
 
     // Lower initial values.
     auto module = fromImmutableOp->template getParentOfType<hw::HWModuleOp>();
@@ -326,7 +326,7 @@ public:
 
     // Create the gated clock signal.
     rewriter.replaceOpWithNewOp<comb::AndOp>(
-        clockGate, clk, sv::ReadInOutOp::create(rewriter, loc, enableLatch));
+        clockGate, clk, sv::ReadOp::create(rewriter, loc, enableLatch));
     return success();
   }
 };
@@ -512,12 +512,12 @@ public:
 
       sv::AlwaysOp::create(
           rewriter, loc, sv::EventControl::AtPosEdge, output, [&] {
-            Value outputVal = sv::ReadInOutOp::create(rewriter, loc, reg);
+            Value outputVal = sv::ReadOp::create(rewriter, loc, reg);
             Value inverted = comb::XorOp::create(rewriter, loc, outputVal, one);
             sv::BPAssignOp::create(rewriter, loc, reg, inverted);
           });
 
-      output = sv::ReadInOutOp::create(rewriter, loc, reg);
+      output = sv::ReadOp::create(rewriter, loc, reg);
     }
 
     if (!regs.empty()) {

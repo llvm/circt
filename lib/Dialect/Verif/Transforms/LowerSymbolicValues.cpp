@@ -116,7 +116,7 @@ void LowerSymbolicValuesPass::lowerToAnySeqWire() {
                         sv::SVAttributeAttr::get(&getContext(), "anyseq"));
 
     // Create a read from the wire and replace the `verif.symbolic_value` op.
-    Value value = sv::ReadInOutOp::create(builder, op.getLoc(), wireOp);
+    Value value = sv::ReadOp::create(builder, op.getLoc(), wireOp);
     op.replaceAllUsesWith(value);
     op.erase();
   });

@@ -548,10 +548,10 @@ hw.module @reg_0(in %in4: i4, in %in8: i8, in %in8_2: i8, out a: i8, out b: i8) 
   %subscript1 = sv.array_index_inout %myRegArray1[%in4] : !sv.var<!hw.array<42 x i8>>, i4
   sv.var_assign %subscript1, %in8 : i8   // CHECK-NEXT: assign myRegArray1[in4] = in8;
 
-  %regout = sv.read_inout %myReg : !sv.var<i8>
+  %regout = sv.read %myReg : !sv.var<i8>
 
   %subscript2 = sv.array_index_inout %myRegArray1[%in4] : !sv.var<!hw.array<42 x i8>>, i4
-  %memout = sv.read_inout %subscript2 : !sv.var<i8>
+  %memout = sv.read %subscript2 : !sv.var<i8>
 
   %unpacked_array = sv.unpacked_array_create %in8, %in8_2 : (i8, i8) -> !hw.uarray<2xi8>
   %unpacked_wire = sv.wire : !sv.net<!hw.uarray<2xi8>>
@@ -579,7 +579,7 @@ hw.module @reg_1(in %in4: i4, in %in8: i8, out a : i3, out b : i5) {
   %b1 = sv.indexed_part_select_inout %myReg2[%c2_i3 decrement: 8] : !sv.var<i18>, i4
   sv.var_assign %b1, %in8 : i8
   %c3_i3 = hw.constant 3 : i4
-  %r1 = sv.read_inout %myReg2 : !sv.var<i18>
+  %r1 = sv.read %myReg2 : !sv.var<i18>
   %c = sv.indexed_part_select %r1[%c3_i3 : 3] : i18,i4
   %d = sv.indexed_part_select %r1[%in4 decrement:5] :i18, i4
   // CHECK-NEXT: assign a = myReg2[4'h3 +: 3];
@@ -948,7 +948,7 @@ hw.module @alwayscombTest(in %a: i1, out x: i1) {
   }
 
   // CHECK: assign x = combWire;
-  %out = sv.read_inout %combWire : !sv.var<i1>
+  %out = sv.read %combWire : !sv.var<i1>
   hw.output %out : i1
 }
 
@@ -957,9 +957,9 @@ hw.module @alwayscombTest(in %a: i1, out x: i1) {
 // CHECK-LABEL: module inlineProceduralWiresWithLongNames(
 hw.module @inlineProceduralWiresWithLongNames(in %clock: i1, in %in: i1) {
   %aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = sv.wire  : !sv.net<i1>
-  %0 = sv.read_inout %aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa : !sv.net<i1>
+  %0 = sv.read %aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa : !sv.net<i1>
   %bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = sv.wire  : !sv.net<i1>
-  %1 = sv.read_inout %bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb : !sv.net<i1>
+  %1 = sv.read %bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb : !sv.net<i1>
   %r = sv.var  : !sv.var<!hw.uarray<1xi1>>
   %s = sv.var  : !sv.var<!hw.uarray<1xi1>>
   %2 = sv.array_index_inout %r[%0] : !sv.var<!hw.uarray<1xi1>>, i1
@@ -977,7 +977,7 @@ hw.module @inlineProceduralWiresWithLongNames(in %clock: i1, in %in: i1) {
 // CHECK-LABEL: module oooReg(
 hw.module @oooReg(in %in: i1, out result: i1) {
   // CHECK: wire abc = in;
-  %0 = sv.read_inout %abc : !sv.net<i1>
+  %0 = sv.read %abc : !sv.net<i1>
 
   sv.assign %abc, %in : !sv.net<i1>, i1
   %abc = sv.wire  : !sv.net<i1>
@@ -1010,7 +1010,7 @@ hw.module @ConstResetValueMustBeInlined(in %clock: i1, in %reset: i1, in %d: i42
   } (asyncreset : posedge %reset)  {
     sv.passign %tmp, %c0_i42 : !sv.var<i42>, i42
   }
-  %1 = sv.read_inout %tmp : !sv.var<i42>
+  %1 = sv.read %tmp : !sv.var<i42>
   hw.output %1 : i42
 }
 
@@ -1117,10 +1117,10 @@ hw.module @MultiUseReadInOut(in %auto_in_ar_bits_id : i2, out aa: i3, out bb: i3
   %b = sv.var  : !sv.var<i3>
   %c = sv.var  : !sv.var<i3>
   %d = sv.var  : !sv.var<i3>
-  %123 = sv.read_inout %b : !sv.var<i3>
-  %124 = sv.read_inout %a : !sv.var<i3>
-  %125 = sv.read_inout %c : !sv.var<i3>
-  %126 = sv.read_inout %d : !sv.var<i3>
+  %123 = sv.read %b : !sv.var<i3>
+  %124 = sv.read %a : !sv.var<i3>
+  %125 = sv.read %c : !sv.var<i3>
+  %126 = sv.read %d : !sv.var<i3>
 
   // We should directly use a/b/c/d here instead of emitting temporary wires.
 
@@ -1354,7 +1354,7 @@ hw.module @AggregateTemporay(in %clock: i1, in %foo: i1, in %bar: i25) {
 hw.module @XMR_src(in %a : i23, out aa: i3) {
   %xmr1 = sv.xmr isRooted a,b,c : !sv.net<i23>
   %xmr2 = sv.xmr "d",e,f : !sv.net<i3>
-  %r = sv.read_inout %xmr2 : !sv.net<i3>
+  %r = sv.read %xmr2 : !sv.net<i3>
   sv.assign %xmr1, %a : !sv.net<i23>, i23
   hw.output %r : i3
 }
@@ -1375,9 +1375,9 @@ hw.module.extern @XMRRef_Qux(in %a: i2, in %b: i1)
 hw.module @wait_order() {
   hw.instance "bar" sym @bar @XMRRef_Bar() -> ()
   %xmr = sv.xmr.ref @ref : !sv.net<i2>
-  %xmrRead = sv.read_inout %xmr : !sv.net<i2>
+  %xmrRead = sv.read %xmr : !sv.net<i2>
   %xmr2 = sv.xmr.ref @ref2 ".x.y.z[42]" : !sv.net<i1>
-  %xmr2Read = sv.read_inout %xmr2 : !sv.net<i1>
+  %xmr2Read = sv.read %xmr2 : !sv.net<i1>
   // CHECK:      /* This instance is elsewhere emitted as a bind statement.
   // CHECK-NEXT: XMRRef_Baz baz (
   // CHECK-NEXT:   .a (wait_order_0.bar.new_0),
@@ -1413,7 +1413,7 @@ hw.module @InlineBind(in %a_in: i8, out wire: i8){
   // CHECK-NEXT:   );
   // CHECK-NEXT: */
   %0 = sv.wire : !sv.net<i8>
-  %1 = sv.read_inout %0: !sv.net<i8>
+  %1 = sv.read %0: !sv.net<i8>
   %2 = comb.add %a_in, %1 : i8
   %3 = hw.instance "ext1" sym @foo1 @ExtModule(in: %2: i8) -> (out: i8) {doNotPrint}
   %4 = hw.instance "ext2" sym @foo2 @ExtModule(in: %3: i8) -> (out: i8) {doNotPrint}
@@ -1459,13 +1459,13 @@ hw.module @zeroWidthArrayIndex(in %clock : i1, in %data : i64) {
 // CHECK-LABEL: module remoteInstDut
 hw.module @remoteInstDut(in %i: i1, in %j: i1, in %z: i0) {
   %mywire = sv.wire : !sv.net<i1>
-  %mywire_rd = sv.read_inout %mywire : !sv.net<i1>
+  %mywire_rd = sv.read %mywire : !sv.net<i1>
   %myreg = sv.var : !sv.var<i1>
-  %myreg_rd = sv.read_inout %myreg : !sv.var<i1>
+  %myreg_rd = sv.read %myreg : !sv.var<i1>
   %signed = sv.wire  : !sv.net<i1>
-  %mywire_rd1 = sv.read_inout %signed : !sv.net<i1>
+  %mywire_rd1 = sv.read %signed : !sv.net<i1>
   %output = sv.var : !sv.var<i1>
-  %myreg_rd1 = sv.read_inout %output: !sv.var<i1>
+  %myreg_rd1 = sv.read %output: !sv.var<i1>
   %0 = hw.constant 1 : i1
   hw.instance "a1" sym @bindInst @extInst(_h: %mywire_rd: i1, _i: %myreg_rd: i1, _j: %j: i1, _k: %0: i1, _z: %z: i0) -> () {doNotPrint}
   hw.instance "a2" sym @bindInst2 @extInst(_h: %mywire_rd: i1, _i: %myreg_rd: i1, _j: %j: i1, _k: %0: i1, _z: %z: i0) -> () {doNotPrint}
@@ -1688,7 +1688,7 @@ hw.module @prohiditInline(in %a:i4, in %b:i1, in %c:i1, in %d: i4) {
     // CHECK: [[GEN2:_GEN.*]] = a;
     sv.bpassign %0, %a : !sv.var<i4>, i4
     // CHECK-NEXT: [[GEN1]] = 4'([[GEN2]] + d);
-    %3 = sv.read_inout %0: !sv.var<i4>
+    %3 = sv.read %0: !sv.var<i4>
     %add =comb.add %3, %d: i4
     %extract = comb.extract %add from 1 : (i4) -> i2
     sv.bpassign %2, %extract : !sv.var<i2>, i2
@@ -1716,7 +1716,7 @@ hw.module private @InlineReadInout() {
     %RAMDOM = sv.verbatim.expr.se "`RAMDOM" : () -> i32 {symbols = []}
     sv.bpassign %2, %RAMDOM : !sv.var<i32>, i32
     %3 = sv.array_index_inout %_RANDOM[%c0_i32] : !sv.var<!hw.uarray<1xi32>>, i32
-    %4 = sv.read_inout %3 : !sv.var<i32>
+    %4 = sv.read %3 : !sv.var<i32>
     // CHECK: automatic logic [31:0] _RANDOM[0:0];
     // CHECK: _RANDOM[32'h0] = `RAMDOM;
     // CHECK-NEXT: r1 = _RANDOM[32'h0][1:0];
@@ -1832,7 +1832,7 @@ sv.func @recurse_add(in %n : i32, out out : i32 {sv.func.explicitly_returned}) {
     %add = comb.add %n, %v: i32
     sv.bpassign %result, %add : !sv.var<i32>, i32
   }
-  %read = sv.read_inout %result: !sv.var<i32>
+  %read = sv.read %result: !sv.var<i32>
   sv.return %read : i32
 }
 
@@ -1935,7 +1935,7 @@ hw.module @intrinsic(in %clk: i1, out io1: i1, out io2: i1, out io3: i1, out io4
   // CHECK: assign io2 = $test$plusargs("foo")
 
   %_pargs = sv.wire  : !sv.net<i5>
-  %3 = sv.read_inout %_pargs : !sv.net<i5>
+  %3 = sv.read %_pargs : !sv.net<i5>
   %4 = sv.system "value$plusargs"(%1, %_pargs) : (!sv.string, !sv.net<i5>) -> i1
   // CHECK: assign io3 = $value$plusargs("foo", [[tmp]])
   // CHECK: assign io4 = [[tmp]]

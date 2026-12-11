@@ -31,33 +31,33 @@
 // module attributes {calyx.entrypoint = "main"} {
   calyx.component @main(%a: i32, %b: i32, %go: i1 {go = 1 : i64}, %clk: i1 {clk = 1 : i64}, %reset: i1 {reset = 1 : i64}) -> (%out: i32, %done: i1 {done = 1 : i64}) {
     // CHECK-DAG:  %out = sv.wire
-    // CHECK-DAG:  %[[OUT_VAL:.+]] = sv.read_inout %out
+    // CHECK-DAG:  %[[OUT_VAL:.+]] = sv.read %out
     // CHECK-DAG:  %done = sv.wire
-    // CHECK-DAG:  %[[DONE_VAL:.+]] = sv.read_inout %done
+    // CHECK-DAG:  %[[DONE_VAL:.+]] = sv.read %done
     // CHECK-DAG:  %add_left = sv.wire
-    // CHECK-DAG:  %[[ADD_LEFT_VAL:.+]] = sv.read_inout %add_left
+    // CHECK-DAG:  %[[ADD_LEFT_VAL:.+]] = sv.read %add_left
     // CHECK-DAG:  %add_right = sv.wire
-    // CHECK-DAG:  %[[ADD_RIGHT_VAL:.+]] = sv.read_inout %add_right
+    // CHECK-DAG:  %[[ADD_RIGHT_VAL:.+]] = sv.read %add_right
     // CHECK-DAG:  %[[ADD:.+]] = comb.add %[[ADD_LEFT_VAL]], %[[ADD_RIGHT_VAL]]
     // CHECK-DAG:  %add_out = sv.wire
     // CHECK-DAG:  sv.assign %add_out, %[[ADD]]
-    // CHECK-DAG:  %[[ADD_OUT_VAL:.+]] = sv.read_inout %add_out
+    // CHECK-DAG:  %[[ADD_OUT_VAL:.+]] = sv.read %add_out
     %add.left, %add.right, %add.out = calyx.std_add @add : i32, i32, i32
 
     // CHECK-DAG:  %buf_in = sv.wire
-    // CHECK-DAG:  %[[BUF_IN_VAL:.+]] = sv.read_inout %buf_in
+    // CHECK-DAG:  %[[BUF_IN_VAL:.+]] = sv.read %buf_in
     // CHECK-DAG:  %buf_write_en = sv.wire
-    // CHECK-DAG:  %[[BUF_WRITE_EN_VAL:.+]] = sv.read_inout %buf_write_en
+    // CHECK-DAG:  %[[BUF_WRITE_EN_VAL:.+]] = sv.read %buf_write_en
     // CHECK-DAG:  %buf_clk = sv.wire
-    // CHECK-DAG:  %[[BUF_CLK_VAL:.+]] = sv.read_inout %buf_clk
+    // CHECK-DAG:  %[[BUF_CLK_VAL:.+]] = sv.read %buf_clk
     // CHECK-DAG:  %buf_reset = sv.wire
-    // CHECK-DAG:  %[[BUF_RESET_VAL:.+]] = sv.read_inout %buf_reset
+    // CHECK-DAG:  %[[BUF_RESET_VAL:.+]] = sv.read %buf_reset
     // CHECK-DAG:  %[[FALSE:.+]] = hw.constant false
     // CHECK-DAG:  %[[SEQ_CLK:.+]] = seq.to_clock %[[BUF_CLK_VAL]]
     // CHECK-DAG:  %[[BUF_DONE_REG:.+]] = seq.compreg sym @buf_done_reg %[[BUF_WRITE_EN_VAL]], %[[SEQ_CLK]] reset %[[BUF_RESET_VAL]], %[[FALSE]]  : i1
     // CHECK-DAG:  %buf_done = sv.wire
     // CHECK-DAG:  sv.assign %buf_done, %[[BUF_DONE_REG]]
-    // CHECK-DAG:  %[[BUF_DONE_VAL:.+]] = sv.read_inout %buf_done
+    // CHECK-DAG:  %[[BUF_DONE_VAL:.+]] = sv.read %buf_done
     // CHECK-DAG:  %[[TRUE:.+]] = hw.constant true
     // CHECK-DAG:  %[[BUF_DONE_VAL_NEG:.+]] = comb.xor %[[BUF_DONE_VAL]], %true : i1
     // CHECK-DAG:  %[[BUF_REG_WRITE_EN:.+]] = comb.and %[[BUF_WRITE_EN_VAL]], %[[BUF_DONE_VAL_NEG]] : i1
@@ -65,15 +65,15 @@
     // CHECK-DAG:  %[[BUF_REG:.+]] = seq.compreg.ce sym @buf_reg %[[BUF_IN_VAL]], %[[SEQ_CLK]], %[[BUF_REG_WRITE_EN]] reset %[[BUF_RESET_VAL]], %[[C0_I32]]
     // CHECK-DAG:  %buf = sv.wire
     // CHECK-DAG:  sv.assign %buf, %[[BUF_REG]]
-    // CHECK-DAG:  %[[BUF_VAL:.+]] = sv.read_inout %buf
+    // CHECK-DAG:  %[[BUF_VAL:.+]] = sv.read %buf
     %buf.in, %buf.write_en, %buf.clk, %buf.reset, %buf.out, %buf.done = calyx.register @buf : i32, i1, i1, i1, i32, i1
 
     // CHECK-DAG:  %g0_go = sv.wire
-    // CHECK-DAG:  %[[G0_GO_VAL:.+]] = sv.read_inout %g0_go
+    // CHECK-DAG:  %[[G0_GO_VAL:.+]] = sv.read %g0_go
     %g0_go.in, %g0_go.out = calyx.std_wire @g0_go {generated = 1 : i64} : i1, i1
 
     // CHECK-DAG:  %g0_done = sv.wire
-    // CHECK-DAG:  %[[G0_DONE_VAL:.+]] = sv.read_inout %g0_done
+    // CHECK-DAG:  %[[G0_DONE_VAL:.+]] = sv.read %g0_done
     %g0_done.in, %g0_done.out = calyx.std_wire @g0_done {generated = 1 : i64} : i1, i1
 
     calyx.wires {

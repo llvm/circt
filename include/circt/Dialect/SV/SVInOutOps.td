@@ -190,8 +190,8 @@ def XMRRefOp : SVOp<"xmr.ref", [
   }];
 }
 
-def ReadInOutOp
- : SVOp<"read_inout",
+def ReadOp
+ : SVOp<"read",
         [Pure, SVHandleElementConstraint<"result", "input">]> {
   let summary = "Get the value of from something of inout type (e.g. a wire or"
                 " inout port) as the value itself.";

@@ -90,17 +90,17 @@ hw.module.generated @FIRRTLMem_1_1_1_16_10_0_1_0_0, @FIRRTLMem(in %ro_addr_0: i4
 //VIVADO-SAME:  #sv.attribute<"ram_style" = "\22distributed\22">
 //CHECK-SAME:  !sv.var<!hw.uarray<10xi16>>
 //CHECK-NEXT:  %[[rslot:.+]] = sv.array_index_inout %Memory[%ro_addr_0]
-//CHECK-NEXT:  %[[read:.+]] = sv.read_inout %[[rslot]]
+//CHECK-NEXT:  %[[read:.+]] = sv.read %[[rslot]]
 //CHECK-NEXT:  %[[x:.+]] = sv.constantX
 //CHECK-NEXT:  %[[readres:.+]] = comb.mux %ro_en_0, %[[read]], %[[x]]
 //CHECK-NEXT:  %true = hw.constant true
 //CHECK-NEXT:  %[[rwtmp:.+]] = sv.wire
-//CHECK-NEXT:  %[[rwres:.+]] = sv.read_inout %[[rwtmp]]
+//CHECK-NEXT:  %[[rwres:.+]] = sv.read %[[rwtmp]]
 //CHECK-NEXT:  %false = hw.constant false
 //CHECK-NEXT:  %[[rwrcondpre:.+]] = comb.icmp eq %rw_wmode_0, %false
 //CHECK-NEXT:  %[[rwrcond:.+]] = comb.and %rw_en_0, %[[rwrcondpre]]
 //CHECK-NEXT:  %[[rwrslot:.+]] = sv.array_index_inout %Memory[%rw_addr_0]
-//CHECK-NEXT:  %[[rwdata:.+]] = sv.read_inout %[[rwrslot]]
+//CHECK-NEXT:  %[[rwdata:.+]] = sv.read %[[rwrslot]]
 //CHECK-NEXT:  %[[x2:.+]] = sv.constantX
 //CHECK-NEXT:  %[[rwdata2:.+]] = comb.mux %[[rwrcond]], %[[rwdata]], %[[x2]]
 //CHECK-NEXT:  sv.assign %[[rwtmp]], %[[rwdata2:.+]]
@@ -135,7 +135,7 @@ hw.module.generated @FIRRTLMem_1_1_1_16_10_0_1_0_0, @FIRRTLMem(in %ro_addr_0: i4
 //CHECK:                 sv.bpassign %[[PART_SELECT]], %RANDOM : !sv.var<i32>, i32
 //CHECK:               }
 //CHECK:               %[[MEM_INDEX:.+]] = sv.array_index_inout %Memory[%i] : !sv.var<!hw.uarray<10xi16>>, i4
-//CHECK:               %[[READ:.+]] = sv.read_inout %_RANDOM_MEM : !sv.var<i32>
+//CHECK:               %[[READ:.+]] = sv.read %_RANDOM_MEM : !sv.var<i32>
 //CHECK:               %[[EXTRACT:.+]] = comb.extract %[[READ]] from 0 : (i32) -> i16
 //CHECK:               sv.bpassign %[[MEM_INDEX]], %[[EXTRACT]] : !sv.var<i16>, i16
 //CHECK:             }
@@ -148,11 +148,11 @@ hw.module.generated @FIRRTLMem_1_1_1_16_10_0_1_0_0, @FIRRTLMem(in %ro_addr_0: i4
 
 // IGNORE: %[[Memory:.+]] = sv.var : !sv.var<!hw.uarray<10xi16>>
 // IGNORE: %[[ro_slot:.+]] = sv.array_index_inout %[[Memory]][%ro_addr_0] : !sv.var<!hw.uarray<10xi16>>, i4
-// IGNORE: %[[result_ro:.+]] = sv.read_inout %[[ro_slot]] : !sv.var<i16>
+// IGNORE: %[[result_ro:.+]] = sv.read %[[ro_slot]] : !sv.var<i16>
 // IGNORE: %[[rw_wire:.+]] = sv.wire : !sv.net<i16>
-// IGNORE: %[[wire_slot:.+]] = sv.read_inout %2 : !sv.net<i16>
+// IGNORE: %[[wire_slot:.+]] = sv.read %2 : !sv.net<i16>
 // IGNORE: %[[rw_slot:.+]] = sv.array_index_inout %[[Memory]][%rw_addr_0] : !sv.var<!hw.uarray<10xi16>>, i4
-// IGNORE: %[[rw_value:.+]] = sv.read_inout %[[rw_slot]] : !sv.var<i16>
+// IGNORE: %[[rw_value:.+]] = sv.read %[[rw_slot]] : !sv.var<i16>
 // IGNORE: sv.assign %[[rw_wire]], %[[rw_value]] : !sv.net<i16>, i16
 // IGNORE: hw.output %[[result_ro]], %[[wire_slot]] : i16, i16
 
@@ -167,14 +167,14 @@ hw.module.generated @FIRRTLMem_1_1_1_16_10_2_4_0_0, @FIRRTLMem(in %ro_addr_0: i4
 //CHECK-NEXT:    [[ADDR_1:%.+]] = sv.var {{.+}} : !sv.var<i4>
 //CHECK-NEXT:    sv.always posedge %ro_clock_0 {
 //CHECK-NEXT:      sv.passign [[EN_0]], %ro_en_0 : !sv.var<i1>, i1
-//CHECK-NEXT:      [[EN_0R:%.+]] = sv.read_inout [[EN_0]] : !sv.var<i1>
+//CHECK-NEXT:      [[EN_0R:%.+]] = sv.read [[EN_0]] : !sv.var<i1>
 //CHECK-NEXT:      sv.passign [[EN_1]], [[EN_0R]] : !sv.var<i1>, i1
 //CHECK-NEXT:      sv.passign [[ADDR_0]], %ro_addr_0 : !sv.var<i4>, i4
-//CHECK-NEXT:      [[ADDR_0R:%.+]] = sv.read_inout [[ADDR_0]] : !sv.var<i4>
+//CHECK-NEXT:      [[ADDR_0R:%.+]] = sv.read [[ADDR_0]] : !sv.var<i4>
 //CHECK-NEXT:      sv.passign [[ADDR_1]], [[ADDR_0R]] : !sv.var<i4>, i4
 //CHECK-NEXT:    }
-//CHECK-NEXT:    [[EN_1R:%.+]] = sv.read_inout [[EN_1]] : !sv.var<i1>
-//CHECK-NEXT:    [[ADDR_1R:%.+]] = sv.read_inout [[ADDR_1]] : !sv.var<i4>
+//CHECK-NEXT:    [[EN_1R:%.+]] = sv.read [[EN_1]] : !sv.var<i1>
+//CHECK-NEXT:    [[ADDR_1R:%.+]] = sv.read [[ADDR_1]] : !sv.var<i4>
 //CHECK-NEXT:    {{%.+}} = sv.array_index_inout %Memory[[[ADDR_1R]]] : !sv.var<!hw.uarray<10xi16>>, i4
 
 hw.module.generated @FIRRTLMem_1_1_1_16_1_0_1_0_0, @FIRRTLMem(in %ro_addr_0: i4, in %ro_en_0: i1, in %ro_clock_0: i1, in %rw_addr_0: i4, in %rw_en_0: i1,  in %rw_clock_0: i1, in %rw_wmode_0: i1, in %rw_wdata_0: i16, in %wo_addr_0: i4, in %wo_en_0: i1, in %wo_clock_0: i1, in %wo_data_0: i16, out ro_data_0: i16, out rw_rdata_0: i16) attributes {depth = 1 : i64, numReadPorts = 1 : ui32, numReadWritePorts = 1 : ui32, numWritePorts = 1 : ui32, readLatency = 0 : ui32, readUnderWrite = 0 : i32, width = 16 : ui32, writeClockIDs = [], writeLatency = 1 : ui32, writeUnderWrite = 0 : i32, initFilename = "", initIsBinary = false, initIsInline = false}
@@ -213,11 +213,11 @@ hw.module.generated @FIRRTLMemTwoAlways, @FIRRTLMem( in %wo_addr_0: i4, in %wo_e
   // CHECK-SAME: !sv.var<!hw.uarray<16xi32>>
   // CHECK:        %[[slot:.+]] = sv.array_index_inout %[[Memory]][%[[v3:.+]]] :
   // PRAMGAS: sv.attributes
-  // CHECK-NEXT:   %[[v12:.+]] = sv.read_inout %[[slot]]
+  // CHECK-NEXT:   %[[v12:.+]] = sv.read %[[slot]]
   // CHECK-NEXT:   %[[x_i32:.+]] = sv.constantX : i32
   // CHECK-NEXT:   %[[v13:.+]] = comb.mux %[[v1:.+]], %[[v12]], %[[x_i32]] : i32
   // ZERO:         %[[slot:.+]] = sv.array_index_inout
-  // ZERO:         %[[v12:.+]] = sv.read_inout %[[slot]]
+  // ZERO:         %[[v12:.+]] = sv.read %[[slot]]
   // ZERO:         %[[zero_i32:.+]] = hw.constant 0 : i32
   // ZERO-NEXT:    %[[v13:.+]] = comb.mux %[[v1:.+]], %[[v12]], %[[zero_i32]] : i32
   // CHECK-NEXT:   %[[v14:.+]] = comb.extract %W0_mask from 0 : (i4) -> i1
@@ -243,9 +243,9 @@ hw.module.generated @FIRRTLMemTwoAlways, @FIRRTLMem( in %wo_addr_0: i4, in %wo_e
   // IGNORE-NEXT:     sv.passign %[[read_addr_inout]], %R0_addr
   // IGNORE-NEXT:   }
   // IGNORE-NEXT: }
-  // IGNORE-NEXT: %[[read_addr:.+]] = sv.read_inout %[[read_addr_inout]]
+  // IGNORE-NEXT: %[[read_addr:.+]] = sv.read %[[read_addr_inout]]
   // IGNORE-NEXT: %[[slot_read:.+]] = sv.array_index_inout %Memory[%[[read_addr]]]
-  // IGNORE-NEXT: %[[result_read:.+]] = sv.read_inout %[[slot_read]]
+  // IGNORE-NEXT: %[[result_read:.+]] = sv.read %[[slot_read]]
   // IGNORE:      hw.output %[[result_read]]
 
   hw.module.generated @FIRRTLMem_1_1_0_32_16_1_1_0_1_b, @FIRRTLMem(in %R0_addr: i4, in %R0_en: i1, in %R0_clk: i1, in %W0_addr: i4, in %W0_en: i1, in %W0_clk: i1, in %W0_data: i32, in %W0_mask: i2, out R0_data: i32) attributes {depth = 16 : i64, maskGran = 16 : ui32, numReadPorts = 1 : ui32, numReadWritePorts = 0 : ui32, numWritePorts = 1 : ui32, readLatency = 2 : ui32, readUnderWrite = 0 : i32, width = 32 : ui32, writeClockIDs = [0 : i32], writeLatency = 3 : ui32, writeUnderWrite = 1 : i32, initFilename = "", initIsBinary = false, initIsInline = false}
@@ -259,20 +259,20 @@ hw.module.generated @FIRRTLMemTwoAlways, @FIRRTLMem( in %wo_addr_0: i4, in %wo_e
   // CHECK-SAME: in %W0_addr : i4, in %W0_en : i1, in %W0_clk : i1, in %W0_data : i32, in %W0_mask : i2, out R0_data : i32)
   // CHECK:  %[[Memory0:.+]] = sv.var : !sv.var<!hw.uarray<16xi32>>
   // CHECK:  %[[v8:.+]] = sv.array_index_inout %[[Memory0]][%[[v7:.+]]] : !sv.var<!hw.uarray<16xi32>>, i4
-  // CHECK:  %[[v9:.+]] = sv.read_inout
+  // CHECK:  %[[v9:.+]] = sv.read
   // CHECK:  %[[x_i32:.+]] = sv.constantX : i32
   // ZERO:   %[[x_i32:.+]] = hw.constant 0 : i32
   // CHECK:  %[[v13:.+]] = comb.mux
   // CHECK:  %[[v24:.+]] = sv.var {{.+}} : !sv.var<i32>
   // CHECK:  sv.always posedge %W0_clk {
   // CHECK:    sv.passign %[[v22:.+]], %W0_data : !sv.var<i32>, i32
-  // CHECK:    %[[v23:.+]] = sv.read_inout %[[v22]] : !sv.var<i32>
+  // CHECK:    %[[v23:.+]] = sv.read %[[v22]] : !sv.var<i32>
   // CHECK:    sv.passign %[[v24:.+]], %[[v23]] : !sv.var<i32>, i32
   // CHECK:    sv.passign %[[v26:.+]], %W0_mask : !sv.var<i2>, i2
   // CHECK:    sv.passign %[[v28:.+]], %[[v27:.+]] : !sv.var<i2>, i2
   // CHECK:  }
-  // CHECK:  %[[v25:.+]] = sv.read_inout %[[v24]] : !sv.var<i32>
-  // CHECK:  %[[v29:.+]] = sv.read_inout %[[v28]] : !sv.var<i2>
+  // CHECK:  %[[v25:.+]] = sv.read %[[v24]] : !sv.var<i32>
+  // CHECK:  %[[v29:.+]] = sv.read %[[v28]] : !sv.var<i2>
   // CHECK:  %[[v30:.+]] = comb.extract %[[v29]] from 0 : (i2) -> i1
   // CHECK:  %[[v31:.+]] = comb.extract %[[v25]] from 0 : (i32) -> i16
   // CHECK:  %[[v32:.+]] = comb.extract %[[v29]] from 1 : (i2) -> i1
@@ -301,7 +301,7 @@ numReadPorts = 1 : ui32, numReadWritePorts = 1 : ui32,maskGran = 8 :ui32, numWri
 // CHECK-SAME: out ro_data_0 : i16, out rw_rdata_0 : i16)
 // CHECK:    %[[Memory0:.+]] = sv.var : !sv.var<!hw.uarray<10xi16>>
 // CHECK:    %[[v8:.+]] = sv.array_index_inout %[[Memory0]][%[[v7:.+]]] :
-// CHECK:    %[[v12:.+]] = sv.read_inout %[[v8]]
+// CHECK:    %[[v12:.+]] = sv.read %[[v8]]
 // CHECK:    sv.always posedge %rw_clock_0 {
 // CHECK:      sv.passign %[[v38:.+]], %rw_wmask_0 : !sv.var<i2>, i2
 // CHECK:    %[[v44:.+]] = comb.extract %[[v43:.+]] from 0 : (i2) -> i1
@@ -309,7 +309,7 @@ numReadPorts = 1 : ui32, numReadWritePorts = 1 : ui32,maskGran = 8 :ui32, numWri
 // CHECK:    %[[v46:.+]] = comb.extract %[[v43]] from 1 : (i2) -> i1
 // CHECK:    %[[v47:.+]] = comb.extract %[[v37]] from 8 : (i16) -> i8
 // CHECK:    %[[v52:.+]] = sv.array_index_inout %[[Memory0]][%[[v19:.+]]] :
-// CHECK:    %[[v56:.+]] = sv.read_inout %[[v52]]
+// CHECK:    %[[v56:.+]] = sv.read %[[v52]]
 // CHECK:    sv.always posedge %wo_clock_0 {
 // CHECK:      sv.passign %[[v70:.+]], %wo_data_0 : !sv.var<i16>, i16
 // CHECK:      sv.passign %[[v76:.+]], %wo_mask_0 : !sv.var<i2>, i2
@@ -360,37 +360,37 @@ hw.module.generated @ReadWriteWithHighReadLatency, @FIRRTLMem(in %rw_addr: i4, i
 
 // Common pipeline stages (2x)
 // CHECK: sv.passign [[ADDR_0:%.+]], %rw_addr
-// CHECK: [[ADDR_0R:%.+]] = sv.read_inout [[ADDR_0]]
+// CHECK: [[ADDR_0R:%.+]] = sv.read [[ADDR_0]]
 // CHECK: sv.passign [[ADDR_1:%.+]], [[ADDR_0R]]
 
 // CHECK: sv.passign [[EN_0:%.+]], %rw_en
-// CHECK: [[EN_0R:%.+]] = sv.read_inout [[EN_0]]
+// CHECK: [[EN_0R:%.+]] = sv.read [[EN_0]]
 // CHECK: sv.passign [[EN_1:%.+]], [[EN_0R]]
 
 // CHECK: sv.passign [[WMODE_0:%.+]], %rw_wmode
-// CHECK: [[WMODE_0R:%.+]] = sv.read_inout [[WMODE_0]]
+// CHECK: [[WMODE_0R:%.+]] = sv.read [[WMODE_0]]
 // CHECK: sv.passign [[WMODE_1:%.+]], [[WMODE_0R]]
 
-// CHECK: [[ADDR_1R:%.+]] = sv.read_inout [[ADDR_1]]
-// CHECK: [[EN_1R:%.+]] = sv.read_inout [[EN_1]]
-// CHECK: [[WMODE_1R:%.+]] = sv.read_inout [[WMODE_1]]
+// CHECK: [[ADDR_1R:%.+]] = sv.read [[ADDR_1]]
+// CHECK: [[EN_1R:%.+]] = sv.read [[EN_1]]
+// CHECK: [[WMODE_1R:%.+]] = sv.read [[WMODE_1]]
 
 // Additional read pipeline stages (2x)
 // CHECK: sv.passign [[READ_ADDR_2:%.+]], [[ADDR_1R]]
-// CHECK: [[READ_ADDR_2R:%.+]] = sv.read_inout [[READ_ADDR_2]]
+// CHECK: [[READ_ADDR_2R:%.+]] = sv.read [[READ_ADDR_2]]
 // CHECK: sv.passign [[READ_ADDR_3:%.+]], [[READ_ADDR_2R]]
 
 // CHECK: sv.passign [[READ_EN_2:%.+]], [[EN_1R]]
-// CHECK: [[READ_EN_2R:%.+]] = sv.read_inout [[READ_EN_2]]
+// CHECK: [[READ_EN_2R:%.+]] = sv.read [[READ_EN_2]]
 // CHECK: sv.passign [[READ_EN_3:%.+]], [[READ_EN_2R]]
 
 // CHECK: sv.passign [[READ_WMODE_2:%.+]], [[WMODE_1R]]
-// CHECK: [[READ_WMODE_2R:%.+]] = sv.read_inout [[READ_WMODE_2]]
+// CHECK: [[READ_WMODE_2R:%.+]] = sv.read [[READ_WMODE_2]]
 // CHECK: sv.passign [[READ_WMODE_3:%.+]], [[READ_WMODE_2R]]
 
-// CHECK: [[READ_ADDR_3R:%.+]] = sv.read_inout [[READ_ADDR_3]]
-// CHECK: [[READ_EN_3R:%.+]] = sv.read_inout [[READ_EN_3]]
-// CHECK: [[READ_WMODE_3R:%.+]] = sv.read_inout [[READ_WMODE_3]]
+// CHECK: [[READ_ADDR_3R:%.+]] = sv.read [[READ_ADDR_3]]
+// CHECK: [[READ_EN_3R:%.+]] = sv.read [[READ_EN_3]]
+// CHECK: [[READ_WMODE_3R:%.+]] = sv.read [[READ_WMODE_3]]
 
 // Read port
 // CHECK: [[RMODE:%.+]] = comb.icmp eq [[READ_WMODE_3R]], %false
@@ -411,37 +411,37 @@ hw.module.generated @ReadWriteWithHighWriteLatency, @FIRRTLMem(in %rw_addr: i4, 
 
 // Common pipeline stages (2x)
 // CHECK: sv.passign [[ADDR_0:%.+]], %rw_addr
-// CHECK: [[ADDR_0R:%.+]] = sv.read_inout [[ADDR_0]]
+// CHECK: [[ADDR_0R:%.+]] = sv.read [[ADDR_0]]
 // CHECK: sv.passign [[ADDR_1:%.+]], [[ADDR_0R]]
 
 // CHECK: sv.passign [[EN_0:%.+]], %rw_en
-// CHECK: [[EN_0R:%.+]] = sv.read_inout [[EN_0]]
+// CHECK: [[EN_0R:%.+]] = sv.read [[EN_0]]
 // CHECK: sv.passign [[EN_1:%.+]], [[EN_0R]]
 
 // CHECK: sv.passign [[WMODE_0:%.+]], %rw_wmode
-// CHECK: [[WMODE_0R:%.+]] = sv.read_inout [[WMODE_0]]
+// CHECK: [[WMODE_0R:%.+]] = sv.read [[WMODE_0]]
 // CHECK: sv.passign [[WMODE_1:%.+]], [[WMODE_0R]]
 
-// CHECK: [[ADDR_1R:%.+]] = sv.read_inout [[ADDR_1]]
-// CHECK: [[EN_1R:%.+]] = sv.read_inout [[EN_1]]
-// CHECK: [[WMODE_1R:%.+]] = sv.read_inout [[WMODE_1]]
+// CHECK: [[ADDR_1R:%.+]] = sv.read [[ADDR_1]]
+// CHECK: [[EN_1R:%.+]] = sv.read [[EN_1]]
+// CHECK: [[WMODE_1R:%.+]] = sv.read [[WMODE_1]]
 
 // Additional write pipeline stages (2x)
 // CHECK: sv.passign [[WRITE_ADDR_2:%.+]], [[ADDR_1R]]
-// CHECK: [[WRITE_ADDR_2R:%.+]] = sv.read_inout [[WRITE_ADDR_2]]
+// CHECK: [[WRITE_ADDR_2R:%.+]] = sv.read [[WRITE_ADDR_2]]
 // CHECK: sv.passign [[WRITE_ADDR_3:%.+]], [[WRITE_ADDR_2R]]
 
 // CHECK: sv.passign [[WRITE_EN_2:%.+]], [[EN_1R]]
-// CHECK: [[WRITE_EN_2R:%.+]] = sv.read_inout [[WRITE_EN_2]]
+// CHECK: [[WRITE_EN_2R:%.+]] = sv.read [[WRITE_EN_2]]
 // CHECK: sv.passign [[WRITE_EN_3:%.+]], [[WRITE_EN_2R]]
 
 // CHECK: sv.passign [[WRITE_WMODE_2:%.+]], [[WMODE_1R]]
-// CHECK: [[WRITE_WMODE_2R:%.+]] = sv.read_inout [[WRITE_WMODE_2]]
+// CHECK: [[WRITE_WMODE_2R:%.+]] = sv.read [[WRITE_WMODE_2]]
 // CHECK: sv.passign [[WRITE_WMODE_3:%.+]], [[WRITE_WMODE_2R]]
 
-// CHECK: [[WRITE_ADDR_3R:%.+]] = sv.read_inout [[WRITE_ADDR_3]]
-// CHECK: [[WRITE_EN_3R:%.+]] = sv.read_inout [[WRITE_EN_3]]
-// CHECK: [[WRITE_WMODE_3R:%.+]] = sv.read_inout [[WRITE_WMODE_3]]
+// CHECK: [[WRITE_ADDR_3R:%.+]] = sv.read [[WRITE_ADDR_3]]
+// CHECK: [[WRITE_EN_3R:%.+]] = sv.read [[WRITE_EN_3]]
+// CHECK: [[WRITE_WMODE_3R:%.+]] = sv.read [[WRITE_WMODE_3]]
 
 // Read port
 // CHECK: [[RMODE:%.+]] = comb.icmp eq [[WMODE_1R]], %false

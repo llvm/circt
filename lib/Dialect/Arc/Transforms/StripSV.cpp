@@ -137,9 +137,9 @@ void StripSVPass::runOnOperation() {
         for (Operation *user : wire->getUsers()) {
           if (user == assign)
             continue;
-          auto readInout = dyn_cast<sv::ReadInOutOp>(user);
+          auto readInout = dyn_cast<sv::ReadOp>(user);
           if (!readInout) {
-            user->emitOpError("has user that is not `sv.read_inout`");
+            user->emitOpError("has user that is not `sv.read`");
             return signalPassFailure();
           }
           readInout.replaceAllUsesWith(assign.getSrc());
