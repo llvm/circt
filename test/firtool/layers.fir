@@ -121,3 +121,28 @@ circuit Foo:
 
     layerblock A:
       assert(clock, b.c, UInt<1>(1), "Test")
+
+; // -----
+
+; Verification reads the port while the design reads its driver.
+FIRRTL version 4.0.0
+circuit LayerCapture:
+  layer L, bind:
+
+  ; CHECK-LABEL: module LayerCapture_L();
+  ; CHECK:         assert(LayerCapture.out) else $error("Test");
+  ; CHECK-LABEL: module LayerCapture(
+  ; CHECK:         assign out = ~in;
+  ; CHECK-NEXT:    assign out2 = other & ~in;
+
+  public module LayerCapture:
+    input in : UInt<1>
+    input other : UInt<1>
+    input clock : Clock
+    output out : UInt<1>
+    output out2 : UInt<1>
+    node pred = not(in)
+    connect out, pred
+    connect out2, and(other, out)
+    layerblock L:
+      assert(clock, pred, UInt<1>(1), "Test")

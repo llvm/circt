@@ -3387,6 +3387,47 @@ firrtl.module @Verification(in %clock: !firrtl.clock, in %p: !firrtl.uint<1>, ou
   firrtl.int.unclocked_assume %p, %p, "assume_edged1" : !firrtl.uint<1>, !firrtl.uint<1>
 }
 
+// Verification reads prefer output ports even outside layers. Other readers
+// use the driver if it dominates them.
+// CHECK-LABEL: firrtl.module @VerificationPortReads
+firrtl.module @VerificationPortReads(in %clock: !firrtl.clock, in %in: !firrtl.uint<1>, in %en: !firrtl.uint<1>, out %out: !firrtl.uint<1>, out %early: !firrtl.uint<1>, out %late: !firrtl.uint<1>, out %passthrough: !firrtl.uint<1>, out %other: !firrtl.uint<1>) {
+  %one = firrtl.constant 1 : !firrtl.uint<1>
+  // CHECK: firrtl.matchingconnect %early, %out
+  firrtl.matchingconnect %early, %out : !firrtl.uint<1>
+  // CHECK: %[[DRIVER:.+]] = firrtl.not %in
+  %p = firrtl.not %in : (!firrtl.uint<1>) -> !firrtl.uint<1>
+  firrtl.matchingconnect %out, %p : !firrtl.uint<1>
+  // CHECK: firrtl.and %en, %[[DRIVER]] :
+  %q = firrtl.and %en, %out : (!firrtl.uint<1>, !firrtl.uint<1>) -> !firrtl.uint<1>
+  firrtl.matchingconnect %late, %q : !firrtl.uint<1>
+  firrtl.matchingconnect %passthrough, %in : !firrtl.uint<1>
+  // CHECK: firrtl.matchingconnect %other, %in
+  firrtl.matchingconnect %other, %passthrough : !firrtl.uint<1>
+  // CHECK: firrtl.assert %clock, %out,
+  firrtl.assert %clock, %p, %one, "" : !firrtl.clock, !firrtl.uint<1>, !firrtl.uint<1>
+  // CHECK: firrtl.assume %clock, %passthrough,
+  firrtl.assume %clock, %passthrough, %one, "" : !firrtl.clock, !firrtl.uint<1>, !firrtl.uint<1>
+  // CHECK: firrtl.cover %clock, %in, %out,
+  firrtl.cover %clock, %in, %p, "" : !firrtl.clock, !firrtl.uint<1>, !firrtl.uint<1>
+}
+
+// Don't pick an arbitrary port or move a read to a port that could be forced.
+// CHECK-LABEL: firrtl.module @VerificationPortReadsNegative
+firrtl.module @VerificationPortReadsNegative(in %clock: !firrtl.clock, in %a: !firrtl.uint<1>, in %b: !firrtl.uint<1>, out %out0: !firrtl.uint<1>, out %out1: !firrtl.uint<1>, out %out2: !firrtl.uint<1> sym @out2) {
+  %one = firrtl.constant 1 : !firrtl.uint<1>
+  // CHECK: %[[SHARED:.+]] = firrtl.not %a
+  %shared = firrtl.not %a : (!firrtl.uint<1>) -> !firrtl.uint<1>
+  firrtl.matchingconnect %out0, %shared : !firrtl.uint<1>
+  firrtl.matchingconnect %out1, %shared : !firrtl.uint<1>
+  // CHECK: %[[FORCED_DRIVER:.+]] = firrtl.not %b
+  %driver = firrtl.not %b : (!firrtl.uint<1>) -> !firrtl.uint<1>
+  firrtl.matchingconnect %out2, %driver : !firrtl.uint<1>
+  // CHECK: firrtl.assert %clock, %[[SHARED]],
+  firrtl.assert %clock, %shared, %one, "" : !firrtl.clock, !firrtl.uint<1>, !firrtl.uint<1>
+  // CHECK: firrtl.assert %clock, %[[FORCED_DRIVER]],
+  firrtl.assert %clock, %driver, %one, "" : !firrtl.clock, !firrtl.uint<1>, !firrtl.uint<1>
+}
+
 // CHECK-LABEL:  firrtl.module @MultibitMux
 // CHECK-NEXT:      %0 = firrtl.subaccess %a[%sel] : !firrtl.vector<uint<1>, 3>, !firrtl.uint<2>
 // CHECK-NEXT:      firrtl.matchingconnect %b, %0 : !firrtl.uint<1>

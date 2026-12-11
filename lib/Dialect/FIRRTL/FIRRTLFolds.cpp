@@ -2340,6 +2340,13 @@ static bool isRemovableDecl(Operation *decl) {
          hasDroppableName(decl) && !cast<Forceable>(decl).isForceable();
 }
 
+// Verification data operands can prefer reading a port over its driver. Do
+// not move the clock, which controls when the statement samples its operands.
+static bool isVerificationDataUse(OpOperand &use) {
+  return use.getOperandNumber() != 0 &&
+         isa<AssertOp, AssumeOp, CoverOp>(use.getOwner());
+}
+
 // If a wire, reg, or output port is driven by a single connect from a constant
 // or a module port, make its readers read that value directly.  Wires and regs
 // are then removed.  Output ports are kept, since they are part of the
@@ -2391,7 +2398,13 @@ static LogicalResult canonicalizeSingleSetConnect(MatchingConnectOp op,
            : !isa<BlockArgument>(replacement) || replacement == dest)
     return failure();
 
-  // Ok, we know we are doing the transformation.
+  // Keep verification reads on the output port, but still propagate
+  // constants so that verification statements can fold.
+  auto shouldForward = [&](OpOperand &use) {
+    return use.getOwner() != op && (cnst || !isVerificationDataUse(use));
+  };
+  if (!connectedDecl && llvm::none_of(dest.getUses(), shouldForward))
+    return failure();
 
   // This will be replaced with the constant source.  First, make sure the
   // constant dominates all users.
@@ -2401,9 +2414,7 @@ static LogicalResult canonicalizeSingleSetConnect(MatchingConnectOp op,
   // An output port cannot be removed.  Replace its readers, but keep the
   // connect that drives it.
   if (!connectedDecl) {
-    rewriter.replaceUsesWithIf(dest, replacement, [&](OpOperand &use) {
-      return use.getOwner() != op;
-    });
+    rewriter.replaceUsesWithIf(dest, replacement, shouldForward);
     return success();
   }
 
@@ -2443,6 +2454,65 @@ static LogicalResult canonicalizeWireDrivingPort(MatchingConnectOp op,
   return success();
 }
 
+// Prefer the output port for verification reads and its driver for other
+// reads. For a port used by verification, forwarding the other readers can
+// avoid a temporary wire during lowering.
+static LogicalResult
+canonicalizeVerificationPortReads(MatchingConnectOp op,
+                                  PatternRewriter &rewriter) {
+  auto value = op.getSrc();
+  if (!isa<BlockArgument>(op.getDest()) || isa<BlockArgument>(value))
+    return failure();
+  auto type = type_dyn_cast<FIRRTLBaseType>(value.getType());
+  if (!type || !type.isPassive() || type.containsAnalog() ||
+      isa<ConstantOp, InvalidValueOp>(value.getDefiningOp()))
+    return failure();
+
+  auto getOutput = [&](MatchingConnectOp connect) -> BlockArgument {
+    auto port = dyn_cast<BlockArgument>(connect.getDest());
+    if (!port || port.getType() != value.getType())
+      return {};
+    auto module = dyn_cast<FModuleOp>(port.getOwner()->getParentOp());
+    if (!module ||
+        module.getPortDirection(port.getArgNumber()) != Direction::Out ||
+        hasDontTouch(port) || getSingleConnectUserOf(port) != connect)
+      return {};
+    return port;
+  };
+
+  auto port = getOutput(op);
+  if (!port)
+    return failure();
+
+  // Do not guess which port to read if there are multiple eligible outputs.
+  auto drivesAnotherOutput = [&](Operation *user) {
+    auto connect = dyn_cast<MatchingConnectOp>(user);
+    return connect && connect != op && connect.getSrc() == value &&
+           getOutput(connect);
+  };
+  bool movedVerificationReads = false;
+  if (llvm::any_of(value.getUses(), isVerificationDataUse) &&
+      llvm::none_of(value.getUsers(), drivesAnotherOutput))
+    movedVerificationReads =
+        rewriter.replaceUsesWithIf(value, port, isVerificationDataUse);
+
+  if (!movedVerificationReads &&
+      llvm::none_of(port.getUses(), isVerificationDataUse))
+    return failure();
+
+  // Unlike module ports, the driver need not dominate every port reader.
+  auto *def = value.getDefiningOp();
+  bool forwardedOtherReads =
+      rewriter.replaceUsesWithIf(port, value, [&](OpOperand &use) {
+        auto *user = use.getOwner();
+        if (user == op || isa<AssertOp, AssumeOp, CoverOp>(user))
+          return false;
+        auto *ancestor = def->getBlock()->findAncestorOpInBlock(*user);
+        return ancestor && def->isBeforeInBlock(ancestor);
+      });
+  return success(movedVerificationReads || forwardedOtherReads);
+}
+
 void ConnectOp::getCanonicalizationPatterns(RewritePatternSet &results,
                                             MLIRContext *context) {
   results.insert<patterns::ConnectExtension, patterns::ConnectSameType>(
@@ -2462,7 +2532,8 @@ LogicalResult MatchingConnectOp::canonicalize(MatchingConnectOp op,
   // If a wire only drives an output port, replace the wire with the port.
   if (succeeded(canonicalizeWireDrivingPort(op, rewriter)))
     return success();
-  return failure();
+
+  return canonicalizeVerificationPortReads(op, rewriter);
 }
 
 //===----------------------------------------------------------------------===//
