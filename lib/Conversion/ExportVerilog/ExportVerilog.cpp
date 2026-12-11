@@ -255,7 +255,7 @@ static StringRef getInputPortVerilogName(Operation *module, size_t portArgNum) {
 bool ExportVerilog::isVerilogExpression(Operation *op) {
   // These are SV dialect expressions.
   if (isa<ReadInOutOp, AggregateConstantOp, ArrayIndexInOutOp,
-          IndexedPartSelectInOutOp, StructFieldInOutOp, IndexedPartSelectOp,
+          IndexedPartSelectInOutOp, StructFieldOp, IndexedPartSelectOp,
           ParamValueOp, XMROp, XMRRefOp, SampledOp, EnumConstantOp, SFormatFOp,
           SystemFunctionOp, STimeOp, TimeOp, UnpackedArrayCreateOp,
           UnpackedOpenArrayCastOp, ConcatStrOp>(op))
@@ -2462,7 +2462,7 @@ private:
   SubExprInfo visitSV(ArrayIndexInOutOp op);
   SubExprInfo visitSV(IndexedPartSelectInOutOp op);
   SubExprInfo visitSV(IndexedPartSelectOp op);
-  SubExprInfo visitSV(StructFieldInOutOp op);
+  SubExprInfo visitSV(StructFieldOp op);
 
   // Sampled value functions
   SubExprInfo visitSV(SampledOp op);
@@ -3374,7 +3374,7 @@ SubExprInfo ExprEmitter::visitSV(IndexedPartSelectOp op) {
   return info;
 }
 
-SubExprInfo ExprEmitter::visitSV(StructFieldInOutOp op) {
+SubExprInfo ExprEmitter::visitSV(StructFieldOp op) {
   if (hasSVAttributes(op))
     emitError(op, "SV attributes emission is unimplemented for the op");
 
@@ -6254,7 +6254,7 @@ isExpressionEmittedInlineIntoProceduralDeclaration(Operation *op,
       if (isa<sv::WireOp>(defOp))
         continue;
 
-      // Reject struct_field_inout/array_index_inout for now because it's
+      // Reject struct_field/array_index_inout for now because it's
       // necessary to consider aliasing inout operations.
       if (!isa<RegOp, LogicOp, sv::VarOp>(defOp))
         return false;

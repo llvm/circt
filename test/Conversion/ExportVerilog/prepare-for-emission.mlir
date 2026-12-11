@@ -249,12 +249,12 @@ module attributes {circt.loweringOptions = "maximumNumberOfTermsPerExpression=2"
 
 // CHECK:   hw.module @packed_struct_assignment(in %[[VAL_0:.*]] : i32, out out : !hw.struct<a: i32>, out out2 : !hw.struct<a: i32>, out out3 : !hw.struct<a: i32>) {
 // CHECK:           %[[VAL_1:.*]] = sv.wire
-// CHECK-NEXT:      %[[VAL_2:.*]] = sv.struct_field_inout %[[VAL_1]]["a"]
+// CHECK-NEXT:      %[[VAL_2:.*]] = sv.struct_field %[[VAL_1]]["a"]
 // CHECK-NEXT:      sv.assign %[[VAL_2]], %[[VAL_0]]
 // CHECK-NEXT:      %[[VAL_3:.*]] = sv.read_inout %[[VAL_1]]
 // CHECK-NEXT:      %[[VAL_4:.*]] = sv.read_inout %[[VAL_1]]
 // CHECK:           %[[VAL_5:.*]] = sv.wire
-// CHECK-NEXT:      %[[VAL_6:.*]] = sv.struct_field_inout %[[VAL_5]]["a"]
+// CHECK-NEXT:      %[[VAL_6:.*]] = sv.struct_field %[[VAL_5]]["a"]
 // CHECK-NEXT:      sv.assign %[[VAL_6]], %c1_i32
 // CHECK-NEXT:      %[[VAL_7:.*]] = sv.read_inout %[[VAL_5]]
 // CHECK-NEXT:      hw.output %[[VAL_4]], %[[VAL_3]], %[[VAL_7]]

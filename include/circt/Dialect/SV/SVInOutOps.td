@@ -259,7 +259,7 @@ def SVHandleStructType
               "sv::getHandleElementType($_self))">,
         "an SV handle type with struct field">;
 
-def StructFieldInOutOp : SVOp<"struct_field_inout",
+def StructFieldOp : SVOp<"struct_field",
                               [Pure, InferTypeOpInterface]> {
   let summary = "Create an subfield inout memory to produce an inout element.";
   let description = "See SV Spec 7.2.";

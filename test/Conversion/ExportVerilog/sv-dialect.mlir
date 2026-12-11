@@ -604,7 +604,7 @@ hw.module @regWithInit(in %arg : i32) {
 hw.module @struct_field_inout1(in %a : !sv.net<!hw.struct<b: i1>>) {
   // CHECK: assign a.b = 1'h1;
   %true = hw.constant true
-  %0 = sv.struct_field_inout %a["b"] : !sv.net<!hw.struct<b: i1>>
+  %0 = sv.struct_field %a["b"] : !sv.net<!hw.struct<b: i1>>
   sv.assign %0, %true : !sv.net<i1>, i1
 }
 
@@ -614,8 +614,8 @@ hw.module @struct_field_inout1(in %a : !sv.net<!hw.struct<b: i1>>) {
 hw.module @struct_field_inout2(in %a: !sv.net<!hw.struct<b: !hw.struct<c: i1>>>) {
   // CHECK: assign a.b.c = 1'h1;
   %true = hw.constant true
-  %0 = sv.struct_field_inout %a["b"] : !sv.net<!hw.struct<b: !hw.struct<c: i1>>>
-  %1 = sv.struct_field_inout %0["c"] : !sv.net<!hw.struct<c: i1>>
+  %0 = sv.struct_field %a["b"] : !sv.net<!hw.struct<b: !hw.struct<c: i1>>>
+  %1 = sv.struct_field %0["c"] : !sv.net<!hw.struct<c: i1>>
   sv.assign %1, %true : !sv.net<i1>, i1
 }
 

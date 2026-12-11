@@ -416,7 +416,7 @@ struct SharedEmitterState {
 /// expression for correctness.
 static inline bool isExpressionAlwaysInline(Operation *op) {
   // We need to emit array indexes inline per verilog "lvalue" semantics.
-  if (isa<sv::ArrayIndexInOutOp>(op) || isa<sv::StructFieldInOutOp>(op) ||
+  if (isa<sv::ArrayIndexInOutOp>(op) || isa<sv::StructFieldOp>(op) ||
       isa<sv::IndexedPartSelectInOutOp>(op) || isa<sv::ReadInOutOp>(op))
     return true;
 

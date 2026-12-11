@@ -160,7 +160,7 @@ hw.module @ReadInoutAggregate(in %clock: i1) {
     %c0_i16 = hw.constant 0 : i16
     %false = hw.constant false
     %0 = sv.array_index_inout %register[%false] : !sv.var<!hw.array<1xstruct<a: i32>>>, i1
-    %1 = sv.struct_field_inout %0["a"] : !sv.var<!hw.struct<a: i32>>
+    %1 = sv.struct_field %0["a"] : !sv.var<!hw.struct<a: i32>>
     %2 = sv.read_inout %1 : !sv.var<i32>
     %3 = comb.extract %2 from 0 : (i32) -> i16
     %4 = comb.concat %c0_i16, %3 : i16, i16
@@ -232,7 +232,7 @@ hw.module @AggregateInline(in %clock: i1) {
     // CHECK: register.a <= {16'h0, [[GEN]]};
     sv.passign %1, %4 : !sv.var<i32>, i32
   }
-  %1 = sv.struct_field_inout %register["a"] : !sv.var<!hw.struct<a: i32>>
+  %1 = sv.struct_field %register["a"] : !sv.var<!hw.struct<a: i32>>
   %2 = sv.read_inout %1 : !sv.var<i32>
   %3 = comb.extract %2 from 0 : (i32) -> i16
   // DISALLOW: assign [[GEN]] = register.a[15:0]

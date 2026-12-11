@@ -815,8 +815,7 @@ void FirRegLowering::initializeRegisterElements(Location loc,
   } else if (auto structType = hw::type_dyn_cast<hw::StructType>(type)) {
     for (auto e : structType.getElements())
       initializeRegisterElements(
-          loc, builder,
-          sv::StructFieldInOutOp::create(builder, loc, reg, e.name),
+          loc, builder, sv::StructFieldOp::create(builder, loc, reg, e.name),
           randomSource, pos);
   } else {
     assert(false && "unsupported type");
