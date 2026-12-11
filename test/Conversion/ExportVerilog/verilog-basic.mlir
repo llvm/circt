@@ -688,7 +688,7 @@ hw.module @VerbatimModule(in %signed: i1 {hw.exportPort = #hw<innerSym@symA>}, o
   %shortint = sv.interface.instance sym @symE : !sv.interface<@Interface>
   // CHECK: wire      [3:0] parameter_0;
   // CHECK: var logic [3:0] localparam_0;
-  // CHECK: Interface shortint();
+  // CHECK: Interface shortint_0();
   hw.output %signed : i1
 }
 sv.verbatim "VERB: module symA `{{0}}`" {symbols = [#hw.innerNameRef<@VerbatimModule::@symA>]}
