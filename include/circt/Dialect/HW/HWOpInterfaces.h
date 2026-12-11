@@ -30,25 +30,21 @@ void populateHWModuleLikeTypeConversionPattern(StringRef moduleLikeOpName,
                                                RewritePatternSet &patterns,
                                                TypeConverter &converter);
 
-/// A name for the result of an operation, inferred from the operation and the
-/// names of its operands by the StructuralNameOpInterface.
-struct StructuralName {
-  /// The operation alone, for example "and"; used when `name` is too long.
-  StringRef mnemonic;
-  /// The name, for example "and2_a_b".
-  std::string name;
-};
+/// Print the name of an operand of a StructuralNameOpInterface operation to a
+/// stream, or fail if the operand has no name.
+using OperandNamePrinter = function_ref<LogicalResult(Value, raw_ostream &)>;
 
-/// Name an operation "<mnemonic>_<operand>_<operand>..." after the names of
-/// one to three operands, which `getOperandName` returns, or
-/// "<mnemonic><count>_<operand>..." if the operation is `variadic`. The
-/// operands are named in the order the operation has them. Return
-/// `std::nullopt` if there are no or more than three operands, or if an
-/// operand has no name.
-std::optional<StructuralName>
-inferStructuralNameFromOperands(StringRef mnemonic, ValueRange operands,
-                                function_ref<StringRef(Value)> getOperandName,
-                                bool variadic = false);
+/// Print the name "<mnemonic>_<operand>_<operand>..." of an operation with one
+/// to three operands to `os`, the operands named by `printOperandName` in the
+/// order the operation has them, or "<mnemonic><count>_<operand>..." if the
+/// operation is `variadic`. Return the mnemonic, or an empty string if there
+/// are no or more than three operands or an operand has no name; `os` may then
+/// hold part of a name.
+StringRef inferStructuralNameFromOperands(StringRef mnemonic,
+                                          ValueRange operands,
+                                          OperandNamePrinter printOperandName,
+                                          raw_ostream &os,
+                                          bool variadic = false);
 
 class InnerSymbolOpInterface;
 /// Verification hook for verifying InnerSymbol-defining operations.

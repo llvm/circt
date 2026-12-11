@@ -2825,15 +2825,15 @@ LogicalResult UnionExtractOp::canonicalize(UnionExtractOp extractOp,
 
 /// Name an array element "at_<array>_<index>" after the array and the index,
 /// operation first like every other structural name.
-std::optional<StructuralName>
-ArrayGetOp::inferStructuralName(function_ref<StringRef(Value)> getOperandName) {
-  auto array = getOperandName(getInput());
-  if (array.empty())
-    return std::nullopt;
-  auto index = getOperandName(getIndex());
-  if (index.empty())
-    return std::nullopt;
-  return StructuralName{"at", ("at_" + array + "_" + index).str()};
+StringRef ArrayGetOp::inferStructuralName(OperandNamePrinter printOperandName,
+                                          raw_ostream &os) {
+  os << "at_";
+  if (failed(printOperandName(getInput(), os)))
+    return {};
+  os << '_';
+  if (failed(printOperandName(getIndex(), os)))
+    return {};
+  return "at";
 }
 
 // An array_get of an array_create with a constant index can just be the
