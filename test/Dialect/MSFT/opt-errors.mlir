@@ -1,4 +1,4 @@
-// RUN: circt-opt %s -verify-diagnostics -split-input-file
+// RUN: circt-opt %s -hw-verify-irn -verify-diagnostics -split-input-file
 
 hw.module.extern @Foo()
 
@@ -27,6 +27,34 @@ msft.instance.hierarchy @reg {
 
 // expected-error @+1 {{'msft.pd.location' op must have either a global ref symbol of belong to a dynamic instance op}}
 msft.pd.location FF x: 0 y: 0 n: 0
+
+// -----
+
+hw.module @DynInstTop() {}
+
+msft.instance.hierarchy @DynInstTop {
+  // expected-error @+1 {{inner symbol reference #hw.innerNameRef<@DynInstTop::@missing> could not be found}}
+  msft.instance.dynamic @DynInstTop::@missing {
+    msft.pd.location FF x: 0 y: 0 n: 0
+  }
+}
+
+// -----
+
+hw.module @DynInstLeaf() {}
+
+hw.module @DynInstParent() {
+  hw.instance "leaf" sym @leaf @DynInstLeaf() -> ()
+}
+
+msft.instance.hierarchy @DynInstParent {
+  msft.instance.dynamic @DynInstParent::@leaf {
+    // expected-error @+1 {{inner symbol reference #hw.innerNameRef<@Missing::@reg> could not be found}}
+    msft.instance.dynamic @Missing::@reg {
+      msft.pd.location FF x: 0 y: 0 n: 0
+    }
+  }
+}
 
 // -----
 
