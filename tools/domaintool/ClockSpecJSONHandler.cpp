@@ -72,12 +72,47 @@ struct SynchronousData {
   std::optional<StringAttr> comment;
 };
 
-/// Return the value of the string field `fieldName` of a domain object.
-///
-/// Emit an error and return null if the field is missing or not a known string.
-static StringAttr getStringField(om::evaluator::ObjectValue *domain,
-                                 StringRef fieldName) {
-  auto cls = domain->getClassOp();
+namespace {
+
+/// The fields of a ClockDomain object.
+class ClockDomain {
+public:
+  StringAttr name;
+  StringAttr sourceName;
+  StringAttr relationship;
+
+  /// Read `object`.  Fail after emitting errors if it is unknown, does not
+  /// match the schema, or has unknown or invalid fields.
+  static FailureOr<ClockDomain> get(om::evaluator::ObjectValue *object);
+
+private:
+  /// Return null after emitting an error if the field is missing or not a
+  /// known string.
+  static StringAttr getString(om::evaluator::ObjectValue *object,
+                              StringRef fieldName);
+};
+
+} // namespace
+
+FailureOr<ClockDomain> ClockDomain::get(om::evaluator::ObjectValue *object) {
+  auto cls = object->getClassOp();
+  // An unknown domain, e.g., an anonymous one, has no field values.
+  if (object->isUnknown())
+    return emitError(object->getLoc())
+           << "domain of class '" << cls.getSymName() << "' is unknown";
+
+  ClockDomain result;
+  result.name = getString(object, "name_out");
+  result.sourceName = getString(object, "source_out");
+  result.relationship = getString(object, "relationship_out");
+  if (!result.name || !result.sourceName || !result.relationship)
+    return failure();
+  return result;
+}
+
+StringAttr ClockDomain::getString(om::evaluator::ObjectValue *object,
+                                  StringRef fieldName) {
+  auto cls = object->getClassOp();
   auto *context = cls.getContext();
   auto fieldNameAttr = StringAttr::get(context, fieldName);
   auto stringType = om::StringType::get(context);
@@ -98,12 +133,12 @@ static StringAttr getStringField(om::evaluator::ObjectValue *domain,
 
   // Extract string value, checking for unknown.
   auto *value = dyn_cast_if_present<om::evaluator::AttributeValue>(
-      domain->getFields().lookup(fieldNameAttr).get());
+      object->getFields().lookup(fieldNameAttr).get());
   StringAttr result;
   if (value && !value->isUnknown())
     result = dyn_cast_if_present<StringAttr>(value->getAttr());
   if (!result)
-    emitError(domain->getLoc())
+    emitError(object->getLoc())
         << "domain of class '" << cls.getSymName()
         << "' has no known string value for field '" << fieldName << "'";
   return result;
@@ -149,18 +184,11 @@ public:
     // errors before finally exiting.
     bool failed = false;
     for (auto &[objectValue, associations] : objectMap) {
-      // An unknown domain, e.g., an anonymous one, has no field values.
-      if (objectValue->isUnknown())
-        return emitError(objectValue->getLoc())
-               << "domain of class '" << objectValue->getClassOp().getSymName()
-               << "' is unknown";
-
       // Grab the expected fields and exit on schema mismatch.
-      auto name = getStringField(objectValue, "name_out");
-      auto source = getStringField(objectValue, "source_out");
-      auto relationship = getStringField(objectValue, "relationship_out");
-      if (!name || !source || !relationship)
+      auto domain = ClockDomain::get(objectValue);
+      if (mlir::failed(domain))
         return failure();
+      auto name = domain->name;
 
       // Insert this domain into its own equivalence class.  Then, if this
       // domain specifies a "source" relationship (either synchronous or
@@ -169,14 +197,14 @@ public:
 
       // Track the relationship kind for this domain.
       RelationshipKind kind = RelationshipKind::Inferred;
-      if (relationship.getValue() == "synchronous")
+      if (domain->relationship.getValue() == "synchronous")
         kind = RelationshipKind::Synchronous;
-      else if (relationship.getValue() == "rational")
+      else if (domain->relationship.getValue() == "rational")
         kind = RelationshipKind::Rational;
 
       // If this domain specifies a source, merge it into that source's
       // equivalence class and record the relationship.
-      if (!source.getValue().empty()) {
+      if (auto source = domain->sourceName; !source.getValue().empty()) {
         syncEquivalenceClasses.insert(source);
         syncEquivalenceClasses.unionSets(source, name);
         domainRelationships[name] = {source, kind};
