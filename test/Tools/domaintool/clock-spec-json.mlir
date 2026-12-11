@@ -6,14 +6,14 @@
 om.class @ClockDomain(
   %basepath: !om.frozenbasepath,
   %name_in: !om.string,
-  %source_in: !om.string,
+  %source_in: !om.option<!om.any>,
   %relationship_in: !om.string
 )  -> (
   name_out: !om.string,
-  source_out: !om.string,
+  source_out: !om.option<!om.any>,
   relationship_out: !om.string
 ) {
-  om.class.fields %name_in, %source_in, %relationship_in : !om.string, !om.string, !om.string
+  om.class.fields %name_in, %source_in, %relationship_in : !om.string, !om.option<!om.any>, !om.string
 }
 
 om.class @ClockDomain_out(
@@ -37,16 +37,17 @@ om.class @Foo_Class(
   %nameA = om.constant "A" : !om.string
   %nameB = om.constant "B" : !om.string
   %synchronous = om.constant "synchronous" : !om.string
-  %A = om.object @ClockDomain(%basepath, %nameA, %nameA, %synchronous) : (
+  %none = om.option_create : !om.option<!om.any>
+  %A = om.object @ClockDomain(%basepath, %nameA, %none, %synchronous) : (
     !om.frozenbasepath,
     !om.string,
-    !om.string,
+    !om.option<!om.any>,
     !om.string
   ) -> !om.class.type<@ClockDomain>
-  %B = om.object @ClockDomain(%basepath, %nameB, %nameB, %synchronous) : (
+  %B = om.object @ClockDomain(%basepath, %nameB, %none, %synchronous) : (
     !om.frozenbasepath,
     !om.string,
-    !om.string,
+    !om.option<!om.any>,
     !om.string
   ) -> !om.class.type<@ClockDomain>
   %base_address = om.unknown : !om.integer
@@ -79,16 +80,19 @@ om.class @Rational_Class(
   %nameB = om.constant "B" : !om.string
   %synchronous = om.constant "synchronous" : !om.string
   %rational = om.constant "rational" : !om.string
-  %A = om.object @ClockDomain(%basepath, %nameA, %nameA, %synchronous) : (
+  %none = om.option_create : !om.option<!om.any>
+  %A = om.object @ClockDomain(%basepath, %nameA, %none, %synchronous) : (
     !om.frozenbasepath,
     !om.string,
-    !om.string,
+    !om.option<!om.any>,
     !om.string
   ) -> !om.class.type<@ClockDomain>
-  %B = om.object @ClockDomain(%basepath, %nameB, %nameA, %rational) : (
+  %ref = om.any_cast %A : (!om.class.type<@ClockDomain>) -> !om.any
+  %source = om.option_create %ref : !om.option<!om.any>
+  %B = om.object @ClockDomain(%basepath, %nameB, %source, %rational) : (
     !om.frozenbasepath,
     !om.string,
-    !om.string,
+    !om.option<!om.any>,
     !om.string
   ) -> !om.class.type<@ClockDomain>
   %0 = om.object @ClockDomain_out(%basepath, %A, %3) : (

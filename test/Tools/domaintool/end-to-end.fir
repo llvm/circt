@@ -5,13 +5,14 @@
 ; RUN: om-linker --disable-elaboration %t/design.mlir %t/wrapper.mlir -o %t/linked.mlir
 ; RUN: domaintool %t/linked.mlir --module Wrapper | FileCheck %s
 ; RUN: not domaintool %t/linked.mlir --module BadWrapper 2>&1 | FileCheck %s --check-prefix=ERROR
+; RUN: not domaintool %t/linked.mlir --module BadSourceWrapper 2>&1 | FileCheck %s --check-prefix=BAD-SOURCE
 
 ;--- design.fir
 FIRRTL version 7.0.0
 circuit Foo:
   domain ClockDomain:
     name: String
-    source: String
+    source: Option<AnyRef>
     relationship: String
 
   public module Foo:
@@ -21,9 +22,11 @@ circuit Foo:
     input b: UInt<1> domains [B]
 
     wire w: Domain of ClockDomain
-    propassert prop_eq(w.source, A.name), "B must refer to A"
-    propassert prop_eq(w.relationship, String("synchronous")), "B must be synchronous with A"
-    domain_define w = B
+    wire ref: AnyRef
+    propassign ref, w
+    propassert prop_eq(option_get_or_else(B.source, B), ref), "B must refer to A"
+    propassert prop_eq(B.relationship, String("synchronous")), "B must be synchronous with A"
+    domain_define w = A
 
 ; CHECK:      {
 ; CHECK-NEXT:   "clocks": [
@@ -65,6 +68,7 @@ circuit Foo:
 ; CHECK-NOT: {{.}}
 
 ; ERROR: error: OM property assertion failed: B must be synchronous with A
+; BAD-SOURCE: error: OM property assertion failed: B must refer to A
 
 ;--- wrapper.fir
 FIRRTL version 7.0.0
@@ -72,10 +76,10 @@ circuit Wrapper:
   ; These declarations match the classes generated from design.fir.
   extclass ClockDomain:
     input name_in: String
-    input source_in: String
+    input source_in: Option<AnyRef>
     input relationship_in: String
     output name_out: String
-    output source_out: String
+    output source_out: Option<AnyRef>
     output relationship_out: String
 
   extclass ClockDomain_out:
@@ -92,17 +96,18 @@ circuit Wrapper:
 
   class ConfigureFoo:
     input relationship: String
+    input alternate_source: Option<AnyRef>
     output A_out: Inst<ClockDomain_out>
     output B_out: Inst<ClockDomain_out>
 
     object a of ClockDomain
     propassign a.name_in, String("A")
-    propassign a.source_in, String("A")
+    propassign a.source_in, Option<AnyRef>()
     propassign a.relationship_in, String("synchronous")
 
     object b of ClockDomain
     propassign b.name_in, String("B")
-    propassign b.source_in, String("A")
+    propassign b.source_in, Option<AnyRef>(option_get_or_else(alternate_source, a))
     propassign b.relationship_in, relationship
 
     object foo of Foo_Class
@@ -116,6 +121,7 @@ circuit Wrapper:
     output B_out: Inst<ClockDomain_out>
     object config of ConfigureFoo
     propassign config.relationship, String("synchronous")
+    propassign config.alternate_source, Option<AnyRef>()
     propassign A_out, config.A_out
     propassign B_out, config.B_out
 
@@ -124,5 +130,20 @@ circuit Wrapper:
     output B_out: Inst<ClockDomain_out>
     object config of ConfigureFoo
     propassign config.relationship, String("rational")
+    propassign config.alternate_source, Option<AnyRef>()
+    propassign A_out, config.A_out
+    propassign B_out, config.B_out
+
+  ; Give B a source with the same fields as A but a different identity.
+  public module BadSourceWrapper:
+    output A_out: Inst<ClockDomain_out>
+    output B_out: Inst<ClockDomain_out>
+    object duplicate of ClockDomain
+    propassign duplicate.name_in, String("A")
+    propassign duplicate.source_in, Option<AnyRef>()
+    propassign duplicate.relationship_in, String("synchronous")
+    object config of ConfigureFoo
+    propassign config.relationship, String("synchronous")
+    propassign config.alternate_source, Option<AnyRef>(duplicate)
     propassign A_out, config.A_out
     propassign B_out, config.B_out

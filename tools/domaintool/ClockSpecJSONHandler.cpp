@@ -78,6 +78,8 @@ namespace {
 class ClockDomain {
 public:
   StringAttr name;
+  /// The source domain and its name, or null if this domain has no source.
+  om::evaluator::ObjectValue *source = nullptr;
   StringAttr sourceName;
   StringAttr relationship;
 
@@ -86,8 +88,8 @@ public:
   static FailureOr<ClockDomain> get(om::evaluator::ObjectValue *object);
 
 private:
-  /// Return null after emitting an error if the field is missing or not a
-  /// known string.
+  static LogicalResult verifySchema(om::ClassLike cls);
+  /// Requires a known object whose schema has been verified.
   static StringAttr getString(om::evaluator::ObjectValue *object,
                               StringRef fieldName);
 };
@@ -100,25 +102,59 @@ FailureOr<ClockDomain> ClockDomain::get(om::evaluator::ObjectValue *object) {
   if (object->isUnknown())
     return emitError(object->getLoc())
            << "domain of class '" << cls.getSymName() << "' is unknown";
+  if (failed(verifySchema(cls)))
+    return failure();
 
   ClockDomain result;
   result.name = getString(object, "name_out");
-  result.sourceName = getString(object, "source_out");
+  bool failed = !result.name;
+
+  auto *option =
+      cast<om::evaluator::OptionValue>(object->getField("source_out")->get());
+  if (option->isUnknown()) {
+    emitError(object->getLoc())
+        << "domain of class '" << cls.getSymName()
+        << "' has no known option value for field 'source_out'";
+    failed = true;
+  } else if (option->hasValue()) {
+    // The source has the same class, so its schema is already verified.
+    auto *source =
+        dyn_cast<om::evaluator::ObjectValue>(option->getValue().get());
+    if (!source || source->isUnknown() || source->getClassOp() != cls) {
+      emitError(object->getLoc())
+          << "field 'source_out' must reference a known '" << cls.getSymName()
+          << "' object";
+      failed = true;
+    } else {
+      result.source = source;
+      result.sourceName = getString(source, "name_out");
+      failed |= !result.sourceName;
+    }
+  }
+
   result.relationship = getString(object, "relationship_out");
-  if (!result.name || !result.sourceName || !result.relationship)
+  failed |= !result.relationship;
+
+  if (failed)
     return failure();
   return result;
 }
 
-StringAttr ClockDomain::getString(om::evaluator::ObjectValue *object,
-                                  StringRef fieldName) {
-  auto cls = object->getClassOp();
+/// Check that `cls` has the fields read by this handler.  Emit an error for
+/// each mismatched field.
+LogicalResult ClockDomain::verifySchema(om::ClassLike cls) {
   auto *context = cls.getContext();
-  auto fieldNameAttr = StringAttr::get(context, fieldName);
   auto stringType = om::StringType::get(context);
-
-  auto fieldType = cls.getFieldType(fieldNameAttr);
-  if (!fieldType || *fieldType != stringType) {
+  std::pair<StringRef, Type> schema[] = {
+      {"name_out", stringType},
+      {"source_out", om::OptionType::get(om::AnyType::get(context))},
+      {"relationship_out", stringType}};
+  bool failed = false;
+  for (auto [fieldName, type] : schema) {
+    auto fieldType = cls.getFieldType(StringAttr::get(context, fieldName));
+    if (fieldType && *fieldType == type)
+      continue;
+    failed = true;
     auto diag = emitError(cls.getLoc())
                 << "domain class '" << cls.getSymName()
                 << "' does not match the schema expected by the Clock Spec "
@@ -127,21 +163,23 @@ StringAttr ClockDomain::getString(om::evaluator::ObjectValue *object,
       diag << "missing field '" << fieldName << "'";
     else
       diag << "field '" << fieldName << "' has type " << *fieldType
-           << ", expected " << stringType;
-    return {};
+           << ", expected " << type;
   }
+  return failure(failed);
+}
 
-  // Extract string value, checking for unknown.
-  auto *value = dyn_cast_if_present<om::evaluator::AttributeValue>(
-      object->getFields().lookup(fieldNameAttr).get());
-  StringAttr result;
-  if (value && !value->isUnknown())
-    result = dyn_cast_if_present<StringAttr>(value->getAttr());
-  if (!result)
-    emitError(object->getLoc())
-        << "domain of class '" << cls.getSymName()
-        << "' has no known string value for field '" << fieldName << "'";
-  return result;
+/// Return the value of string field `fieldName`.  Return null after emitting an
+/// error if it is unknown.
+StringAttr ClockDomain::getString(om::evaluator::ObjectValue *object,
+                                  StringRef fieldName) {
+  auto *value =
+      cast<om::evaluator::AttributeValue>(object->getField(fieldName)->get());
+  if (!value->isUnknown())
+    return value->getAs<StringAttr>();
+  emitError(object->getLoc())
+      << "domain of class '" << object->getClassOp().getSymName()
+      << "' has no known string value for field '" << fieldName << "'";
+  return {};
 }
 
 /// Return the name of the target that an association refers to.
@@ -180,6 +218,21 @@ public:
   }
 
   LogicalResult handle(const ObjectMap &objectMap) override {
+    // Clock Spec JSON identifies domains by name, so each name must belong to
+    // one object, including names of sources that are not output domains.
+    DenseMap<StringAttr, om::evaluator::ObjectValue *> domainsByName;
+    auto recordName = [&](om::evaluator::ObjectValue *object,
+                          StringAttr name) -> LogicalResult {
+      auto [it, inserted] = domainsByName.try_emplace(name, object);
+      if (inserted || it->second == object)
+        return success();
+      return emitError(object->getLoc())
+             << "multiple domains of class '"
+             << object->getClassOp().getSymName() << "' are named '"
+             << name.getValue()
+             << "', but Clock Spec JSON requires unique names";
+    };
+
     // For a variety of reasons, this could fail.  Track failure, reporting all
     // errors before finally exiting.
     bool failed = false;
@@ -189,6 +242,11 @@ public:
       if (mlir::failed(domain))
         return failure();
       auto name = domain->name;
+
+      if (mlir::failed(recordName(objectValue, name)) ||
+          (domain->source &&
+           mlir::failed(recordName(domain->source, domain->sourceName))))
+        return failure();
 
       // Insert this domain into its own equivalence class.  Then, if this
       // domain specifies a "source" relationship (either synchronous or
@@ -204,7 +262,7 @@ public:
 
       // If this domain specifies a source, merge it into that source's
       // equivalence class and record the relationship.
-      if (auto source = domain->sourceName; !source.getValue().empty()) {
+      if (auto source = domain->sourceName) {
         syncEquivalenceClasses.insert(source);
         syncEquivalenceClasses.unionSets(source, name);
         domainRelationships[name] = {source, kind};
@@ -358,8 +416,7 @@ private:
   MapVector<StringAttr, SynchronousData> syncPorts;
 
   /// Map from a domain name to its recorded source relationship (source name +
-  /// kind).  Populated during handle() when a domain declares a non-empty
-  /// source.
+  /// kind).  Populated during handle() when a domain declares a source.
   DenseMap<StringAttr, Relationship> domainRelationships;
 
   // Equivalence classes tracking all domains that are related to each other
