@@ -130,6 +130,9 @@ public:
           .Case<InstanceOp>([&](auto inst) { handleInstanceOp(inst); })
           .Case<InstanceChoiceOp>(
               [&](auto inst) { handleInstanceChoiceOp(inst); })
+          // FIXME: Detect property cycles through objects.
+          // https://github.com/llvm/circt/issues/11813
+          .Case<ObjectCreateOp>([](ObjectCreateOp) {})
           .Case<SubindexOp>([&](SubindexOp sub) {
             recordValueRefersToFieldRef(
                 sub.getInput(),
