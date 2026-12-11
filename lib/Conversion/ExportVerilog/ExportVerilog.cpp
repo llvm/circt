@@ -1389,16 +1389,68 @@ void EmitterBase::emitComment(StringAttr comment) {
   }
 }
 
+// NOLINTBEGIN(misc-no-recursion)
+static StringAttr inferStructuralName(Value expr,
+                                      const LoweringOptions *options);
+
+/// Print the name of an already-named operand without leading underscores, or
+/// the unsigned decimal value of a constant operand. Fail if the operand has no
+/// name. The operand's own operands are not looked at, so a name derived from
+/// operand names looks one level deep.
+static LogicalResult printOperandName(Value operand, raw_ostream &os) {
+  if (auto cst = operand.getDefiningOp<hw::ConstantOp>()) {
+    cst.getValue().print(os, /*isSigned=*/false);
+    return success();
+  }
+  StringRef name;
+  if (auto attr = inferStructuralName(operand, /*options=*/nullptr))
+    name = attr.strref().ltrim('_');
+  if (name.empty())
+    return failure();
+  os << name;
+  return success();
+}
+
+/// Name an expression after its operation and the names of its operands, or
+/// return an empty attribute if its operation does not name it. A name longer
+/// than the `maximumStructuralNameLength` lowering option is the name of the
+/// operation alone, "_<mnemonic>".
+static StringAttr nameFromOperation(Operation *op,
+                                    const LoweringOptions &options) {
+  auto namable = dyn_cast<hw::StructuralNameOpInterface>(op);
+  if (!namable)
+    return {};
+  SmallString<32> name("_");
+  llvm::raw_svector_ostream os(name);
+  StringRef mnemonic = namable.inferStructuralName(printOperandName, os);
+  if (mnemonic.empty())
+    return {};
+  if (name.size() > options.maximumStructuralNameLength) {
+    name.resize(1);
+    name += mnemonic;
+  }
+  return StringAttr::get(op->getContext(), name);
+}
+
 /// Given an expression that is spilled into a temporary wire, try to synthesize
 /// a better name than "_T_42" based on the structure of the expression.
-// NOLINTBEGIN(misc-no-recursion)
-StringAttr ExportVerilog::inferStructuralNameForTemporary(Value expr) {
+StringAttr
+ExportVerilog::inferStructuralNameForTemporary(Value expr,
+                                               const LoweringOptions &options) {
+  return inferStructuralName(expr, &options);
+}
+
+/// Infer a name for `expr` from its structure. When `options` is given, an
+/// expression without a name of its own is named after its operation and the
+/// names of its operands.
+static StringAttr inferStructuralName(Value expr,
+                                      const LoweringOptions *options) {
   StringAttr result;
   bool addPrefixUnderScore = true;
 
   // Look through read_inout.
   if (auto read = expr.getDefiningOp<ReadInOutOp>())
-    return inferStructuralNameForTemporary(read.getInput());
+    return inferStructuralName(read.getInput(), options);
 
   // Module ports carry names!
   if (auto blockArg = dyn_cast<BlockArgument>(expr)) {
@@ -1437,8 +1489,8 @@ StringAttr ExportVerilog::inferStructuralNameForTemporary(Value expr) {
 
           // If this is an extract from a namable object, derive a name from it.
           .Case([&result](ExtractOp extract) {
-            if (auto operandName =
-                    inferStructuralNameForTemporary(extract.getInput())) {
+            if (auto operandName = inferStructuralName(extract.getInput(),
+                                                       /*options=*/nullptr)) {
               unsigned numBits =
                   cast<IntegerType>(extract.getType()).getWidth();
               if (numBits == 1)
@@ -1453,7 +1505,8 @@ StringAttr ExportVerilog::inferStructuralNameForTemporary(Value expr) {
                         Twine(extract.getLowBit()));
             }
           });
-      // TODO: handle other common patterns.
+      if (!result && options)
+        result = nameFromOperation(op, *options);
     }
   }
 

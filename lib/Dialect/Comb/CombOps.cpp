@@ -673,6 +673,124 @@ LogicalResult TruthTableOp::verify() {
 }
 
 //===----------------------------------------------------------------------===//
+// StructuralNameOpInterface
+//===----------------------------------------------------------------------===//
+
+StringRef AddOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                     raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("add", getInputs(),
+                                             printOperandName, os,
+                                             /*variadic=*/true);
+}
+
+StringRef SubOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                     raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("sub", getOperands(),
+                                             printOperandName, os);
+}
+
+StringRef AndOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                     raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("and", getInputs(),
+                                             printOperandName, os,
+                                             /*variadic=*/true);
+}
+
+StringRef OrOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                    raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("or", getInputs(),
+                                             printOperandName, os,
+                                             /*variadic=*/true);
+}
+
+/// Name a binary not "not_<operand>", any other xor "xor<count>_<operands>".
+StringRef XorOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                     raw_ostream &os) {
+  if (isBinaryNot())
+    return hw::inferStructuralNameFromOperands("not", getInputs()[0],
+                                               printOperandName, os);
+  return hw::inferStructuralNameFromOperands("xor", getInputs(),
+                                             printOperandName, os,
+                                             /*variadic=*/true);
+}
+
+/// Return the mnemonic of a comparison in a structural name. Signed and
+/// unsigned, case and wildcard comparisons share a mnemonic.
+static StringRef getStructuralNameMnemonic(ICmpPredicate predicate) {
+  switch (predicate) {
+  case ICmpPredicate::eq:
+  case ICmpPredicate::ceq:
+  case ICmpPredicate::weq:
+    return "eq";
+  case ICmpPredicate::ne:
+  case ICmpPredicate::cne:
+  case ICmpPredicate::wne:
+    return "ne";
+  case ICmpPredicate::slt:
+  case ICmpPredicate::ult:
+    return "lt";
+  case ICmpPredicate::sle:
+  case ICmpPredicate::ule:
+    return "le";
+  case ICmpPredicate::sgt:
+  case ICmpPredicate::ugt:
+    return "gt";
+  case ICmpPredicate::sge:
+  case ICmpPredicate::uge:
+    return "ge";
+  }
+  llvm_unreachable("unknown comparison predicate");
+}
+
+StringRef ICmpOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                      raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands(
+      getStructuralNameMnemonic(getPredicate()), getOperands(),
+      printOperandName, os);
+}
+
+/// Name a mux after its condition.
+StringRef MuxOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                     raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("mux", getCond(), printOperandName,
+                                             os);
+}
+
+StringRef
+ReplicateOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                 raw_ostream &os) {
+  return hw::inferStructuralNameFromOperands("rep", getInput(),
+                                             printOperandName, os);
+}
+
+/// Name a zero or sign extension "zext_<value>" or "sext_<value>" after the
+/// value it extends, any other concatenation "cat<count>_<operands>" after
+/// all of its operands.
+StringRef ConcatOp::inferStructuralName(hw::OperandNamePrinter printOperandName,
+                                        raw_ostream &os) {
+  auto inputs = getInputs();
+  if (inputs.size() == 2) {
+    Value value = inputs[1];
+    if (auto cst = inputs[0].getDefiningOp<hw::ConstantOp>())
+      if (cst.getValue().isZero())
+        return hw::inferStructuralNameFromOperands("zext", value,
+                                                   printOperandName, os);
+    if (auto rep = inputs[0].getDefiningOp<ReplicateOp>())
+      if (auto sign = rep.getInput().getDefiningOp<ExtractOp>())
+        if (sign.getInput() == value && hw::getBitWidth(sign.getType()) == 1 &&
+            static_cast<int64_t>(sign.getLowBit()) + 1 ==
+                hw::getBitWidth(value.getType()))
+          return hw::inferStructuralNameFromOperands("sext", value,
+                                                     printOperandName, os);
+  }
+  if (inputs.size() < 2)
+    return {};
+  return hw::inferStructuralNameFromOperands("cat", inputs, printOperandName,
+                                             os,
+                                             /*variadic=*/true);
+}
+
+//===----------------------------------------------------------------------===//
 // TableGen generated logic.
 //===----------------------------------------------------------------------===//
 

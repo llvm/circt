@@ -659,6 +659,34 @@ def InnerRefUserOpInterface : OpInterface<"InnerRefUserOpInterface"> {
   ];
 }
 
+def StructuralNameOpInterface : OpInterface<"StructuralNameOpInterface"> {
+  let cppNamespace = "circt::hw";
+  let description = [{
+    An operation whose result can be named after the operation and the names of
+    its operands, for example `and2_a_b` for `comb.and %a, %b`. An emitter uses
+    this to name a value that has no name of its own: ExportVerilog names a
+    temporary wire after it.
+
+    The name does not depend on how the operands are named: the caller passes
+    a function that prints an operand's name, and decides how deep it looks,
+    the prefix it adds and how long a name may be.
+  }];
+  let methods = [
+    InterfaceMethod<[{
+      Print a name for the result, made from the operation and the names of its
+      operands, to `os`. `printOperandName` prints the name of an operand, or
+      fails if it has none. Return the mnemonic of the operation alone, for
+      example `and` for `and2_a_b`, which the caller can use when the name is
+      too long. Return an empty string if the result cannot be named, for
+      example because an operand that the name needs has no name; `os` may then
+      hold part of a name, which the caller discards.
+    }],
+    "::llvm::StringRef", "inferStructuralName",
+    (ins "::circt::hw::OperandNamePrinter":$printOperandName,
+         "::llvm::raw_ostream &":$os)>,
+  ];
+}
+
 def CombDataflow : OpInterface<"CombDataFlow"> {
   let cppNamespace = "circt::hw";
   let description = [{

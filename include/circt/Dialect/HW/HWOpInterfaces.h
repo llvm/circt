@@ -30,6 +30,22 @@ void populateHWModuleLikeTypeConversionPattern(StringRef moduleLikeOpName,
                                                RewritePatternSet &patterns,
                                                TypeConverter &converter);
 
+/// Print the name of an operand of a StructuralNameOpInterface operation to a
+/// stream, or fail if the operand has no name.
+using OperandNamePrinter = function_ref<LogicalResult(Value, raw_ostream &)>;
+
+/// Print the name "<mnemonic>_<operand>_<operand>..." of an operation with one
+/// to three operands to `os`, the operands named by `printOperandName` in the
+/// order the operation has them, or "<mnemonic><count>_<operand>..." if the
+/// operation is `variadic`. Return the mnemonic, or an empty string if there
+/// are no or more than three operands or an operand has no name; `os` may then
+/// hold part of a name.
+StringRef inferStructuralNameFromOperands(StringRef mnemonic,
+                                          ValueRange operands,
+                                          OperandNamePrinter printOperandName,
+                                          raw_ostream &os,
+                                          bool variadic = false);
+
 class InnerSymbolOpInterface;
 /// Verification hook for verifying InnerSymbol-defining operations.
 LogicalResult verifyInnerSymOp(InnerSymbolOpInterface op);
