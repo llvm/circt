@@ -189,6 +189,10 @@ public:
   /// separately and links them before lowering to HW.
   bool shouldLinkLowFIRRTL() const { return linkLowFIRRTL; }
 
+  /// Return true if linking makes the public modules of all but the base
+  /// circuit private and optimizes across the linked circuits.
+  bool shouldLinkTimeOptimize() const { return linkTimeOptimize; }
+
   // Setters, used by the CAPI
   FirtoolOptions &setOutputFilename(StringRef name) {
     outputFilename = name;
@@ -438,6 +442,11 @@ public:
     return *this;
   }
 
+  FirtoolOptions &setLinkTimeOptimize(bool value) {
+    linkTimeOptimize = value;
+    return *this;
+  }
+
 private:
   std::string outputFilename;
 
@@ -494,6 +503,7 @@ private:
   bool stripDomain;
   SmallVector<std::string> skippedDomains;
   bool linkLowFIRRTL;
+  bool linkTimeOptimize;
 };
 
 void registerFirtoolCLOptions();

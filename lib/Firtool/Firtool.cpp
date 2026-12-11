@@ -259,8 +259,11 @@ LogicalResult firtool::populateLinkLowFIRRTL(mlir::PassManager &pm,
                                              StringRef baseCircuitName) {
   assert(opt.shouldLinkLowFIRRTL() &&
          "the pipeline before the link must have been built for linking");
+  bool optimize =
+      opt.shouldLinkTimeOptimize() && !opt.shouldDisableOptimization();
   pm.addPass(firrtl::createLinkCircuits(
-      {/*baseCircuitName=*/baseCircuitName.str(), /*noMangle=*/false}));
+      {/*baseCircuitName=*/baseCircuitName.str(), /*noMangle=*/false,
+       /*internalize=*/optimize}));
 
   auto &cpm = pm.nest<firrtl::CircuitOp>();
 
@@ -276,6 +279,17 @@ LogicalResult firtool::populateLinkLowFIRRTL(mlir::PassManager &pm,
 
   cpm.addPass(mlir::createSymbolDCEPass());
   cpm.addPass(firrtl::createInnerSymbolDCE());
+
+  // The modules other inputs define are now private, so constants and dead
+  // ports propagate across the former input boundaries.
+  // Dedup and the Inliner do not run again: dedup groups and inline
+  // annotations were consumed per input, and register randomization was
+  // already laid out per module.
+  if (optimize) {
+    cpm.addPass(firrtl::createIMConstProp());
+    cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
+    cpm.addPass(firrtl::createIMDeadCodeElim());
+  }
 
   return success();
 }
@@ -876,6 +890,12 @@ public:
       "inline-input-only-modules", llvm::cl::desc("Inline input-only modules"),
       llvm::cl::init(false)};
 
+  llvm::cl::opt<bool> linkTimeOptimize{
+      "link-time-optimize",
+      llvm::cl::desc("When linking several inputs, make the public modules of "
+                     "all but the first private and optimize across inputs"),
+      llvm::cl::init(false)};
+
   llvm::cl::opt<firtool::FirtoolOptions::DomainMode> domainMode{
       "domain-mode", llvm::cl::desc("Enable domain inference and checking"),
       llvm::cl::init(firtool::FirtoolOptions::DomainMode::Disable),
@@ -954,7 +974,7 @@ circt::firtool::FirtoolOptions::FirtoolOptions()
       disableWireElimination(false), lintStaticAsserts(true),
       lintXmrsInDesign(true), emitAllBindFiles(false),
       inlineInputOnlyModules(false), domainMode(DomainMode::Disable),
-      stripDomain(true), linkLowFIRRTL(false) {
+      stripDomain(true), linkLowFIRRTL(false), linkTimeOptimize(false) {
   if (!clOptions.isConstructed())
     return;
   outputFilename = clOptions->outputFilename;
@@ -1005,6 +1025,7 @@ circt::firtool::FirtoolOptions::FirtoolOptions()
   lintXmrsInDesign = clOptions->lintXmrsInDesign;
   emitAllBindFiles = clOptions->emitAllBindFiles;
   inlineInputOnlyModules = clOptions->inlineInputOnlyModules;
+  linkTimeOptimize = clOptions->linkTimeOptimize;
   domainMode = clOptions->domainMode;
   stripDomain = clOptions->stripDomain;
   skippedDomains.assign(clOptions->skippedDomains.begin(),

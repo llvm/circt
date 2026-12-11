@@ -814,7 +814,9 @@ def LinkCircuits : Pass<"firrtl-link-circuits", "mlir::ModuleOp"> {
     Option<"baseCircuitName", "base-circuit", "std::string", "",
       "The base circuit name.">,
     Option<"noMangle", "no-mangle", "bool", "false",
-      "Do not perform private symbol mangling.">
+      "Do not perform private symbol mangling.">,
+    Option<"internalize", "internalize", "bool", "false",
+      "Make the public modules of circuits other than the base private.">
   ];
 }
 

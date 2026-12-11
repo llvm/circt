@@ -320,11 +320,16 @@ LogicalResult LinkCircuitsPass::mergeCircuits() {
   SmallVector<Attribute> mergedAnnotations;
 
   llvm::DenseSet<Attribute> mergedLayers;
+  SmallVector<FModuleOp> toInternalize;
 
   for (auto circuit : circuits) {
     if (!noMangle)
       if (failed(mangleCircuitSymbols(circuit)))
         return circuit->emitError("failed to mangle private symbol");
+    if (internalize && circuit.getName() != baseCircuitName)
+      for (auto fmodule : circuit.getOps<FModuleOp>())
+        if (fmodule.isPublic())
+          toInternalize.push_back(fmodule);
 
     llvm::DenseSet<Attribute> incomingLayers;
     collectLayerSymbols(circuit, incomingLayers);
@@ -370,6 +375,10 @@ LogicalResult LinkCircuitsPass::mergeCircuits() {
 
   mergedCircuit.setAnnotationsAttr(
       ArrayAttr::get(mergedCircuit.getContext(), mergedAnnotations));
+
+  // Public modules are never erased by the merge.
+  for (auto fmodule : toInternalize)
+    fmodule.setPrivate();
 
   return mlir::detail::verifySymbolTable(mergedCircuit);
 }
