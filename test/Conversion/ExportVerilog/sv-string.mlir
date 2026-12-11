@@ -66,3 +66,9 @@ hw.module @StringSpillModuleLevel(in %a: i8) {
     sv.bpassign %s, %c : !sv.var<!sv.string>, !sv.string
   }
 }
+
+// CHECK-LABEL: module StringUArrayVar
+hw.module @StringUArrayVar() {
+  // CHECK: string my_var[0:15];
+  %my_var = sv.var name "my_var" : !sv.var<!hw.uarray<16x!sv.string>>
+}

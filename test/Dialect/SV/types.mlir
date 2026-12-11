@@ -53,7 +53,12 @@ func.func @netTypeAlias(%arg0: !sv.net<!hw.typealias<@types::@word, !hw.uarray<8
 
 // CHECK-LABEL: func @varString(%arg0: !sv.var<!sv.string>)
 func.func @varString(%arg0: !sv.var<!sv.string>) {
-  return 
+  return
+}
+
+// CHECK-LABEL: func @varStringUnpackedArray(%arg0: !sv.var<!hw.uarray<16x!sv.string>>)
+func.func @varStringUnpackedArray(%arg0: !sv.var<!hw.uarray<16x!sv.string>>) {
+  return
 }
 
 

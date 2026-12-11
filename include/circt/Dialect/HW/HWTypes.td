@@ -16,6 +16,13 @@
 include "circt/Dialect/HW/HWDialect.td"
 include "mlir/IR/AttrTypeBase.td"
 
+// Marks a type from another dialect as a valid `!hw.uarray` element even
+// though it is not an HW value type, e.g. `!sv.string`.
+def UnpackedArrayElementTypeTrait
+    : NativeTypeTrait<"UnpackedArrayElementTypeTrait"> {
+  let cppNamespace = "::circt::hw";
+}
+
 //===----------------------------------------------------------------------===//
 // Type predicates
 //===----------------------------------------------------------------------===//

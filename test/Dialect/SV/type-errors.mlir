@@ -56,3 +56,9 @@ func.func @varOfIndex(%arg0: !sv.var<index>) {
 
 
 
+// -----
+
+// expected-error @+1 {{sv.net element type must have a packed base type, but got '!sv.string'}}
+func.func @netOfStringUArray(%arg0: !sv.net<!hw.uarray<16x!sv.string>>) {
+  return
+}
