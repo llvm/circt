@@ -96,3 +96,39 @@ circuit Foo:
     layerblock A:
       layerblock B:
         assert(clock, cond, enable, "message")
+
+; // -----
+
+; Layer reads of an aggregate output port should read the port, not the bounce
+; wire created by LowerSignatures.  This holds for multiple layer blocks.
+;
+; https://github.com/llvm/circt/issues/11114
+
+FIRRTL version 4.0.0
+
+circuit Foo:
+  layer A, bind:
+  layer B, bind:
+
+  ; CHECK-LABEL: module Foo_A();
+  ; CHECK:         assert(Foo.b_c) else $error("A");
+
+  ; CHECK-LABEL: module Foo_B();
+  ; CHECK:         assert(Foo.b_c) else $error("B");
+
+  ; CHECK-LABEL: module Foo(
+  ; CHECK-NOT:     wire
+  ; CHECK:         assign b_c = ~a;
+  ; CHECK-NEXT:  endmodule
+  public module Foo:
+    input clock : Clock
+    input a : UInt<1>
+    output b : { c : UInt<1> }
+
+    connect b.c, not(a)
+
+    layerblock A:
+      assert(clock, b.c, UInt<1>(1), "A")
+
+    layerblock B:
+      assert(clock, b.c, UInt<1>(1), "B")

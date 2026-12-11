@@ -429,6 +429,65 @@ firrtl.circuit "Test" {
     firrtl.matchingconnect %ext_clock, %clock : !firrtl.clock
   }
 
+  // A wire which drives an output port is captured via the port, unless the
+  // wire has a symbol or the port has a symbol, a different type, or another
+  // connect.  A symbol added to a port by an earlier capture does not prevent
+  // later captures from using the port.
+  //
+  // CHECK:      hw.hierpath private @[[path_out:.+]] [@WireDrivingPortCapture::@[[sym_out:.+]]]
+  // CHECK-NEXT: hw.hierpath private @{{.+}} [@WireDrivingPortCapture::@[[sym_w2:.+]]]
+  // CHECK-NEXT: hw.hierpath private @{{.+}} [@WireDrivingPortCapture::@[[sym_w3:.+]]]
+  // CHECK-NEXT: hw.hierpath private @{{.+}} [@WireDrivingPortCapture::@w4]
+  // CHECK-NEXT: hw.hierpath private @{{.+}} [@WireDrivingPortCapture::@[[sym_w5:.+]]]
+  // CHECK-NEXT: firrtl.module private @WireDrivingPortCapture_A() {
+  //
+  // CHECK:      firrtl.module private @WireDrivingPortCapture_B() {
+  // CHECK-NEXT:   %[[xmr_out:.+]] = firrtl.xmr.deref @[[path_out]]
+  // CHECK-NEXT:   %y = firrtl.node %[[xmr_out]]
+  // CHECK-NEXT: }
+  //
+  // CHECK:      firrtl.module @WireDrivingPortCapture(
+  // CHECK-SAME:   out %out: !firrtl.uint<1> sym @[[sym_out]],
+  // CHECK-SAME:   out %out2: !firrtl.uint<1> sym @out2,
+  // CHECK-SAME:   out %out3: !firrtl.alias<T, uint<1>>,
+  // CHECK-SAME:   out %out4: !firrtl.uint<1>,
+  // CHECK-SAME:   out %out5: !firrtl.uint<1>)
+  // CHECK-NEXT:   %w = firrtl.wire :
+  // CHECK:        %w2 = firrtl.wire sym @[[sym_w2]] :
+  // CHECK:        %w3 = firrtl.wire sym @[[sym_w3]] :
+  // CHECK:        %w4 = firrtl.wire sym @w4 :
+  // CHECK:        %w5 = firrtl.wire sym @[[sym_w5]] :
+  firrtl.module @WireDrivingPortCapture(
+    in %in: !firrtl.uint<1>,
+    out %out: !firrtl.uint<1>,
+    out %out2: !firrtl.uint<1> sym @out2,
+    out %out3: !firrtl.alias<T, uint<1>>,
+    out %out4: !firrtl.uint<1>,
+    out %out5: !firrtl.uint<1>
+  ) {
+    %w = firrtl.wire : !firrtl.uint<1>
+    firrtl.matchingconnect %out, %w : !firrtl.uint<1>
+    %w2 = firrtl.wire : !firrtl.uint<1>
+    firrtl.matchingconnect %out2, %w2 : !firrtl.uint<1>
+    %w3 = firrtl.wire : !firrtl.uint<1>
+    firrtl.matchingconnect %out3, %w3 : !firrtl.alias<T, uint<1>>, !firrtl.uint<1>
+    %w4 = firrtl.wire sym @w4 : !firrtl.uint<1>
+    firrtl.matchingconnect %out4, %w4 : !firrtl.uint<1>
+    %w5 = firrtl.wire : !firrtl.uint<1>
+    firrtl.matchingconnect %out5, %w5 : !firrtl.uint<1>
+    firrtl.matchingconnect %out5, %in : !firrtl.uint<1>
+    firrtl.layerblock @A {
+      %x = firrtl.node %w : !firrtl.uint<1>
+      %x2 = firrtl.node %w2 : !firrtl.uint<1>
+      %x3 = firrtl.node %w3 : !firrtl.uint<1>
+      %x4 = firrtl.node %w4 : !firrtl.uint<1>
+      %x5 = firrtl.node %w5 : !firrtl.uint<1>
+    }
+    firrtl.layerblock @B {
+      %y = firrtl.node %w : !firrtl.uint<1>
+    }
+  }
+
   // Test that a single domain type capture works.
   //
   // CHECK:      firrtl.module private @DomainCapture_A(
