@@ -344,6 +344,8 @@ static void bindArcRuntimeSymbols(ExecutionEngine &executionEngine) {
                               runtimeCallbacks.fnInitialize);
     bindExecutionEngineSymbol(symbolMap, interner, runtimeCallbacks.symNameEval,
                               runtimeCallbacks.fnEval);
+    bindExecutionEngineSymbol(symbolMap, interner, runtimeCallbacks.symNameRun,
+                              runtimeCallbacks.fnRun);
     bindExecutionEngineSymbol(symbolMap, interner,
                               runtimeCallbacks.symNameFinalize,
                               runtimeCallbacks.fnFinalize);

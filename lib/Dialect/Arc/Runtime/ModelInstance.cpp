@@ -161,12 +161,29 @@ void ModelInstance::checkInitialized(const char *action) const {
 
 uint64_t ModelInstance::eval() {
   checkInitialized("evaluated");
-  if (status != 0)
-    return status;
+  if (status == 0)
+    evalStep();
+  return status;
+}
+
+void ModelInstance::evalStep() {
   ++stepCounter;
   if (traceEncoder)
     traceEncoder->step(state);
   callModelFn(modelInfo->evalFn);
+}
+
+uint64_t ModelInstance::run() {
+  checkInitialized("run");
+  if (!modelInfo->evalFn)
+    return status;
+  auto *time = reinterpret_cast<uint64_t *>(state->modelState + kTimeOffset);
+  auto *nextWakeup =
+      reinterpret_cast<uint64_t *>(state->modelState + kNextWakeupOffset);
+  while (status == 0 && *nextWakeup != UINT64_MAX) {
+    *time = *nextWakeup;
+    evalStep();
+  }
   return status;
 }
 

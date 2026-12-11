@@ -76,6 +76,16 @@ ARC_RUNTIME_EXPORT uint64_t arcRuntimeInitialize(struct ArcState *instance);
 /// terminated. Returns the instance's termination status.
 ARC_RUNTIME_EXPORT uint64_t arcRuntimeEval(struct ArcState *instance);
 
+/// Run the model until it terminates or goes quiescent.
+///
+/// Repeatedly advances the simulation time to the model's next scheduled
+/// wakeup and evaluates the model, until the simulation is terminated or the
+/// model schedules no further wakeup. Must be called after
+/// `arcRuntimeInitialize` and before `arcRuntimeFinalize`. Does nothing if the
+/// simulation has already been terminated. Returns the instance's termination
+/// status.
+ARC_RUNTIME_EXPORT uint64_t arcRuntimeRun(struct ArcState *instance);
+
 /// Run the model's final procedures and finish tracing.
 ///
 /// Must be called after `arcRuntimeInitialize`. Further calls have no effect.

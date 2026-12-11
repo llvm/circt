@@ -140,6 +140,7 @@ struct GlobalRuntimeContext {
         allocInstanceFn(globalBuilder), deleteInstanceFn(globalBuilder),
         initializeFn(globalBuilder, runtime::APICallbacks::symNameInitialize),
         evalFn(globalBuilder, runtime::APICallbacks::symNameEval),
+        runFn(globalBuilder, runtime::APICallbacks::symNameRun),
         finalizeFn(globalBuilder, runtime::APICallbacks::symNameFinalize),
         swapTraceBufferFn(globalBuilder) {}
 
@@ -185,11 +186,12 @@ struct GlobalRuntimeContext {
   DeleteInstanceFunction deleteInstanceFn;
   LifecycleFunction initializeFn;
   LifecycleFunction evalFn;
+  LifecycleFunction runFn;
   LifecycleFunction finalizeFn;
   SwapTraceBufferFunction swapTraceBufferFn;
-  const std::array<RuntimeFunction *, 6> apiFunctions = {
-      &allocInstanceFn, &deleteInstanceFn, &initializeFn,
-      &evalFn,          &finalizeFn,       &swapTraceBufferFn};
+  const std::array<RuntimeFunction *, 7> apiFunctions = {
+      &allocInstanceFn, &deleteInstanceFn, &initializeFn,     &evalFn,
+      &runFn,           &finalizeFn,       &swapTraceBufferFn};
 
   // Maps model symbol name to model context
   SmallDenseMap<StringAttr, std::unique_ptr<RuntimeModelContext>> models;
@@ -518,13 +520,14 @@ LogicalResult GlobalRuntimeContext::buildRuntimeModelOps() {
 
 // Lower the model and all of its instances
 LogicalResult RuntimeModelContext::lower() {
-  // The `arc.sim.instantiate` and `arc.sim.step` lowerings call the runtime's
-  // allocation and lifecycle functions for instances with a runtime model.
+  // The `arc.sim.instantiate`, `arc.sim.step`, and `arc.sim.run` lowerings call
+  // the runtime's allocation and lifecycle functions for instances with a
+  // runtime model.
   auto &ctx = globalContext;
   if (!instances.empty())
-    for (RuntimeFunction *fn : std::array<RuntimeFunction *, 5>{
+    for (RuntimeFunction *fn : std::array<RuntimeFunction *, 6>{
              &ctx.allocInstanceFn, &ctx.deleteInstanceFn, &ctx.initializeFn,
-             &ctx.evalFn, &ctx.finalizeFn})
+             &ctx.evalFn, &ctx.runFn, &ctx.finalizeFn})
       fn->used = true;
   return insertTraceInstrumentation();
 }

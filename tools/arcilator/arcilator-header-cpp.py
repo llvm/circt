@@ -83,6 +83,13 @@ public:
     return arcRuntimeFinalize(runtimeInstance);
   }
 
+  /// Evaluate the model at each scheduled wakeup until the simulation is
+  /// terminated or goes quiescent. Returns the termination status, which is
+  /// non-zero if the simulation has been terminated.
+  uint64_t run() {
+    return arcRuntimeRun(runtimeInstance);
+  }
+
   /// Evaluate the model. Returns the termination status, which is non-zero
   /// once the simulation has been terminated.
   uint64_t eval() {

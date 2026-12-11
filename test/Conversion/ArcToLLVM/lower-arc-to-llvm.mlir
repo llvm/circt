@@ -409,8 +409,18 @@ func.func @Step(%model: !arc.sim.instance<@fooModelName>) -> i64 {
   return %0 : i64
 }
 
+// CHECK-LABEL: llvm.func @Run
+// CHECK-SAME: ([[STATE:%.+]]: !llvm.ptr)
+func.func @Run(%model: !arc.sim.instance<@fooModelName>) -> i64 {
+  // CHECK-NEXT: [[STATUS:%.+]] = llvm.call @arcRuntimeIR_run([[STATE]]) : (!llvm.ptr) -> i64
+  // CHECK-NEXT: llvm.return [[STATUS]]
+  %0 = arc.sim.run %model : !arc.sim.instance<@fooModelName>
+  return %0 : i64
+}
+
 llvm.func @arcRuntimeIR_allocInstance(!llvm.ptr, !llvm.ptr) -> !llvm.ptr
 llvm.func @arcRuntimeIR_deleteInstance(!llvm.ptr)
 llvm.func @arcRuntimeIR_initialize(!llvm.ptr) -> i64
 llvm.func @arcRuntimeIR_eval(!llvm.ptr) -> i64
+llvm.func @arcRuntimeIR_run(!llvm.ptr) -> i64
 llvm.func @arcRuntimeIR_finalize(!llvm.ptr) -> i64
