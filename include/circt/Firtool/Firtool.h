@@ -185,6 +185,10 @@ public:
 
   ArrayRef<std::string> getSkippedDomains() const { return skippedDomains; }
 
+  /// Return true if the pipeline compiles several circuits to low FIRRTL
+  /// separately and links them before lowering to HW.
+  bool shouldLinkLowFIRRTL() const { return linkLowFIRRTL; }
+
   // Setters, used by the CAPI
   FirtoolOptions &setOutputFilename(StringRef name) {
     outputFilename = name;
@@ -429,6 +433,11 @@ public:
     return *this;
   }
 
+  FirtoolOptions &setLinkLowFIRRTL(bool value) {
+    linkLowFIRRTL = value;
+    return *this;
+  }
+
 private:
   std::string outputFilename;
 
@@ -484,6 +493,7 @@ private:
   DomainMode domainMode;
   bool stripDomain;
   SmallVector<std::string> skippedDomains;
+  bool linkLowFIRRTL;
 };
 
 void registerFirtoolCLOptions();
@@ -493,6 +503,13 @@ LogicalResult populatePreprocessTransforms(mlir::PassManager &pm,
 
 LogicalResult populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
                                          const FirtoolOptions &opt);
+
+/// Link all circuits into the one named `baseCircuitName` and run the passes
+/// that need the whole design.
+/// The CHIRRTL-to-low-FIRRTL pipeline must have run with `setLinkLowFIRRTL`.
+LogicalResult populateLinkLowFIRRTL(mlir::PassManager &pm,
+                                    const FirtoolOptions &opt,
+                                    StringRef baseCircuitName);
 
 LogicalResult populateLowFIRRTLToHW(mlir::PassManager &pm,
                                     const FirtoolOptions &opt,
