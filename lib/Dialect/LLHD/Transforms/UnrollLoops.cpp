@@ -97,7 +97,8 @@ static void cloneBlocks(ArrayRef<Block *> blocks, Region &region,
 namespace {
 /// A data structure tracking information on a single loop.
 struct Loop {
-  Loop(unsigned loopId, CFGLoop &cfgLoop) : loopId(loopId), cfgLoop(cfgLoop) {}
+  Loop(unsigned loopId, CFGLoop &cfgLoop, unsigned maxTripCount)
+      : loopId(loopId), cfgLoop(cfgLoop), maxTripCount(maxTripCount) {}
   bool failMatch(const Twine &msg) const;
   bool match();
   bool matchExit(BlockOperand *edge);
@@ -108,6 +109,8 @@ struct Loop {
   unsigned loopId;
   /// Loop analysis information about this specific loop.
   CFGLoop &cfgLoop;
+  /// The maximum number of iterations permitted when unrolling this loop.
+  unsigned maxTripCount;
   /// The CFG edge exiting the loop.
   BlockOperand *exitEdge = nullptr;
   /// The SSA value holding the exit condition.
@@ -180,9 +183,6 @@ static std::optional<bool> evaluatePredicate(comb::ICmpPredicate predicate,
     return std::nullopt;
   }
 }
-
-/// The largest number of iterations the unroller copies a loop body for.
-static constexpr unsigned kMaxTripCount = 1024;
 
 /// Check that the loop matches the specific pattern we understand, and extract
 /// the loop condition and induction variable.
@@ -427,7 +427,7 @@ bool Loop::matchExit(BlockOperand *edge) {
   // stepped value for a `do ... while`). This covers up- and down-counting
   // loops with any constant start, step and comparison, also across the
   // signed and unsigned wrap-around points. A loop that runs longer than
-  // kMaxTripCount iterations, or never ends, is left alone.
+  // maxTripCount iterations, or never ends, is left alone.
   if (beginBound.getBitWidth() != endBound.getBitWidth() ||
       beginBound.getBitWidth() != indVarIncrement.getBitWidth())
     return failMatch("mismatched induction variable widths");
@@ -440,7 +440,7 @@ bool Loop::matchExit(BlockOperand *edge) {
       return failMatch("unsupported loop predicate");
     if (!*proceed)
       break;
-    if (++trips > kMaxTripCount)
+    if (++trips > maxTripCount)
       return failMatch("unsupported loop bounds");
     value += indVarIncrement;
   }
@@ -602,6 +602,7 @@ void Loop::unroll(CFGLoopInfo &cfgLoopInfo) {
 namespace {
 struct UnrollLoopsPass
     : public llhd::impl::UnrollLoopsPassBase<UnrollLoopsPass> {
+  using UnrollLoopsPassBase::UnrollLoopsPassBase;
   void runOnOperation() override;
   void runOnOperation(CombinationalOp op);
   bool unrollLoops(CombinationalOp op);
@@ -651,7 +652,7 @@ bool UnrollLoopsPass::unrollLoops(CombinationalOp op) {
       cfgLoop->print(llvm::dbgs(), false, false);
       llvm::dbgs() << "\n";
     });
-    Loop loop(loops.size(), *cfgLoop);
+    Loop loop(loops.size(), *cfgLoop, maxTripCount);
 
     // Ensure that the header block is only a header for the current loop. This
     // simplifies unrolling.
