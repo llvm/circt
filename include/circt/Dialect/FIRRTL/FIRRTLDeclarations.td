@@ -770,6 +770,10 @@ def ObjectCreateOp : FIRRTLOp<"object.create", [
   }];
   let arguments = (ins StrAttr:$name, Variadic<PropertyType>:$inputs);
   let results = (outs ClassType:$result);
+  let builders = [
+    OpBuilder<(ins "ClassLike":$klass, "StringRef":$name,
+                   CArg<"ValueRange", "{}">:$inputs)>
+  ];
   let hasVerifier = 1;
   let assemblyFormat = [{
     `(` $inputs `)` `` custom<ImplicitSSAName>(attr-dict) `:`

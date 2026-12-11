@@ -4162,6 +4162,12 @@ void ObjectOp::getAsmResultNames(OpAsmSetValueNameFn setNameFn) {
 // ObjectCreateOp
 //===----------------------------------------------------------------------===//
 
+void ObjectCreateOp::build(OpBuilder &builder, OperationState &state,
+                           ClassLike klass, StringRef name, ValueRange inputs) {
+  build(builder, state, klass.getInstanceType(),
+        StringAttr::get(builder.getContext(), name), inputs);
+}
+
 LogicalResult ObjectCreateOp::verify() {
   unsigned inputIndex = 0;
   for (const auto &element : getType().getInputElements()) {
