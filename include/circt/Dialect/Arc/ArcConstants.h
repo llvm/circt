@@ -18,6 +18,10 @@ inline constexpr unsigned kTerminateFlagOffset = 8;
 inline constexpr unsigned kNextWakeupOffset = 16;
 inline constexpr unsigned kStateOffset = 24;
 
+// Termination statuses reported by `arc.terminate`.
+inline constexpr unsigned kTerminateSuccessStatus = 1;
+inline constexpr unsigned kTerminateFailureStatus = 2;
+
 } // namespace arc
 
 } // namespace circt
