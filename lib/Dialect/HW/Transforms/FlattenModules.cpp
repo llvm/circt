@@ -60,7 +60,7 @@ private:
 struct PrefixingInliner : public InlinerInterface {
   StringRef prefix;
   InnerSymbolNamespace *ns;
-  mutable bool selfreplacement;
+  mutable bool selfreplacement = false;
   HWModuleOp parentModule;
   HWModuleOp sourceModule;
   DenseMap<StringAttr, StringAttr> *symMapping;
@@ -75,9 +75,9 @@ struct PrefixingInliner : public InlinerInterface {
                    mlir::AttrTypeReplacer *replacer, HierPathTable *pathsTable,
                    hw::InnerRefAttr instanceRef)
       : InlinerInterface(context), prefix(prefix), ns(ns),
-        selfreplacement(false), parentModule(parentModule),
-        sourceModule(sourceModule), symMapping(symMapping), replacer(replacer),
-        pathsTable(pathsTable), instanceRef(instanceRef) {}
+        parentModule(parentModule), sourceModule(sourceModule),
+        symMapping(symMapping), replacer(replacer), pathsTable(pathsTable),
+        instanceRef(instanceRef) {}
 
   bool isLegalToInline(Region *dest, Region *src, bool wouldBeCloned,
                        IRMapping &valueMapping) const override {
