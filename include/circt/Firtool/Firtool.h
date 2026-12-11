@@ -138,6 +138,7 @@ public:
   bool shouldReplaceSequentialMemories() const { return replSeqMem; }
   bool shouldDisableLayerSink() const { return disableLayerSink; }
   bool shouldDisableOptimization() const { return disableOptimization; }
+  bool shouldEnableObjectPromotion() const { return enableObjectPromotion; }
   bool shouldLowerMemories() const { return lowerMemories; }
   bool shouldDedup() const { return !noDedup; }
   bool shouldEnableDebugInfo() const { return enableDebugInfo; }
@@ -244,6 +245,11 @@ public:
 
   FirtoolOptions &setDisableOptimization(bool value) {
     disableOptimization = value;
+    return *this;
+  }
+
+  FirtoolOptions &setEnableObjectPromotion(bool value) {
+    enableObjectPromotion = value;
     return *this;
   }
 
@@ -492,6 +498,7 @@ private:
   bool inlineInputOnlyModules;
   DomainMode domainMode;
   bool stripDomain;
+  bool enableObjectPromotion;
   SmallVector<std::string> skippedDomains;
   bool linkLowFIRRTL;
 };
