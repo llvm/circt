@@ -3523,13 +3523,13 @@ FailureOr<Value> FIRRTLLowering::lowerSubfield(SubfieldOp op, Value input) {
     return failure();
   }
 
-  // If the input has an inout type, we need to lower to StructFieldInOutOp;
+  // If the input has an inout type, we need to lower to StructFieldRefOp;
   // otherwise, StructExtractOp.
   auto field = firrtl::type_cast<BundleType>(op.getInput().getType())
                    .getElementName(op.getFieldIndex());
   Value result;
   if (sv::getHandleElementType(input.getType()))
-    result = builder.createOrFold<sv::StructFieldInOutOp>(input, field);
+    result = builder.createOrFold<sv::StructFieldRefOp>(input, field);
   else
     result = builder.createOrFold<hw::StructExtractOp>(input, field);
   if (auto *definingOp = result.getDefiningOp())

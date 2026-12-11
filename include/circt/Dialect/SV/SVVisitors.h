@@ -29,7 +29,7 @@ public:
         .template Case<
             // Expressions
             ReadInOutOp, ArrayIndexInOutOp, VerbatimExprOp, VerbatimExprSEOp,
-            IndexedPartSelectInOutOp, IndexedPartSelectOp, StructFieldInOutOp,
+            IndexedPartSelectInOutOp, IndexedPartSelectOp, StructFieldRefOp,
             ConstantXOp, ConstantZOp, ConstantStrOp, MacroRefExprOp,
             MacroRefExprSEOp, UnpackedArrayCreateOp, UnpackedOpenArrayCastOp,
             SFormatFOp, ConcatStrOp,
@@ -109,7 +109,7 @@ public:
   HANDLE(VerbatimExprSEOp, Unhandled);
   HANDLE(IndexedPartSelectInOutOp, Unhandled);
   HANDLE(IndexedPartSelectOp, Unhandled);
-  HANDLE(StructFieldInOutOp, Unhandled);
+  HANDLE(StructFieldRefOp, Unhandled);
   HANDLE(ConstantXOp, Unhandled);
   HANDLE(ConstantZOp, Unhandled);
   HANDLE(ConstantStrOp, Unhandled);
