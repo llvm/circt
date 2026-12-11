@@ -135,6 +135,47 @@ hw.module @Collisions(in %a: i4, in %b: i4, in %a_very_long_port_name: i4, in %a
   hw.output %3, %4, %6 : i4, i4, i4
 }
 
+// A wire that has the name a temporary would get. Names are made unique in the
+// order the declarations appear in the module, so the wire keeps its name when
+// it comes first, and is renamed when the temporary comes first.
+// CHECK-LABEL: module WireBeforeTemporary(
+hw.module @WireBeforeTemporary(in %a: i4, in %b: i4, out o1: i4, out o2: i4) {
+  // CHECK: wire [3:0] _and2_a_b{{( = b)?}};
+  // CHECK: wire [3:0] _and2_a_b_0 = a & b;
+  %w = sv.wire name "_and2_a_b" : !hw.inout<i4>
+  sv.assign %w, %b : i4
+  %r = sv.read_inout %w : !hw.inout<i4>
+  %0 = comb.and %a, %b : i4
+  %1 = comb.add %0, %0 : i4
+  hw.output %r, %1 : i4, i4
+}
+
+// CHECK-LABEL: module WireAfterTemporary(
+hw.module @WireAfterTemporary(in %a: i4, in %b: i4, out o1: i4, out o2: i4) {
+  // CHECK: wire [3:0] _and2_a_b = a & b;
+  // CHECK: wire [3:0] _and2_a_b_0{{( = b)?}};
+  %0 = comb.and %a, %b : i4
+  %1 = comb.add %0, %0 : i4
+  %w = sv.wire name "_and2_a_b" : !hw.inout<i4>
+  sv.assign %w, %b : i4
+  %r = sv.read_inout %w : !hw.inout<i4>
+  hw.output %r, %1 : i4, i4
+}
+
+// A name that is already fixed by hw.verilogName is kept wherever it comes, and
+// the temporary is renamed.
+// CHECK-LABEL: module VerilogNameAfterTemporary(
+hw.module @VerilogNameAfterTemporary(in %a: i4, in %b: i4, out o1: i4, out o2: i4) {
+  // CHECK: wire [3:0] _and2_a_b_0 = a & b;
+  // CHECK: wire [3:0] _and2_a_b{{( = b)?}};
+  %0 = comb.and %a, %b : i4
+  %1 = comb.add %0, %0 : i4
+  %w = sv.wire {hw.verilogName = "_and2_a_b"} : !hw.inout<i4>
+  sv.assign %w, %b : i4
+  %r = sv.read_inout %w : !hw.inout<i4>
+  hw.output %r, %1 : i4, i4
+}
+
 // Inputs are named by their port also when outputs come between them.
 // CHECK-LABEL: module InterleavedPorts(
 hw.module @InterleavedPorts(in %a: i4, out o: i4, in %b: i4) {
