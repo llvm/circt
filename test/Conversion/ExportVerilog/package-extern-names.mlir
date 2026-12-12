@@ -7,7 +7,7 @@
 // Re-exporting an already-legalized external package preserves those names.
 // MEMBER-LABEL: module Consumer(
 // MEMBER: input {{ *}}Types::Req_0 req
-// MEMBER: input {{ *}}Types::_5Cword2Dtype word
+// MEMBER: input {{ *}}Types::\word-type word
 // MEMBER: input {{ *}}Types::Module_0 mixed
 // MEMBER: input {{ *}}Types::Word_0 duplicate
 // MEMBER: output Types::State state
@@ -18,7 +18,7 @@ module attributes {circt.loweringOptions = "caseInsensitiveKeywords,locationInfo
   sv.reserve_names ["Req", "State_Idle"]
   sv.package @types {
     hw.typedecl @req, "Req" : i8
-    hw.typedecl @word, "\\word-type" : i8
+    hw.typedecl @word, "word-type" : i8
     hw.typedecl @mixed, "Module" : i8
     hw.typedecl @first, "Word" : i8
     hw.typedecl @second, "Word" : i8
@@ -43,7 +43,7 @@ module attributes {circt.loweringOptions = "caseInsensitiveKeywords,locationInfo
   sv.reserve_names ["Req", "State_Idle"]
   sv.package.extern @types {
     hw.typedecl @req, "Req" : i8
-    hw.typedecl @word, "\\word-type" : i8
+    hw.typedecl @word, "word-type" : i8
     hw.typedecl @mixed, "Module" : i8
     hw.typedecl @first, "Word" : i8
     hw.typedecl @second, "Word" : i8

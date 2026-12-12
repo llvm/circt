@@ -1728,7 +1728,7 @@ hw.module private @InlineReadInout() {
 // CHECK-LABEL: module Dollar
 hw.module private @Dollar(in %cond: i1) {
   sv.initial {
-    // CHECK:      _$a:
+    // CHECK:      \$a :
     // CHECK-NEXT: a$:
     sv.cover %cond, immediate label "$a"
     sv.cover %cond, immediate label "a$"
@@ -2058,8 +2058,8 @@ hw.module @NastyPort(in %.lots$of.dots: i1, out ".more.dots": i1) {
 }
 sv.bind #hw.innerNameRef<@NastyPortParent::@foo>
 // CHECK-LABEL: bind NastyPortParent NastyPort foo (
-// CHECK-NEXT:    ._lots$of_dots (1'h0)
-// CHECK-NEXT:    ._more_dots     (/* unused */)
+// CHECK-NEXT:    .\.lots$of.dots (1'h0)
+// CHECK-NEXT:    .\.more.dots    (/* unused */)
 // CHECK-NEXT:  );
 
 sv.bind #hw.innerNameRef<@InlineBind::@foo1>
