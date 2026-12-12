@@ -43,10 +43,9 @@ arc.define @RandomI42AndI19Arc() -> (i42, i19) {
 }
 
 // CHECK-LABEL: arc.model @Empty
-// CHECK-NEXT:  ^bb0(%arg0: !arc.storage):
-// CHECK-NEXT:    [[CTX:%.+]] = arc.as_context %arg0 : !arc.storage
+// CHECK-NEXT:  ^bb0(%arg0: !arc.context):
 // CHECK-NEXT:    [[NWK:%.+]] = hw.constant -1 : i64
-// CHECK-NEXT:    arc.set_next_wakeup [[CTX]], [[NWK]]
+// CHECK-NEXT:    arc.set_next_wakeup %arg0, [[NWK]]
 // CHECK-NEXT:  }
 hw.module @Empty() {}
 
@@ -67,8 +66,8 @@ hw.module @InputToOutput(in %a: i42, out b: i42) {
 
 // CHECK-LABEL: arc.model @ReadsBeforeUpdate
 hw.module @ReadsBeforeUpdate(in %clock: !seq.clock, in %a: i42, out b: i42) {
-  // CHECK: [[Q1:%.+]] = arc.alloc_state %arg0 {name = "q1"}
-  // CHECK: [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
+  // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
+  // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   // CHECK:      scf.if {{%.+}} {
   // CHECK-NEXT:   [[TMP1:%.+]] = arc.state_read [[Q0]]
   // CHECK-NEXT:   [[TMP2:%.+]] = arc.call @IdI42Arc([[TMP1]])
@@ -86,8 +85,8 @@ hw.module @ReadsBeforeUpdate(in %clock: !seq.clock, in %a: i42, out b: i42) {
 
 // CHECK-LABEL: arc.model @ReadsAfterUpdate
 hw.module @ReadsAfterUpdate(in %clock: !seq.clock, in %a: i42, out b: i42) {
-  // CHECK: [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
-  // CHECK: [[Q1:%.+]] = arc.alloc_state %arg0 {name = "q1"}
+  // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
+  // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
   // CHECK: [[Q0_OLD:%.+]] = arc.state_read [[Q0]]
   // CHECK:      scf.if {{%.+}} {
   // CHECK-NEXT:   [[TMP1:%.+]] = arc.state_read %in_a
@@ -105,8 +104,8 @@ hw.module @ReadsAfterUpdate(in %clock: !seq.clock, in %a: i42, out b: i42) {
 
 // CHECK-LABEL: arc.model @ClockDivBy4
 hw.module @ClockDivBy4(in %clock: !seq.clock, out z: !seq.clock) {
-  // CHECK: [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
-  // CHECK: [[Q1:%.+]] = arc.alloc_state %arg0 {name = "q1"}
+  // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
+  // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
   // CHECK: [[TMP1:%.+]] = arc.state_read %in_clock
   // CHECK: [[TMP2:%.+]] = seq.from_clock [[TMP1]]
   // CHECK: [[CLOCK_EDGE:%.+]] = comb.and {{%.+}}, [[TMP2]]
@@ -188,10 +187,10 @@ hw.module @ResetLocal(in %clock: !seq.clock, in %a: i42) {
 
 // CHECK-LABEL: arc.model @ResetAndEnable
 hw.module @ResetAndEnable(in %clock: !seq.clock, in %a: i42, in %reset: i1, in %en: i1) {
-  // CHECK: [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
-  // CHECK: [[Q1:%.+]] = arc.alloc_state %arg0 {name = "q1"}
-  // CHECK: [[Q2:%.+]] = arc.alloc_state %arg0 {name = "q2"}
-  // CHECK: [[Q3:%.+]] = arc.alloc_state %arg0 {name = "q3"}
+  // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
+  // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
+  // CHECK: [[Q2:%.+]] = arc.alloc_state {name = "q2"}
+  // CHECK: [[Q3:%.+]] = arc.alloc_state {name = "q3"}
   // CHECK: scf.if {{%.+}} {
   // CHECK:   [[EN:%.+]] = arc.state_read %in_en
   // CHECK:   scf.if [[EN]] {
@@ -222,12 +221,12 @@ hw.module @ResetAndEnable(in %clock: !seq.clock, in %a: i42, in %reset: i1, in %
 
 // CHECK-LABEL: arc.model @BlackBox
 hw.module @BlackBox(in %clock: !seq.clock, in %a: i42, out b: i42) {
-  // CHECK: [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
-  // CHECK: [[S:%.+]] = arc.alloc_state %arg0 {name = "ext/s"}
-  // CHECK: [[P:%.+]] = arc.alloc_state %arg0 {name = "ext/p"}
-  // CHECK: [[Q:%.+]] = arc.alloc_state %arg0 {name = "ext/q"}
-  // CHECK: [[R:%.+]] = arc.alloc_state %arg0 {name = "ext/r"}
-  // CHECK: [[Q1:%.+]] = arc.alloc_state %arg0 {name = "q1"}
+  // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
+  // CHECK: [[S:%.+]] = arc.alloc_state {name = "ext/s"}
+  // CHECK: [[P:%.+]] = arc.alloc_state {name = "ext/p"}
+  // CHECK: [[Q:%.+]] = arc.alloc_state {name = "ext/q"}
+  // CHECK: [[R:%.+]] = arc.alloc_state {name = "ext/r"}
+  // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
   // CHECK: scf.if {{%.+}} {
   // CHECK:   arc.state_write [[Q0]]
   // CHECK: }
@@ -276,7 +275,7 @@ hw.module @MemoryInputToOutput(in %clock: !seq.clock, in %a: i2, in %b: i42, out
 
 // CHECK-LABEL: arc.model @MemoryReadBeforeUpdate
 hw.module @MemoryReadBeforeUpdate(in %clock: !seq.clock, in %a: i2, in %b: i42, in %en: i1, out c: i42) {
-  // CHECK: [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
+  // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   // CHECK: [[MEM:%.+]] = arc.alloc_memory
   // Port ops are ignored. Writes are lowered with `arc.memory`, reads when they
   // are used by an op.
@@ -302,7 +301,7 @@ hw.module @MemoryReadBeforeUpdate(in %clock: !seq.clock, in %a: i2, in %b: i42, 
 // CHECK-LABEL: arc.model @MemoryReadAfterUpdate
 hw.module @MemoryReadAfterUpdate(in %clock: !seq.clock, in %a: i2, in %b: i42, in %en: i1, out c: i42) {
   // CHECK: [[MEM:%.+]] = arc.alloc_memory
-  // CHECK: [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
+  // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   // Port ops are ignored. Writes are lowered with `arc.memory`, reads when they
   // are used by an op.
   %0 = arc.memory_read_port %mem[%a] : <4 x i42, i2>
@@ -450,10 +449,10 @@ hw.module @Taps() {
 
 // CHECK-LABEL: arc.model @StateInitializerUsesOtherState
 hw.module @StateInitializerUsesOtherState(in %clock: !seq.clock, in %a: i42, in %b: i19) {
-  // CHECK: [[Q2:%.+]] = arc.alloc_state %arg0 {name = "q2"}
-  // CHECK: [[Q3:%.+]] = arc.alloc_state %arg0 {name = "q3"}
-  // CHECK: [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
-  // CHECK: [[Q1:%.+]] = arc.alloc_state %arg0 {name = "q1"}
+  // CHECK: [[Q2:%.+]] = arc.alloc_state {name = "q2"}
+  // CHECK: [[Q3:%.+]] = arc.alloc_state {name = "q3"}
+  // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
+  // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
   // CHECK:      arc.initial {
   // CHECK-NEXT:   [[A:%.+]] = arc.state_read %in_a
   // CHECK-NEXT:   arc.state_write [[Q0]] = [[A]]
@@ -473,7 +472,7 @@ hw.module @StateInitializerUsesOtherState(in %clock: !seq.clock, in %a: i42, in 
 
 // CHECK-LABEL: arc.model @StateInitializerUsesInitial
 hw.module @StateInitializerUsesInitial(in %clock: !seq.clock) {
-  // CHECK:      [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
+  // CHECK:      [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   // CHECK:      arc.initial {
   // CHECK-NEXT:   [[TMP1:%.+]] = hw.constant 9001
   // CHECK-NEXT:   [[TMP2:%.+]] = comb.xor [[TMP1]]
@@ -564,8 +563,8 @@ hw.module @UnclockedDpiCall(in %a: i42, out b: i42) {
 
 // CHECK-LABEL: arc.model @ClockedDpiCall
 hw.module @ClockedDpiCall(in %clock: !seq.clock, in %a: i42, out b: i42) {
-  // CHECK: [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
-  // CHECK: [[Q1:%.+]] = arc.alloc_state %arg0 {name = "q1"}
+  // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
+  // CHECK: [[Q1:%.+]] = arc.alloc_state {name = "q1"}
   // CHECK: [[Q0_OLD:%.+]] = arc.state_read [[Q0]]
   // CHECK:      scf.if {{%.+}} {
   // CHECK-NEXT:   [[TMP1:%.+]] = arc.state_read %in_a
@@ -583,7 +582,7 @@ hw.module @ClockedDpiCall(in %clock: !seq.clock, in %a: i42, out b: i42) {
 
 // CHECK-LABEL: arc.model @OpsWithRegions
 hw.module @OpsWithRegions(in %clock: !seq.clock, in %a: i42, in %b: i1, out c: i42) {
-  // CHECK: [[Q0:%.+]] = arc.alloc_state %arg0 {name = "q0"}
+  // CHECK: [[Q0:%.+]] = arc.alloc_state {name = "q0"}
   %0 = scf.if %b -> (i42) {
     scf.yield %a : i42
   } else {
@@ -670,10 +669,9 @@ arc.define @MemoryPortRegressionArc3(%arg0: i3) -> i3 {
 // CHECK-LABEL: arc.model @TestSimToArcTerminateSuccess
 // CHECK-SAME: io !hw.modty<input clock : !seq.clock, input cond : i1>
 hw.module @TestSimToArcTerminateSuccess(in %clock: !seq.clock, in %cond: i1) {
-  // CHECK: %[[CTX:.+]] = arc.as_context %arg0 : !arc.storage
   // CHECK: %[[IN_CLK:.*]] = arc.root_input "clock"
   // CHECK: %[[IN_COND:.*]] = arc.root_input "cond"
-  // CHECK: %[[LAST_CLK_PTR:.*]] = arc.alloc_state %arg0
+  // CHECK: %[[LAST_CLK_PTR:.*]] = arc.alloc_state
   
   // CHECK: %[[CLK_VAL:.*]] = arc.state_read %[[IN_CLK]] : <!seq.clock>
   // CHECK: %[[CURR_CLK:.*]] = seq.from_clock %[[CLK_VAL]]
@@ -687,7 +685,7 @@ hw.module @TestSimToArcTerminateSuccess(in %clock: !seq.clock, in %cond: i1) {
   // CHECK: scf.if %[[POSEDGE]] {
   // CHECK:   %[[COND_VAL:.*]] = arc.state_read %[[IN_COND]] : <i1>
   // CHECK:   scf.if %[[COND_VAL]] {
-  // CHECK:     arc.terminate %[[CTX]], true
+  // CHECK:     arc.terminate %arg0, true
   // CHECK:   }
   // CHECK: }
   
@@ -697,10 +695,9 @@ hw.module @TestSimToArcTerminateSuccess(in %clock: !seq.clock, in %cond: i1) {
 // CHECK-LABEL: arc.model @TestSimToArcTerminateFailure
 // CHECK-SAME: io !hw.modty<input clock : !seq.clock, input cond : i1>
 hw.module @TestSimToArcTerminateFailure(in %clock: !seq.clock, in %cond: i1) {
-  // CHECK: [[CTX:%.+]] = arc.as_context %arg0 : !arc.storage
   // CHECK: %[[IN_CLK:.*]] = arc.root_input "clock"
   // CHECK: %[[IN_COND:.*]] = arc.root_input "cond"
-  // CHECK: %[[LAST_CLK_PTR:.*]] = arc.alloc_state %arg0
+  // CHECK: %[[LAST_CLK_PTR:.*]] = arc.alloc_state
   
   // CHECK: %[[CLK_VAL:.*]] = arc.state_read %[[IN_CLK]] : <!seq.clock>
   // CHECK: %[[CURR_CLK:.*]] = seq.from_clock %[[CLK_VAL]]
@@ -714,7 +711,7 @@ hw.module @TestSimToArcTerminateFailure(in %clock: !seq.clock, in %cond: i1) {
   // CHECK: scf.if %[[POSEDGE]] {
   // CHECK:   %[[COND_VAL:.*]] = arc.state_read %[[IN_COND]] : <i1>
   // CHECK:   scf.if %[[COND_VAL]] {
-  // CHECK:     arc.terminate [[CTX]], false
+  // CHECK:     arc.terminate %arg0, false
   // CHECK:   }
   // CHECK: }
   
@@ -737,13 +734,12 @@ hw.module @TestSimToArcTerminateDerivedClock(in %a: i1, in %b: i1, in %c: i1) {
 
 // CHECK-LABEL: arc.model @CoroutineSensitiveInstance
 hw.module @CoroutineSensitiveInstance(in %in: i42, out o: i42) {
-  // CHECK: [[CTX:%.+]] = arc.as_context %arg0 : !arc.storage
-  // CHECK-DAG: [[PC:%.+]] = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<!arc.coroutine_pc<@DummyCoroutine>>
-  // CHECK-DAG: [[STATE:%.+]] = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<!arc.coroutine_state<@DummyCoroutine>>
-  // CHECK-DAG: [[WAKEUP:%.+]] = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i64>
-  // CHECK-DAG: [[RESULT:%.+]] = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i42>
-  // CHECK-DAG: [[MASK:%.+]] = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i1>
-  // CHECK-DAG: [[PREV:%.+]] = arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i42>
+  // CHECK-DAG: [[PC:%.+]] = arc.alloc_state : !arc.state<!arc.coroutine_pc<@DummyCoroutine>>
+  // CHECK-DAG: [[STATE:%.+]] = arc.alloc_state : !arc.state<!arc.coroutine_state<@DummyCoroutine>>
+  // CHECK-DAG: [[WAKEUP:%.+]] = arc.alloc_state : !arc.state<i64>
+  // CHECK-DAG: [[RESULT:%.+]] = arc.alloc_state : !arc.state<i42>
+  // CHECK-DAG: [[MASK:%.+]] = arc.alloc_state : !arc.state<i1>
+  // CHECK-DAG: [[PREV:%.+]] = arc.alloc_state : !arc.state<i42>
 
   // CHECK: [[ARG:%.+]] = arc.state_read %in_in : <i42>
   // CHECK: [[MASKVAL:%.+]] = arc.state_read [[MASK]] : <i1>
@@ -753,7 +749,7 @@ hw.module @CoroutineSensitiveInstance(in %in: i42, out o: i42) {
   // CHECK: [[BIT:%.+]] = comb.extract [[MASKVAL]] from 0 : (i1) -> i1
   // CHECK: [[MASKED:%.+]] = comb.and [[CHANGED]], [[BIT]] : i1
   // CHECK: [[ANYCHANGE:%.+]] = comb.or {{%.+}}, [[MASKED]] : i1
-  // CHECK: [[NOW:%.+]] = arc.current_time [[CTX]]
+  // CHECK: [[NOW:%.+]] = arc.current_time %arg0
   // CHECK: [[WK:%.+]] = arc.state_read [[WAKEUP]] : <i64>
   // CHECK: [[TIMEREADY:%.+]] = comb.icmp uge [[NOW]], [[WK]] : i64
   // CHECK: [[READY:%.+]] = comb.or [[TIMEREADY]], [[ANYCHANGE]] : i1
@@ -774,9 +770,9 @@ hw.module @CoroutineSensitiveInstance(in %in: i42, out o: i42) {
   // CHECK: }
 
   // CHECK: [[CUR:%.+]] = arc.state_read [[WAKEUP]] : <i64>
-  // CHECK: [[NEXT:%.+]] = arc.get_next_wakeup [[CTX]]
+  // CHECK: [[NEXT:%.+]] = arc.get_next_wakeup %arg0
   // CHECK: [[MIN:%.+]] = arith.minui [[CUR]], [[NEXT]] : i64
-  // CHECK: arc.set_next_wakeup [[CTX]], [[MIN]]
+  // CHECK: arc.set_next_wakeup %arg0, [[MIN]]
   %0 = arc.coroutine.instance @DummyCoroutine(%in) sensitive [true] : (i42) -> i42
 
   // CHECK: [[OUT:%.+]] = arc.state_read [[RESULT]] : <i42>
@@ -791,8 +787,8 @@ hw.module @CoroutineSensitiveInstance(in %in: i42, out o: i42) {
 // CHECK-LABEL: arc.model @CoroutineInsensitiveInstance
 hw.module @CoroutineInsensitiveInstance(in %in: i42, out o: i42) {
   // Allocate i42 result but not previous value
-  // CHECK:     arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i42>
-  // CHECK-NOT: arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i42>
+  // CHECK:     arc.alloc_state : !arc.state<i42>
+  // CHECK-NOT: arc.alloc_state : !arc.state<i42>
 
   // CHECK: [[FALSE:%.+]] = hw.constant false
   // CHECK: [[READY:%.+]] = comb.or %{{.+}}, [[FALSE]] : i1
@@ -822,8 +818,8 @@ hw.module @BasicSignals(in %a : i8, in %en : i1, out o : i8, out p : i8) {
   llhd.assign %t, %x if %en : i8
   %y = llhd.prb %t : i8
   hw.output %x, %y : i8, i8
-  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
-  // CHECK:      [[T:%.+]] = arc.alloc_state %arg0
+  // CHECK:      [[S:%.+]] = arc.alloc_state {name = "s"}
+  // CHECK:      [[T:%.+]] = arc.alloc_state
   // CHECK:      arc.initial {
   // CHECK-NEXT:   [[C0:%.+]] = hw.constant 0 : i8
   // CHECK-NEXT:   arc.state_write [[S]] = [[C0]]
@@ -849,7 +845,7 @@ hw.module @ProbeBeforeAssign(in %a : i8, out o : i8) {
   %x = llhd.prb %s : i8
   llhd.assign %s, %a : i8
   hw.output %x : i8
-  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[S:%.+]] = arc.alloc_state {name = "s"}
   // CHECK:      [[A:%.+]] = arc.state_read %in_a
   // CHECK-NEXT: arc.state_write [[S]] = [[A]]
   // CHECK-NEXT: [[X:%.+]] = arc.state_read [[S]]
@@ -867,7 +863,7 @@ hw.module @TwoAssignsTwoProbes(in %a : i8, in %b : i8, in %en : i1, out o : i8, 
   llhd.assign %s, %b if %en : i8
   %y = llhd.prb %s : i8
   hw.output %x, %y : i8, i8
-  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[S:%.+]] = arc.alloc_state {name = "s"}
   // CHECK:      [[A:%.+]] = arc.state_read %in_a
   // CHECK-NEXT: arc.state_write [[S]] = [[A]]
   // CHECK-DAG:  [[B:%.+]] = arc.state_read %in_b
@@ -888,7 +884,7 @@ hw.module @ProbeOnlyNoAssign(out o : i8) {
   %s = llhd.sig %c0 : <i8>
   %x = llhd.prb %s : i8
   hw.output %x : i8
-  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[S:%.+]] = arc.alloc_state {name = "s"}
   // CHECK:      [[X:%.+]] = arc.state_read [[S]]
   // CHECK-NEXT: arc.state_write %out_o = [[X]]
 }
@@ -904,7 +900,7 @@ hw.module @AssignComputedValue(in %a : i8, in %b : i8, out o : i8) {
   %x = llhd.prb %s : i8
   %r = comb.xor %x, %a : i8
   hw.output %r : i8
-  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[S:%.+]] = arc.alloc_state {name = "s"}
   // CHECK:      [[A:%.+]] = arc.state_read %in_a
   // CHECK:      [[B:%.+]] = arc.state_read %in_b
   // CHECK:      [[SUM:%.+]] = comb.add [[A]], [[B]]
@@ -924,7 +920,7 @@ hw.module @SignalComputedInit(out o : i8) {
   %s = llhd.sig %init : <i8>
   %x = llhd.prb %s : i8
   hw.output %x : i8
-  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[S:%.+]] = arc.alloc_state {name = "s"}
   // CHECK:      arc.initial {
   // CHECK-NEXT:   [[C1:%.+]] = hw.constant 1 : i8
   // CHECK-NEXT:   [[C2:%.+]] = hw.constant 2 : i8
