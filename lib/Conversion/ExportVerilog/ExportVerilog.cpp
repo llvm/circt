@@ -1186,23 +1186,7 @@ public:
     assert(!state.pendingNewline);
     state.pendingNewline = true;
   }
-
-  void startStatement() { emitPendingNewlineIfNeeded(); }
-
-private:
-  void operator=(const EmitterBase &) = delete;
-  EmitterBase(const EmitterBase &) = delete;
-};
-} // end anonymous namespace
-
-template <typename PPS>
-void EmitterBase::emitTextWithSubstitutions(
-    PPS &ps, StringRef string, Operation *op,
-    llvm::function_ref<void(Value)> operandEmitter, ArrayAttr symAttrs) {
-
-  // Perform operand substitions as we emit the line string.  We turn {{42}}
-  // into the value of operand 42.
-  auto namify = [&](Attribute sym, HWSymbolCache::Item item) {
+  StringRef namify(Operation *op, Attribute sym, HWSymbolCache::Item item) {
     // CAVEAT: These accesses can reach into other modules through inner name
     // references, which are currently being processed. Do not add those remote
     // operations to this module's `names`, which is reserved for things named
@@ -1221,7 +1205,38 @@ void EmitterBase::emitTextWithSubstitutions(
       emitError(op, "cannot get name for symbol ") << sym;
     }
     return StringRef("<INVALID>");
-  };
+  }
+
+  std::string formatHierarchicalPath(ArrayRef<Attribute> namepath,
+                                     Operation *op, StringRef sep) {
+    std::string text;
+    for (auto [index, sym] : llvm::enumerate(namepath)) {
+      if (index > 0)
+        text += (sep.empty() ? "." : sep.str());
+      auto innerRef = cast<InnerRefAttr>(sym);
+      auto ref = state.symbolCache.getInnerDefinition(innerRef.getModule(),
+                                                      innerRef.getName());
+      text += namify(op, innerRef, ref).str();
+    }
+
+    return text;
+  }
+
+  void startStatement() { emitPendingNewlineIfNeeded(); }
+
+private:
+  void operator=(const EmitterBase &) = delete;
+  EmitterBase(const EmitterBase &) = delete;
+};
+} // end anonymous namespace
+
+template <typename PPS>
+void EmitterBase::emitTextWithSubstitutions(
+    PPS &ps, StringRef string, Operation *op,
+    llvm::function_ref<void(Value)> operandEmitter, ArrayAttr symAttrs) {
+
+  // Perform operand substitions as we emit the line string.  We turn {{42}}
+  // into the value of operand 42.
 
   // Scan 'line' for a substitution, emitting any non-substitution prefix,
   // then the mentioned operand, chopping the relevant text off 'line' and
@@ -1287,25 +1302,16 @@ void EmitterBase::emitTextWithSubstitutions(
         if (auto fsym = dyn_cast<FlatSymbolRefAttr>(sym)) {
           if (auto *symOp = state.symbolCache.getDefinition(fsym)) {
             if (auto globalRef = dyn_cast<HierPathOp>(symOp)) {
-              auto namepath = globalRef.getNamepathAttr().getValue();
-              for (auto [index, sym] : llvm::enumerate(namepath)) {
-                // Emit the seperator string.
-                if (index > 0)
-                  ps << (fmtOptsStr.empty() ? "." : fmtOptsStr);
-
-                auto innerRef = cast<InnerRefAttr>(sym);
-                auto ref = state.symbolCache.getInnerDefinition(
-                    innerRef.getModule(), innerRef.getName());
-                ps << namify(innerRef, ref);
-              }
+              ps << formatHierarchicalPath(
+                  globalRef.getNamepathAttr().getValue(), op, fmtOptsStr);
             } else {
-              symVerilogName = namify(sym, symOp);
+              symVerilogName = namify(op, sym, symOp);
             }
           }
         } else if (auto isym = dyn_cast<InnerRefAttr>(sym)) {
           auto symOp = state.symbolCache.getInnerDefinition(isym.getModule(),
                                                             isym.getName());
-          symVerilogName = namify(sym, symOp);
+          symVerilogName = namify(op, sym, symOp);
         }
         if (!symVerilogName.empty())
           ps << PPExtString(symVerilogName);
@@ -3009,17 +3015,8 @@ SubExprInfo ExprEmitter::visitSV(XMRRefOp op) {
   auto *module = state.symbolCache.getDefinition(
       cast<InnerRefAttr>(namepath.front()).getModule());
   ps << PPExtString(getSymOpName(module));
-  for (auto sym : namepath) {
-    ps << ".";
-    auto innerRef = cast<InnerRefAttr>(sym);
-    auto ref = state.symbolCache.getInnerDefinition(innerRef.getModule(),
-                                                    innerRef.getName());
-    if (ref.hasPort()) {
-      ps << PPExtString(getPortVerilogName(ref.getOp(), ref.getPort()));
-      continue;
-    }
-    ps << PPExtString(getSymOpName(ref.getOp()));
-  }
+  ps << ".";
+  ps << formatHierarchicalPath(namepath, op, ".");
   auto leaf = op.getVerbatimSuffixAttr();
   if (leaf && leaf.size())
     ps << PPExtString(leaf);
