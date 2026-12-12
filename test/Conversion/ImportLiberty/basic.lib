@@ -85,6 +85,33 @@ library(test) {
     }
   }
 
+  // CHECK-LABEL: hw.module @Constant(
+  // CHECK: %[[TRUE:.*]] = hw.constant true
+  // CHECK: %[[FALSE:.*]] = hw.constant false
+  // CHECK: hw.output %[[TRUE]], %[[FALSE]] : i1, i1
+  cell(Constant) {
+    pin(HI) {
+      direction: output;
+      function: "1";
+    }
+    pin(LO) {
+      direction: output;
+      function: "0";
+    }
+  }
+
+  // CHECK-LABEL: hw.module @ConstantExpression(
+  // CHECK: %[[TRUE:.*]] = hw.constant true
+  // CHECK: %[[FALSE:.*]] = hw.constant false
+  // CHECK: %[[AND:.*]] = comb.and %[[TRUE]], %[[FALSE]] : i1
+  // CHECK: hw.output %[[AND]] : i1
+  cell(ConstantExpression) {
+    pin(Z) {
+      direction: output;
+      function: "1 & 0";
+    }
+  }
+
   // CHECK-LABEL: hw.module.extern @External(
   // CHECK-SAME: in %A : i1 {synth.liberty.pin = {}}
   // CHECK-SAME: out Z : i1 {synth.liberty.pin = {}}
