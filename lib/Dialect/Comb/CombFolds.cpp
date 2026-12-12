@@ -19,6 +19,7 @@
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/KnownBits.h"
+#include <optional>
 
 using namespace mlir;
 using namespace circt;
@@ -1068,6 +1069,97 @@ static bool canonicalizeIdempotentInputs(Op op, PatternRewriter &rewriter) {
   return false;
 }
 
+static bool areComplementValues(Value u, Value v) {
+  Value sub;
+  if (matchPattern(u, m_Complement(m_Any(&sub))) && sub == v)
+    return true;
+  if (matchPattern(v, m_Complement(m_Any(&sub))) && sub == u)
+    return true;
+  return false;
+}
+
+static std::optional<bool>
+evaluateImpliedCondFromFacts(ArrayRef<Value> trueFacts, Value innerCond) {
+  if (trueFacts.empty())
+    return std::nullopt;
+
+  for (Value fact : trueFacts) {
+    if (fact == innerCond)
+      return true;
+    if (areComplementValues(fact, innerCond))
+      return false;
+  }
+
+  if (auto innerAnd = innerCond.getDefiningOp<AndOp>()) {
+    bool allTrue = true;
+    for (Value innerOpnd : innerAnd.getInputs()) {
+      bool opndTrue = false;
+      for (Value fact : trueFacts) {
+        if (fact == innerOpnd) {
+          opndTrue = true;
+          break;
+        }
+        if (areComplementValues(fact, innerOpnd))
+          return false;
+      }
+      if (!opndTrue)
+        allTrue = false;
+    }
+    if (allTrue)
+      return true;
+  }
+
+  if (auto innerOr = innerCond.getDefiningOp<OrOp>()) {
+    bool allFalse = true;
+    for (Value innerOpnd : innerOr.getInputs()) {
+      bool opndFalse = false;
+      for (Value fact : trueFacts) {
+        if (fact == innerOpnd)
+          return true;
+        if (areComplementValues(fact, innerOpnd)) {
+          opndFalse = true;
+          break;
+        }
+      }
+      if (!opndFalse)
+        allFalse = false;
+    }
+    if (allFalse)
+      return false;
+  }
+
+  return std::nullopt;
+}
+
+static std::optional<bool>
+evaluateImpliedMuxCond(Value outerCond, bool outerIsTrue, Value innerCond) {
+  if (outerCond == innerCond)
+    return outerIsTrue;
+  if (areComplementValues(outerCond, innerCond))
+    return !outerIsTrue;
+
+  SmallVector<Value, 4> trueFacts;
+  if (outerIsTrue) {
+    if (auto andOp = outerCond.getDefiningOp<AndOp>())
+      trueFacts.append(andOp.getInputs().begin(), andOp.getInputs().end());
+    else
+      trueFacts.push_back(outerCond);
+  } else {
+    if (auto orOp = outerCond.getDefiningOp<OrOp>()) {
+      for (Value opnd : orOp.getInputs()) {
+        Value sub;
+        if (matchPattern(opnd, m_Complement(m_Any(&sub))))
+          trueFacts.push_back(sub);
+      }
+    } else {
+      Value sub;
+      if (matchPattern(outerCond, m_Complement(m_Any(&sub))))
+        trueFacts.push_back(sub);
+    }
+  }
+  return evaluateImpliedCondFromFacts(trueFacts, innerCond);
+}
+
 LogicalResult AndOp::canonicalize(AndOp op, PatternRewriter &rewriter) {
   if (isOpTriviallyRecursive(op))
     return failure();
@@ -1230,6 +1322,37 @@ LogicalResult AndOp::canonicalize(AndOp op, PatternRewriter &rewriter) {
       replaceOpWithNewOpAndCopyNamehint<MuxOp>(rewriter, op, p, x, zero,
                                                /*isTwoState=*/true);
       return success();
+    }
+  }
+
+  // Fold `and(..., mux(c2, a, b), ...)` when the other operands imply `c2` is
+  // true or false.
+  if (op.getType().isInteger(1) && size >= 2) {
+    for (auto [i, input] : llvm::enumerate(inputs)) {
+      auto muxOp = input.getDefiningOp<MuxOp>();
+      if (!muxOp)
+        continue;
+      SmallVector<Value, 4> trueFacts;
+      for (auto [j, other] : llvm::enumerate(inputs)) {
+        if (j == i)
+          continue;
+        if (auto subAnd = other.getDefiningOp<AndOp>())
+          trueFacts.append(subAnd.getInputs().begin(),
+                           subAnd.getInputs().end());
+        else
+          trueFacts.push_back(other);
+      }
+      if (std::optional<bool> implied =
+              evaluateImpliedCondFromFacts(trueFacts, muxOp.getCond())) {
+        Value chosen = *implied ? muxOp.getTrueValue() : muxOp.getFalseValue();
+        if (chosen != muxOp) {
+          SmallVector<Value, 4> newOperands(inputs.begin(), inputs.end());
+          newOperands[i] = chosen;
+          replaceOpWithNewOpAndCopyNamehint<AndOp>(
+              rewriter, op, op.getType(), newOperands, op.getTwoState());
+          return success();
+        }
+      }
     }
   }
 
@@ -2818,12 +2941,16 @@ LogicalResult MuxRewriter::matchAndRewrite(MuxOp op,
   if (auto falseMux = op.getFalseValue().getDefiningOp<MuxOp>();
       falseMux && falseMux != op) {
     // mux(selector, x, mux(selector, y, z) = mux(selector, x, z)
-    if (op.getCond() == falseMux.getCond() &&
-        falseMux.getFalseValue() != falseMux) {
-      replaceOpWithNewOpAndCopyNamehint<MuxOp>(
-          rewriter, op, op.getCond(), op.getTrueValue(),
-          falseMux.getFalseValue(), op.getTwoStateAttr());
-      return success();
+    if (std::optional<bool> implied = evaluateImpliedMuxCond(
+            op.getCond(), /*outerIsTrue=*/false, falseMux.getCond())) {
+      Value chosen =
+          *implied ? falseMux.getTrueValue() : falseMux.getFalseValue();
+      if (chosen != falseMux) {
+        replaceOpWithNewOpAndCopyNamehint<MuxOp>(rewriter, op, op.getCond(),
+                                                 op.getTrueValue(), chosen,
+                                                 op.getTwoStateAttr());
+        return success();
+      }
     }
 
     // Check to see if we can fold a mux tree into an array_create/get pair.
@@ -2835,11 +2962,16 @@ LogicalResult MuxRewriter::matchAndRewrite(MuxOp op,
   if (auto trueMux = op.getTrueValue().getDefiningOp<MuxOp>();
       trueMux && trueMux != op) {
     // mux(selector, mux(selector, a, b), c) = mux(selector, a, c)
-    if (op.getCond() == trueMux.getCond()) {
-      replaceOpWithNewOpAndCopyNamehint<MuxOp>(
-          rewriter, op, op.getCond(), trueMux.getTrueValue(),
-          op.getFalseValue(), op.getTwoStateAttr());
-      return success();
+    if (std::optional<bool> implied = evaluateImpliedMuxCond(
+            op.getCond(), /*outerIsTrue=*/true, trueMux.getCond())) {
+      Value chosen =
+          *implied ? trueMux.getTrueValue() : trueMux.getFalseValue();
+      if (chosen != trueMux) {
+        replaceOpWithNewOpAndCopyNamehint<MuxOp>(rewriter, op, op.getCond(),
+                                                 chosen, op.getFalseValue(),
+                                                 op.getTwoStateAttr());
+        return success();
+      }
     }
 
     // Check to see if we can fold a mux tree into an array_create/get pair.
