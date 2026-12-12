@@ -2973,6 +2973,58 @@ LogicalResult MuxRewriter::matchAndRewrite(MuxOp op,
     return success();
   }
 
+  // Fold `mux(cond, struct_inject(s, field, v1), struct_inject(s, field, v2))`
+  // into `struct_inject(s, field, mux(cond, v1, v2))`.
+  if (auto trueInject = op.getTrueValue().getDefiningOp<hw::StructInjectOp>(),
+      falseInject = op.getFalseValue().getDefiningOp<hw::StructInjectOp>();
+      trueInject && falseInject &&
+      trueInject.getInput() == falseInject.getInput() &&
+      trueInject.getFieldIndex() == falseInject.getFieldIndex()) {
+    Value fieldMux = rewriter.createOrFold<MuxOp>(
+        op.getLoc(), op.getCond(), trueInject.getNewValue(),
+        falseInject.getNewValue(), op.getTwoState());
+    replaceOpWithNewOpAndCopyNamehint<hw::StructInjectOp>(
+        rewriter, op, op.getType(), trueInject.getInput(),
+        trueInject.getFieldIndexAttr(), fieldMux);
+    return success();
+  }
+
+  // Fold `mux(cond, struct_inject(s, field, v1), s)` into
+  // `struct_inject(s, field, mux(cond, v1, struct_extract(s, field)))`.
+  // Intentionally applied even when `hw.struct_inject` has multiple uses,
+  // trading a duplicate `hw.struct_inject` and an `hw.struct_extract` to turn a
+  // whole-struct mux into a `hw.struct_inject` on `s` so downstream
+  // `hw.struct_extract` operations on other fields can forward directly to `s`.
+  if (auto trueInject = op.getTrueValue().getDefiningOp<hw::StructInjectOp>();
+      trueInject && trueInject.getInput() == op.getFalseValue()) {
+    Value oldField = rewriter.createOrFold<hw::StructExtractOp>(
+        op.getLoc(), trueInject.getNewValue().getType(), op.getFalseValue(),
+        trueInject.getFieldIndexAttr());
+    Value fieldMux = rewriter.createOrFold<MuxOp>(op.getLoc(), op.getCond(),
+                                                  trueInject.getNewValue(),
+                                                  oldField, op.getTwoState());
+    replaceOpWithNewOpAndCopyNamehint<hw::StructInjectOp>(
+        rewriter, op, op.getType(), op.getFalseValue(),
+        trueInject.getFieldIndexAttr(), fieldMux);
+    return success();
+  }
+
+  // Fold `mux(cond, s, struct_inject(s, field, v2))` into
+  // `struct_inject(s, field, mux(cond, struct_extract(s, field), v2))`.
+  if (auto falseInject = op.getFalseValue().getDefiningOp<hw::StructInjectOp>();
+      falseInject && falseInject.getInput() == op.getTrueValue()) {
+    Value oldField = rewriter.createOrFold<hw::StructExtractOp>(
+        op.getLoc(), falseInject.getNewValue().getType(), op.getTrueValue(),
+        falseInject.getFieldIndexAttr());
+    Value fieldMux = rewriter.createOrFold<MuxOp>(
+        op.getLoc(), op.getCond(), oldField, falseInject.getNewValue(),
+        op.getTwoState());
+    replaceOpWithNewOpAndCopyNamehint<hw::StructInjectOp>(
+        rewriter, op, op.getType(), op.getTrueValue(),
+        falseInject.getFieldIndexAttr(), fieldMux);
+    return success();
+  }
+
   // mux(cond, opA(cond), opB(cond)) -> mux(cond, opA(1), opB(0))
   if (op.getTrueValue().getDefiningOp() &&
       op.getTrueValue().getDefiningOp() != op)
