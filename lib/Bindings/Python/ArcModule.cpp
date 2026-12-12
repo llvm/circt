@@ -65,6 +65,14 @@ void circt::python::populateDialectArcSubmodule(nb::module_ &m) {
           },
           nb::arg("cls"), nb::arg("context") = nb::none());
 
+  mlir_type_subclass(m, "ContextType", arcTypeIsAContext)
+      .def_classmethod(
+          "get",
+          [](nb::object cls, MlirContext ctx) {
+            return cls(arcContextTypeGet(ctx));
+          },
+          nb::arg("cls"), nb::arg("context") = nb::none());
+
   mlir_type_subclass(m, "SimModelInstanceType", arcTypeIsASimModelInstance)
       .def_classmethod(
           "get",
