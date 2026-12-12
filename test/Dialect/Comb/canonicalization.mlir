@@ -2568,6 +2568,7 @@ hw.module @narrowShlSingleBitExtractToICmp(in %s: i4, out o: i1) {
   hw.output %res : i1
 }
 
+<<<<<<< HEAD
 // CHECK-LABEL: hw.module @muxOfArrayInjectSameConstIdx(
 // CHECK-DAG: %[[C1:.+]] = hw.constant 1 : i2
 // CHECK-DAG: %[[OLD:.+]] = hw.array_get %arr[%[[C1]]] : !hw.array<4xi8>, i2
@@ -2603,4 +2604,66 @@ hw.module @muxOfTwoArrayInjectsSameDynIdx(in %c: i1, in %arr: !hw.array<4xi8>, i
   %inj2 = hw.array_inject %arr[%idx], %v2 : !hw.array<4xi8>, i2
   %res = comb.mux %c, %inj1, %inj2 : !hw.array<4xi8>
   hw.output %res : !hw.array<4xi8>
+}
+
+// CHECK-LABEL: hw.module @andImpliedMuxCond(
+// CHECK-NOT: comb.mux
+// CHECK: %[[AND:.+]] = comb.and %c, %x : i1
+// CHECK-NEXT: hw.output %[[AND]] : i1
+hw.module @andImpliedMuxCond(in %c: i1, in %x: i1, in %y: i1, out o: i1) {
+  %mux = comb.mux %c, %x, %y : i1
+  %res = comb.and %c, %mux : i1
+  hw.output %res : i1
+}
+
+// CHECK-LABEL: hw.module @andImpliedMuxCondComplement(
+// CHECK-NOT: comb.mux
+// CHECK: %[[TRUE:.+]] = hw.constant true
+// CHECK: %[[NOTC:.+]] = comb.xor %c, %[[TRUE]] : i1
+// CHECK: %[[AND:.+]] = comb.and %[[NOTC]], %y : i1
+// CHECK-NEXT: hw.output %[[AND]] : i1
+hw.module @andImpliedMuxCondComplement(in %c: i1, in %x: i1, in %y: i1, out o: i1) {
+  %true = hw.constant true
+  %notc = comb.xor %c, %true : i1
+  %mux = comb.mux %c, %x, %y : i1
+  %res = comb.and %notc, %mux : i1
+  hw.output %res : i1
+}
+
+// CHECK-LABEL: hw.module @muxImpliedCondAnd(
+// CHECK: %[[AND:.+]] = comb.and %a, %b : i1
+// CHECK: %[[MUX:.+]] = comb.mux %[[AND]], %x, %z : i8
+// CHECK-NEXT: hw.output %[[MUX]] : i8
+hw.module @muxImpliedCondAnd(in %a: i1, in %b: i1, in %x: i8, in %y: i8, in %z: i8, out o: i8) {
+  %cond = comb.and %a, %b : i1
+  %inner = comb.mux %a, %x, %y : i8
+  %res = comb.mux %cond, %inner, %z : i8
+  hw.output %res : i8
+}
+
+// CHECK-LABEL: hw.module @muxImpliedCondComplement(
+// CHECK-NEXT: %[[MUX:.+]] = comb.mux %c, %y, %z : i8
+// CHECK-NEXT: hw.output %[[MUX]] : i8
+hw.module @muxImpliedCondComplement(in %c: i1, in %d: i1, in %x: i8, in %y: i8, in %z: i8, out o: i8) {
+  %true = hw.constant true
+  %notc = comb.xor %c, %true : i1
+  %innerCond = comb.and %notc, %d : i1
+  %inner = comb.mux %innerCond, %x, %y : i8
+  %res = comb.mux %c, %inner, %z : i8
+  hw.output %res : i8
+}
+
+// CHECK-LABEL: hw.module @muxImpliedCondFalseOr(
+// CHECK: %[[TRUE:.+]] = hw.constant true
+// CHECK: %[[NOTA:.+]] = comb.xor %a, %[[TRUE]] : i1
+// CHECK: %[[OR:.+]] = comb.or %[[NOTA]], %b : i1
+// CHECK: %[[MUX:.+]] = comb.mux %[[OR]], %z, %x : i8
+// CHECK-NEXT: hw.output %[[MUX]] : i8
+hw.module @muxImpliedCondFalseOr(in %a: i1, in %b: i1, in %x: i8, in %y: i8, in %z: i8, out o: i8) {
+  %true = hw.constant true
+  %nota = comb.xor %a, %true : i1
+  %cond = comb.or %nota, %b : i1
+  %inner = comb.mux %a, %x, %y : i8
+  %res = comb.mux %cond, %z, %inner : i8
+  hw.output %res : i8
 }
