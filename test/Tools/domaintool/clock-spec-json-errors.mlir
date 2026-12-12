@@ -1,4 +1,4 @@
-// RUN: domaintool --split-input-file --verify-diagnostics --module Foo --domain ClockDomain,A,10 --assign 0 %s
+// RUN: domaintool --split-input-file --verify-diagnostics --module Foo %s
 
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'source_out'}}
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'relationship_out'}}
@@ -25,11 +25,17 @@ om.class @ClockDomain_out(
 }
 
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>
+  %basepath: !om.frozenbasepath
 )  -> (
   A_out: !om.class.type<@ClockDomain_out>
 ) {
+  %name = om.constant "A" : !om.string
+  %period = om.constant #om.integer<10 : si64> : !om.integer
+  %A = om.object @ClockDomain(%basepath, %name, %period) : (
+    !om.frozenbasepath,
+    !om.string,
+    !om.integer
+  ) -> !om.class.type<@ClockDomain>
   %0 = om.object @ClockDomain_out(%basepath, %A, %2) : (
     !om.frozenbasepath,
     !om.class.type<@ClockDomain>,
@@ -42,7 +48,7 @@ om.class @Foo_Class(
 
 // -----
 
-// expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: field 'source_out' has type '!om.integer', expected '!om.string'}}
+// expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: field 'source_out' has type '!om.integer', expected '!om.option<!om.any>'}}
 om.class @ClockDomain(
   %basepath: !om.frozenbasepath,
   %name_in: !om.string,
@@ -67,11 +73,17 @@ om.class @ClockDomain_out(
 }
 
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>
+  %basepath: !om.frozenbasepath
 )  -> (
   A_out: !om.class.type<@ClockDomain_out>
 ) {
+  %name = om.constant "A" : !om.string
+  %period = om.constant #om.integer<10 : si64> : !om.integer
+  %A = om.object @ClockDomain(%basepath, %name, %period) : (
+    !om.frozenbasepath,
+    !om.string,
+    !om.integer
+  ) -> !om.class.type<@ClockDomain>
   %0 = om.object @ClockDomain_out(%basepath, %A, %2) : (
     !om.frozenbasepath,
     !om.class.type<@ClockDomain>,
@@ -90,11 +102,12 @@ om.class @ClockDomain(
   %period_in: !om.integer
 )  -> (
   name_out: !om.string,
-  source_out: !om.string,
+  source_out: !om.option<!om.any>,
   relationship_out: !om.string
 ) {
-  %0 = om.constant "" : !om.string
-  om.class.fields %name_in, %0, %0 : !om.string, !om.string, !om.string
+  %source = om.option_create : !om.option<!om.any>
+  %relationship = om.constant "synchronous" : !om.string
+  om.class.fields %name_in, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
 }
 
 om.class @ClockDomain_out(
@@ -111,8 +124,7 @@ om.class @ClockDomain_out(
 
 // The output domain is unknown, such as with an anonymous domain.
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>
+  %basepath: !om.frozenbasepath
 )  -> (
   B_out: !om.class.type<@ClockDomain_out>
 ) {
@@ -135,11 +147,12 @@ om.class @ClockDomain(
   %period_in: !om.integer
 )  -> (
   name_out: !om.string,
-  source_out: !om.string,
+  source_out: !om.option<!om.any>,
   relationship_out: !om.string
 ) {
-  %0 = om.constant "" : !om.string
-  om.class.fields %name_in, %0, %0 : !om.string, !om.string, !om.string
+  %source = om.option_create : !om.option<!om.any>
+  %relationship = om.constant "synchronous" : !om.string
+  om.class.fields %name_in, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
 }
 
 om.class @ClockDomain_out(
@@ -156,12 +169,11 @@ om.class @ClockDomain_out(
 
 // The output domain is created from an unknown input.
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>,
-  %name: !om.string
+  %basepath: !om.frozenbasepath
 )  -> (
   B_out: !om.class.type<@ClockDomain_out>
 ) {
+  %name = om.unknown : !om.string
   %0 = om.constant #om.integer<10 : si64> : !om.integer
   %1 = om.object @ClockDomain(%basepath, %name, %0) : (
     !om.frozenbasepath,
@@ -186,11 +198,12 @@ om.class @ClockDomain(
   %period_in: !om.integer
 )  -> (
   name_out: !om.string,
-  source_out: !om.string,
+  source_out: !om.option<!om.any>,
   relationship_out: !om.string
 ) {
-  %0 = om.constant "" : !om.string
-  om.class.fields %name_in, %0, %0 : !om.string, !om.string, !om.string
+  %source = om.option_create : !om.option<!om.any>
+  %relationship = om.constant "synchronous" : !om.string
+  om.class.fields %name_in, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
 }
 
 om.class @ClockDomain_out(
@@ -205,11 +218,17 @@ om.class @ClockDomain_out(
 }
 
 om.class @Foo_Class(
-  %basepath: !om.frozenbasepath,
-  %A: !om.class.type<@ClockDomain>
+  %basepath: !om.frozenbasepath
 )  -> (
   A_out: !om.class.type<@ClockDomain_out>
 ) {
+  %name = om.constant "A" : !om.string
+  %period = om.constant #om.integer<10 : si64> : !om.integer
+  %A = om.object @ClockDomain(%basepath, %name, %period) : (
+    !om.frozenbasepath,
+    !om.string,
+    !om.integer
+  ) -> !om.class.type<@ClockDomain>
   %0 = om.object @ClockDomain_out(%basepath, %A, %2) : (
     !om.frozenbasepath,
     !om.class.type<@ClockDomain>,
@@ -219,4 +238,108 @@ om.class @Foo_Class(
   %1 = om.frozenpath_empty
   %2 = om.list_create %1 : !om.frozenpath
   om.class.fields %0 : !om.class.type<@ClockDomain_out>
+}
+
+// -----
+
+// A present source must reference a ClockDomain object.
+om.class @ClockDomain(%basepath: !om.frozenbasepath) -> (
+  name_out: !om.string,
+  source_out: !om.option<!om.any>,
+  relationship_out: !om.string
+) {
+  %name = om.constant "A" : !om.string
+  %integer = om.constant #om.integer<10 : si64> : !om.integer
+  %ref = om.any_cast %integer : (!om.integer) -> !om.any
+  %source = om.option_create %ref : !om.option<!om.any>
+  %relationship = om.constant "synchronous" : !om.string
+  om.class.fields %name, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
+}
+
+om.class @ClockDomain_out(%basepath: !om.frozenbasepath) -> (
+  domainInfo_out: !om.class.type<@ClockDomain>,
+  associations_out: !om.list<!om.frozenpath>
+) {
+  %domain = om.object @ClockDomain(%basepath) : (!om.frozenbasepath) -> !om.class.type<@ClockDomain>
+  %empty = om.list_create : !om.frozenpath
+  // expected-error @below {{field 'source_out' must reference a known 'ClockDomain' object}}
+  om.class.fields %domain, %empty : !om.class.type<@ClockDomain>, !om.list<!om.frozenpath>
+}
+
+om.class @Foo_Class(%basepath: !om.frozenbasepath) -> (A_out: !om.class.type<@ClockDomain_out>) {
+  %out = om.object @ClockDomain_out(%basepath) : (!om.frozenbasepath) -> !om.class.type<@ClockDomain_out>
+  om.class.fields %out : !om.class.type<@ClockDomain_out>
+}
+
+// -----
+
+// An unknown option is not the same as an absent source.
+om.class @ClockDomain(%basepath: !om.frozenbasepath) -> (
+  name_out: !om.string,
+  source_out: !om.option<!om.any>,
+  relationship_out: !om.string
+) {
+  %name = om.constant "A" : !om.string
+  %source = om.unknown : !om.option<!om.any>
+  %relationship = om.constant "synchronous" : !om.string
+  om.class.fields %name, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
+}
+
+om.class @ClockDomain_out(%basepath: !om.frozenbasepath) -> (
+  domainInfo_out: !om.class.type<@ClockDomain>,
+  associations_out: !om.list<!om.frozenpath>
+) {
+  %domain = om.object @ClockDomain(%basepath) : (!om.frozenbasepath) -> !om.class.type<@ClockDomain>
+  %empty = om.list_create : !om.frozenpath
+  // expected-error @below {{domain of class 'ClockDomain' has no known option value for field 'source_out'}}
+  om.class.fields %domain, %empty : !om.class.type<@ClockDomain>, !om.list<!om.frozenpath>
+}
+
+om.class @Foo_Class(%basepath: !om.frozenbasepath) -> (A_out: !om.class.type<@ClockDomain_out>) {
+  %out = om.object @ClockDomain_out(%basepath) : (!om.frozenbasepath) -> !om.class.type<@ClockDomain_out>
+  om.class.fields %out : !om.class.type<@ClockDomain_out>
+}
+
+// -----
+
+// A source that is not itself an output must still have a unique name.
+om.class @ClockDomain(
+  %basepath: !om.frozenbasepath,
+  %name: !om.string,
+  %source: !om.option<!om.any>
+) -> (
+  name_out: !om.string,
+  source_out: !om.option<!om.any>,
+  relationship_out: !om.string
+) {
+  %relationship = om.constant "synchronous" : !om.string
+  om.class.fields %name, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
+}
+
+om.class @ClockDomain_out(
+  %domain: !om.class.type<@ClockDomain>
+) -> (
+  domainInfo_out: !om.class.type<@ClockDomain>,
+  associations_out: !om.list<!om.frozenpath>
+) {
+  %empty = om.list_create : !om.frozenpath
+  om.class.fields %domain, %empty : !om.class.type<@ClockDomain>, !om.list<!om.frozenpath>
+}
+
+om.class @Foo_Class(%basepath: !om.frozenbasepath) -> (
+  A_out: !om.class.type<@ClockDomain_out>,
+  B_out: !om.class.type<@ClockDomain_out>
+) {
+  %nameA = om.constant "A" : !om.string
+  %nameB = om.constant "B" : !om.string
+  %none = om.option_create : !om.option<!om.any>
+  %A = om.object @ClockDomain(%basepath, %nameA, %none) : (!om.frozenbasepath, !om.string, !om.option<!om.any>) -> !om.class.type<@ClockDomain>
+  // expected-error @below {{multiple domains of class 'ClockDomain' are named 'A', but Clock Spec JSON requires unique names}}
+  %duplicate = om.object @ClockDomain(%basepath, %nameA, %none) : (!om.frozenbasepath, !om.string, !om.option<!om.any>) -> !om.class.type<@ClockDomain>
+  %ref = om.any_cast %duplicate : (!om.class.type<@ClockDomain>) -> !om.any
+  %source = om.option_create %ref : !om.option<!om.any>
+  %B = om.object @ClockDomain(%basepath, %nameB, %source) : (!om.frozenbasepath, !om.string, !om.option<!om.any>) -> !om.class.type<@ClockDomain>
+  %a_out = om.object @ClockDomain_out(%A) : (!om.class.type<@ClockDomain>) -> !om.class.type<@ClockDomain_out>
+  %b_out = om.object @ClockDomain_out(%B) : (!om.class.type<@ClockDomain>) -> !om.class.type<@ClockDomain_out>
+  om.class.fields %a_out, %b_out : !om.class.type<@ClockDomain_out>, !om.class.type<@ClockDomain_out>
 }

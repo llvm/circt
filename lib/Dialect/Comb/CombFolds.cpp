@@ -429,8 +429,7 @@ LogicalResult ShlOp::canonicalize(ShlOp op, PatternRewriter &rewriter) {
   size_t newWidth = highestBit + 1;
   if (newWidth < 2 || newWidth >= width)
     return failure();
-  if (computeKnownBits(op.getRhs(), /*maxDepth=*/2).countMinLeadingZeros() <
-      width - newWidth)
+  if (computeKnownBits(op.getRhs()).countMinLeadingZeros() < width - newWidth)
     return failure();
   return success(narrowOperationWidth(op, lowestBit, highestBit, rewriter));
 }
@@ -1574,10 +1573,8 @@ OpFoldResult SubOp::fold(FoldAdaptor adaptor) {
 /// `lhs` can never borrow from bit `numBits`: the smallest possible value of
 /// lhs's low bits must be at least the largest possible value of rhs's.
 static bool subLowBitsCannotBorrow(Value lhs, Value rhs, unsigned numBits) {
-  APInt lhsMin =
-      computeKnownBits(lhs, /*maxDepth=*/2).trunc(numBits).getMinValue();
-  APInt rhsMax =
-      computeKnownBits(rhs, /*maxDepth=*/2).trunc(numBits).getMaxValue();
+  APInt lhsMin = computeKnownBits(lhs).trunc(numBits).getMinValue();
+  APInt rhsMax = computeKnownBits(rhs).trunc(numBits).getMaxValue();
   return lhsMin.uge(rhsMax);
 }
 
@@ -1630,8 +1627,7 @@ static bool addLowBitsCannotCarry(ValueRange operands, unsigned numBits) {
   APInt maxSum = APInt::getZero(numBits);
   for (Value operand : operands) {
     bool overflow;
-    APInt operandMax =
-        computeKnownBits(operand, /*maxDepth=*/2).trunc(numBits).getMaxValue();
+    APInt operandMax = computeKnownBits(operand).trunc(numBits).getMaxValue();
     maxSum = maxSum.uadd_ov(operandMax, overflow);
     if (overflow)
       return false;
@@ -2921,6 +2917,57 @@ LogicalResult MuxRewriter::matchAndRewrite(MuxOp op,
   // mux(cond, repl(n, a1), repl(n, a2)) -> repl(n, mux(cond, a1, a2))
   if (foldMuxOfUniformArrays(op, rewriter))
     return success();
+
+  // Fold `mux(cond, array_inject(arr, idx, v1), array_inject(arr, idx, v2))`
+  // into `array_inject(arr, idx, mux(cond, v1, v2))`.
+  if (auto trueInject = op.getTrueValue().getDefiningOp<hw::ArrayInjectOp>(),
+      falseInject = op.getFalseValue().getDefiningOp<hw::ArrayInjectOp>();
+      trueInject && falseInject &&
+      trueInject.getInput() == falseInject.getInput() &&
+      trueInject.getIndex() == falseInject.getIndex()) {
+    Value elemMux = rewriter.createOrFold<MuxOp>(
+        op.getLoc(), op.getCond(), trueInject.getElement(),
+        falseInject.getElement(), op.getTwoState());
+    replaceOpWithNewOpAndCopyNamehint<hw::ArrayInjectOp>(
+        rewriter, op, trueInject.getInput(), trueInject.getIndex(), elemMux);
+    return success();
+  }
+
+  // Fold `mux(cond, array_inject(arr, idx, v1), arr)` into
+  // `array_inject(arr, idx, mux(cond, v1, array_get(arr, idx)))`.
+  // Note that we intentionally apply this and the symmetric false-branch fold
+  // below even when the `hw.array_inject` has multiple uses, trading a
+  // duplicate `hw.array_inject` and an `hw.array_get` to turn a whole-array mux
+  // into a constant-index `hw.array_inject` on `arr` so downstream
+  // `hw.array_get` operations at other constant indices can forward directly to
+  // `arr`.
+  if (auto trueInject = op.getTrueValue().getDefiningOp<hw::ArrayInjectOp>();
+      trueInject && trueInject.getInput() == op.getFalseValue() &&
+      trueInject.getIndex().getDefiningOp<hw::ConstantOp>()) {
+    Value oldElem = rewriter.createOrFold<hw::ArrayGetOp>(
+        op.getLoc(), op.getFalseValue(), trueInject.getIndex());
+    Value elemMux = rewriter.createOrFold<MuxOp>(op.getLoc(), op.getCond(),
+                                                 trueInject.getElement(),
+                                                 oldElem, op.getTwoState());
+    replaceOpWithNewOpAndCopyNamehint<hw::ArrayInjectOp>(
+        rewriter, op, op.getFalseValue(), trueInject.getIndex(), elemMux);
+    return success();
+  }
+
+  // Fold `mux(cond, arr, array_inject(arr, idx, v2))` into
+  // `array_inject(arr, idx, mux(cond, array_get(arr, idx), v2))`.
+  if (auto falseInject = op.getFalseValue().getDefiningOp<hw::ArrayInjectOp>();
+      falseInject && falseInject.getInput() == op.getTrueValue() &&
+      falseInject.getIndex().getDefiningOp<hw::ConstantOp>()) {
+    Value oldElem = rewriter.createOrFold<hw::ArrayGetOp>(
+        op.getLoc(), op.getTrueValue(), falseInject.getIndex());
+    Value elemMux = rewriter.createOrFold<MuxOp>(
+        op.getLoc(), op.getCond(), oldElem, falseInject.getElement(),
+        op.getTwoState());
+    replaceOpWithNewOpAndCopyNamehint<hw::ArrayInjectOp>(
+        rewriter, op, op.getTrueValue(), falseInject.getIndex(), elemMux);
+    return success();
+  }
 
   // mux(cond, opA(cond), opB(cond)) -> mux(cond, opA(1), opB(0))
   if (op.getTrueValue().getDefiningOp() &&

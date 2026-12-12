@@ -6,7 +6,7 @@ func.func @model_not_found() {
     // expected-error @+1 {{entry block of body region must have the model instance as a single argument}}
     "arc.sim.instantiate"() ({
         ^entry:
-    }) : () -> ()
+    }) : () -> i64
     return
 }
 
@@ -18,7 +18,7 @@ func.func @invalid_arg() {
     // expected-error @+1 {{entry block argument type is not a model instance}}
     "arc.sim.instantiate"() ({
         ^entry(%model: i32):
-    }) : () -> ()
+    }) : () -> i64
     return
 }
 

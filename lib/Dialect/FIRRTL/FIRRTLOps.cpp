@@ -2233,6 +2233,9 @@ ParseResult ClassOp::parse(OpAsmParser &parser, OperationState &result) {
 }
 
 LogicalResult ClassOp::verify() {
+  if (getLinkonceOdr() && getVisibility() != SymbolTable::Visibility::Public)
+    return emitOpError("linkonce_odr requires public visibility");
+
   for (auto operand : getBodyBlock()->getArguments()) {
     auto type = operand.getType();
     if (!isa<PropertyType>(type)) {
@@ -2613,9 +2616,7 @@ InstanceOp::cloneWithErasedPorts(const llvm::BitVector &erasures) {
       getAnnotations().getValue(), newPortAnnotations, getLayers(),
       getLowerToBind(), getDoNotPrint(), getInnerSymAttr());
 
-  if (auto outputFile = (*this)->getAttr("output_file"))
-    clone->setAttr("output_file", outputFile);
-
+  clone->setDiscardableAttrs(getOperation()->getDiscardableAttrDictionary());
   return clone;
 }
 
@@ -2718,9 +2719,7 @@ FInstanceLike InstanceOp::cloneWithInsertedPorts(
       getAnnotations().getValue(), newPortAnnos, getLayers(), getLowerToBind(),
       getDoNotPrint(), getInnerSymAttr());
 
-  if (auto outputFile = (*this)->getAttr("output_file"))
-    clone->setAttr("output_file", outputFile);
-
+  clone->setDiscardableAttrs(getOperation()->getDiscardableAttrDictionary());
   return clone;
 }
 
@@ -3292,9 +3291,7 @@ FInstanceLike InstanceChoiceOp::cloneWithInsertedPorts(
       ArrayAttr::get(context, newPortAnnos), getLayers(), getInnerSymAttr(),
       getInstanceMacroAttr());
 
-  if (auto outputFile = (*this)->getAttr("output_file"))
-    clone->setAttr("output_file", outputFile);
-
+  clone->setDiscardableAttrs(getOperation()->getDiscardableAttrDictionary());
   return clone;
 }
 
@@ -3331,9 +3328,7 @@ InstanceChoiceOp::cloneWithErasedPorts(const llvm::BitVector &erasures) {
       getAnnotationsAttr(), ArrayAttr::get(getContext(), newPortAnnotations),
       getLayers(), getInnerSymAttr(), getInstanceMacroAttr());
 
-  if (auto outputFile = (*this)->getAttr("output_file"))
-    clone->setAttr("output_file", outputFile);
-
+  clone->setDiscardableAttrs(getOperation()->getDiscardableAttrDictionary());
   return clone;
 }
 
@@ -4158,6 +4153,12 @@ void ObjectOp::getAsmResultNames(OpAsmSetValueNameFn setNameFn) {
 //===----------------------------------------------------------------------===//
 // ObjectCreateOp
 //===----------------------------------------------------------------------===//
+
+void ObjectCreateOp::build(OpBuilder &builder, OperationState &state,
+                           ClassLike klass, StringRef name, ValueRange inputs) {
+  build(builder, state, klass.getInstanceType(),
+        StringAttr::get(builder.getContext(), name), inputs);
+}
 
 LogicalResult ObjectCreateOp::verify() {
   unsigned inputIndex = 0;

@@ -30,8 +30,10 @@ struct APICallbacks {
   uint8_t *(*fnAllocInstance)(const ArcRuntimeModelInfo *model,
                               const char *args);
   void (*fnDeleteInstance)(uint8_t *simState);
-  void (*fnOnEval)(uint8_t *simState);
-  void (*fnOnInitialized)(uint8_t *simState);
+  uint64_t (*fnInitialize)(uint8_t *simState);
+  uint64_t (*fnEval)(uint8_t *simState);
+  uint64_t (*fnRun)(uint8_t *simState);
+  uint64_t (*fnFinalize)(uint8_t *simState);
   void (*fnFormat)(const FmtDescriptor *fmt, ...);
   void (*fnFormatToStream)(uint8_t *stream, const FmtDescriptor *fmt, ...);
   uint8_t *(*fnGetStdoutStream)();
@@ -40,8 +42,10 @@ struct APICallbacks {
 
   static constexpr char symNameAllocInstance[] = "arcRuntimeIR_allocInstance";
   static constexpr char symNameDeleteInstance[] = "arcRuntimeIR_deleteInstance";
-  static constexpr char symNameOnEval[] = "arcRuntimeIR_onEval";
-  static constexpr char symNameOnInitialized[] = "arcRuntimeIR_onInitialized";
+  static constexpr char symNameInitialize[] = "arcRuntimeIR_initialize";
+  static constexpr char symNameEval[] = "arcRuntimeIR_eval";
+  static constexpr char symNameRun[] = "arcRuntimeIR_run";
+  static constexpr char symNameFinalize[] = "arcRuntimeIR_finalize";
   static constexpr char symNameFormat[] = "arcRuntimeIR_format";
   static constexpr char symNameFormatToStream[] = "arcRuntimeIR_formatToStream";
   static constexpr char symNameGetStdoutStream[] =

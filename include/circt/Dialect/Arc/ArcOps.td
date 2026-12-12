@@ -479,17 +479,6 @@ def AllocMemoryOp : ArcOp<"alloc_memory", [MemoryEffects<[MemAlloc]>]> {
   }];
 }
 
-def AllocStorageOp : ArcOp<"alloc_storage", [MemoryEffects<[MemAlloc]>]> {
-  let summary = "Allocate contiguous storage space from a larger storage space";
-  let arguments = (ins StorageType:$input,
-                       UI32Attr:$size,
-                       OptionalAttr<I32Attr>:$offset);
-  let results = (outs StorageType:$output);
-  let assemblyFormat = [{
-    $input (`[` $offset^ `]`)? `,` $size attr-dict
-  }];
-}
-
 def RootInputOp : ArcOp<"root_input", [
   DeclareOpInterfaceMethods<OpAsmOpInterface, ["getAsmResultNames"]>
 ]> {
@@ -516,18 +505,16 @@ def RootOutputOp : ArcOp<"root_output", [
 // Storage Access
 //===----------------------------------------------------------------------===//
 
-def AllocatableType : AnyTypeOf<[StateType, MemoryType, StorageType,
-                                 ArrayRefType]>;
+def AllocatableType : AnyTypeOf<[StateType, MemoryType, ArrayRefType]>;
 
 def StorageGetOp : ArcOp<"storage.get", [Pure]> {
-  let summary = "Access an allocated state, memory, or storage slice";
+  let summary = "Access an allocated state or memory";
   let arguments = (ins StorageType:$storage, I32Attr:$offset);
   let results = (outs AllocatableType:$result);
   let assemblyFormat = [{
     $storage `[` $offset `]` attr-dict
     `:` qualified(type($storage)) `->` type($result)
   }];
-  let hasCanonicalizeMethod = 1;
 }
 
 //===----------------------------------------------------------------------===//
@@ -1042,18 +1029,25 @@ def SimInstantiateOp : ArcOp<"sim.instantiate",
    DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
   let summary = "Instantiates an Arc model for simulation";
   let description = [{
-    Creates an instance of an Arc model in scope, in order to simulate it.
-    The model can be used from within the associated region, modelling its
-    lifetime.
+    Creates an instance of an Arc model in scope, in order to simulate it. The
+    model can be used from within the associated region, modelling its lifetime.
+    The model's initial procedures run before the region, and its final
+    procedures run after the region.
+
+    The result is the instance's termination status after the final procedures
+    have run. It is zero if the simulation was not terminated, and the non-zero
+    status of the termination otherwise.
   }];
   let regions = (region SizedRegion<1>:$body);
+  let results = (outs I64:$status);
 
   let arguments = (ins OptionalAttr<FlatSymbolRefAttr>:$runtimeModel,
                        OptionalAttr<StrAttr>:$runtimeArgs);
   let hasRegionVerifier = 1;
   let hasCustomAssemblyFormat = 1;
   let builders = [OpBuilder<(ins), [{
-      build($_builder, $_state, FlatSymbolRefAttr{}, StringAttr{});
+      build($_builder, $_state, $_builder.getI64Type(), FlatSymbolRefAttr{},
+            StringAttr{});
     }]>];
 }
 
@@ -1097,6 +1091,11 @@ def SimStepOp : ArcOp<"sim.step",
     Evaluates one step of the simulation for the provided model instance,
     updating ports accordingly.
 
+    The result is the instance's termination status after the step: zero if
+    the simulation is still running, and the non-zero status of the
+    termination otherwise. Once the simulation is terminated, further steps do
+    not evaluate the model anymore.
+
     If `timePostIncrement` is provided, the instance's simulation time will be
     incremented by the given number in femtoseconds _after_ the step has been
     evaluated.
@@ -1115,14 +1114,46 @@ def SimStepOp : ArcOp<"sim.step",
   }];
   let arguments = (ins SimModelInstance:$instance,
                        Optional<I64>:$timePostIncrement);
+  let results = (outs I64:$status);
   let assemblyFormat =
     [{ $instance (`by` $timePostIncrement^)? attr-dict
         `:` qualified(type($instance)) }];
    let builders = [
     OpBuilder<(ins "mlir::Value":$instance), [{
-      build($_builder, $_state, instance, /*timePostIncrement=*/ Value{});
+      build($_builder, $_state, $_builder.getI64Type(), instance,
+            /*timePostIncrement=*/ Value{});
     }]>
   ];
+}
+
+def SimRunOp : ArcOp<"sim.run", [
+  MemoryEffects<[MemRead, MemWrite]>,
+  DeclareOpInterfaceMethods<SymbolUserOpInterface>
+]> {
+  let summary = "Runs the simulation until it terminates or goes quiescent";
+  let description = [{
+    Repeatedly advances the instance's simulation time to the model's next
+    scheduled wakeup and evaluates one step of the simulation, until the
+    simulation is terminated or the model schedules no further wakeup.
+
+    The result is the instance's termination status after the run: zero if the
+    simulation went quiescent without terminating, and the non-zero status of
+    the termination otherwise. Does nothing if the simulation has already been
+    terminated.
+
+    Example:
+
+    ```mlir
+    arc.sim.instantiate @Foo as %instance {
+      %status = arc.sim.run %instance : !arc.sim.instance<@Foo>
+    }
+    ```
+  }];
+  let arguments = (ins SimModelInstance:$instance);
+  let results = (outs I64:$status);
+  let assemblyFormat = [{
+    $instance attr-dict `:` qualified(type($instance))
+  }];
 }
 
 def SimEmitValueOp : ArcOp<"sim.emit"> {
@@ -1173,6 +1204,13 @@ def ModelOp : ArcOp<"model", [
   let description = [{
     A model with stratified clocks. The `io` optional attribute
     specifies the I/O of the module associated to this model.
+
+    Initially, the body contains the model's entire behavior. State allocation
+    assigns storage offsets to the state and memory allocations in the body.
+    Afterwards, the initial, eval, and final behavior of the model can be
+    extracted into separate functions, which are then referenced through the
+    `initial`, `eval`, and `final` attributes. Once extracted, the body
+    only describes the model's storage layout.
   }];
   let arguments = (ins
     SymbolNameAttr:$sym_name,
@@ -1180,6 +1218,7 @@ def ModelOp : ArcOp<"model", [
     TypeAttrOf<ModuleType>:$io,
     OptionalAttr<UI32Attr>:$storageBytes,
     OptionalAttr<FlatSymbolRefAttr>:$initialFn,
+    OptionalAttr<FlatSymbolRefAttr>:$evalFn,
     OptionalAttr<FlatSymbolRefAttr>:$finalFn,
     OptionalAttr<TraceTapArrayAttr>:$traceTaps);
   let regions = (region SizedRegion<1>:$body);
@@ -1187,8 +1226,9 @@ def ModelOp : ArcOp<"model", [
   let assemblyFormat = [{
     $sym_name `io` $io
     (`storageBytes` $storageBytes^)?
-    (`initializer` $initialFn^)?
-    (`finalizer` $finalFn^)?
+    (`initial` $initialFn^)?
+    (`eval` $evalFn^)?
+    (`final` $finalFn^)?
     (`traceTaps` $traceTaps^)?
     attr-dict-with-keyword $body
   }];
@@ -1404,7 +1444,8 @@ def VectorizeReturnOp : ArcOp<"vectorize.return", [
 }
 
 def RuntimeModelOp : ArcOp<"runtime.model", [
-  HasParent<"::mlir::ModuleOp">, Pure, SymbolName, SymbolVisibility, Symbol
+  HasParent<"::mlir::ModuleOp">, Pure, SymbolName, SymbolVisibility, Symbol,
+  DeclareOpInterfaceMethods<SymbolUserOpInterface>
 ]> {
   let summary = "Provides static metadata of an Arc model used by the runtime";
   let description = [{
@@ -1413,16 +1454,28 @@ def RuntimeModelOp : ArcOp<"runtime.model", [
     - name: Name of the model
     - numStateBytes: Number of bytes required to store the model's internal
         state
+    - initialFn: Optional function that runs the model's initial procedures
+    - evalFn: Function that evaluates the model
+    - finalFn: Optional function that runs the model's final procedures
     - traceTaps: Traced signal metadata
+
+    The model functions take a pointer to the model's storage as their only
+    argument.
   }];
   let arguments = (ins
     SymbolNameAttr:$sym_name,
     OptionalAttr<StrAttr>:$sym_visibility,
     StrAttr:$modelName,
     I64Attr:$numStateBytes,
+    OptionalAttr<FlatSymbolRefAttr>:$initialFn,
+    FlatSymbolRefAttr:$evalFn,
+    OptionalAttr<FlatSymbolRefAttr>:$finalFn,
     OptionalAttr<TraceTapArrayAttr>:$traceTaps);
   let assemblyFormat = [{
     $sym_name $modelName `numStateBytes` $numStateBytes
+    (`initial` $initialFn^)?
+    `eval` $evalFn
+    (`final` $finalFn^)?
     (`traceTaps` $traceTaps^)? attr-dict
   }];
 }

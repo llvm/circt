@@ -169,6 +169,23 @@ hw.module private @struct_create(in %foo: i3, in %bar: i5, out out: !hw.struct<f
   hw.output %s : !hw.struct<foo: i3, bar: i5>
 }
 
+// CHECK-LABEL: @struct_create_single_field(
+hw.module private @struct_create_single_field(in %foo: i3, out out: !hw.struct<foo: i3>) {
+  // CHECK-NEXT: %[[BITCAST:.+]] = hw.bitcast %foo : (i3) -> !hw.struct<foo: i3>
+  // CHECK-NEXT: hw.output %[[BITCAST]]
+  %s = hw.struct_create (%foo) : !hw.struct<foo: i3>
+  hw.output %s : !hw.struct<foo: i3>
+}
+
+// CHECK-LABEL: @struct_create_empty(
+hw.module private @struct_create_empty(out out: !hw.struct<>) {
+  // CHECK-NEXT: %[[C0:.+]] = hw.constant 0 : i0
+  // CHECK-NEXT: %[[BITCAST:.+]] = hw.bitcast %[[C0]] : (i0) -> !hw.struct<>
+  // CHECK-NEXT: hw.output %[[BITCAST]]
+  %s = hw.struct_create () : !hw.struct<>
+  hw.output %s : !hw.struct<>
+}
+
 // CHECK-LABEL: @struct_create_extract_roundtrip(
 hw.module private @struct_create_extract_roundtrip(in %foo: i3, in %bar: i5, out foo_out: i3, out bar_out: i5) {
   // CHECK-NEXT: %[[CONCAT:.+]] = comb.concat %foo, %bar : i3, i5

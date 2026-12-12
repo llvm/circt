@@ -430,23 +430,6 @@ endmodule
 
 // -----
 
-// expected-error @below {{edge-sensitive sequential user-defined primitives are not supported yet}}
-primitive udp_seq(q, clk, rst, d);
-  output reg q;
-  input clk, rst, d;
-  table
-    0    1 ? : ? : 0 ;
-    1    1 ? : ? : 0 ;
-    r    0 0 : ? : 0 ;
-    (0?) 0 1 : ? : 1 ;
-    f    ? ? : ? : - ;
-    *    ? ? : ? : - ;
-    (0x) ? ? : ? : - ;
-  endtable
-endprimitive
-
-// -----
-
 module ReadMemAssoc;
   logic [7:0] amem[int];
   initial begin
@@ -483,7 +466,7 @@ endmodule
 
 module Bar;
   wire [41:0] y;
-  // expected-error @below {{inout port `x` expects '!moore.ref<l9001>' but is connected to '!moore.ref<l42>'}}
+  // expected-error @below {{inout port `x` expects '!moore.net<l9001>' but is connected to '!moore.net<l42>'}}
   Foo foo(y);
 endmodule
 
@@ -496,7 +479,7 @@ endmodule
 
 module Bar;
   wire [1:0] y;
-  // expected-error @below {{inout port `p` expects '!moore.ref<struct<{x: l1, y: l1}>>' but is connected to '!moore.ref<l2>'}}
+  // expected-error @below {{inout port `p` expects '!moore.net<struct<{x: l1, y: l1}>>' but is connected to '!moore.net<l2>'}}
   Foo foo(y);
 endmodule
 
@@ -627,4 +610,37 @@ endprimitive
 
 module TestNoActiveTransitions(input logic d, output logic q);
   udp_no_active_transitions u_nat (q, d);
+endmodule
+
+// -----
+
+// expected-error @below {{dual-edge sequential UDP `udp_dual_edge` is not supported yet}}
+primitive udp_dual_edge(q, clk, d);
+  output reg q;
+  input clk, d;
+  table
+    (01) 0 : ? : 0 ;
+    (01) 1 : ? : 1 ;
+    (10) 0 : ? : 0 ;
+    (10) 1 : ? : 1 ;
+  endtable
+endprimitive
+
+module TestDualEdge(input logic clk, input logic d, output logic q);
+  udp_dual_edge u_de (q, clk, d);
+endmodule
+
+// -----
+
+// expected-error @below {{dual-edge sequential UDP `udp_wildcard_edge` is not supported yet}}
+primitive udp_wildcard_edge(q, clk, d);
+  output reg q;
+  input clk, d;
+  table
+    * 0 : ? : 0 ;
+  endtable
+endprimitive
+
+module TestWildcardEdge(input logic clk, input logic d, output logic q);
+  udp_wildcard_edge u_we (q, clk, d);
 endmodule

@@ -48,7 +48,7 @@ arc.model @Bar io !hw.modty<> storageBytes 9001  {
 // CHECK-LABEL: "name": "Alpha"
 // CHECK: "initialFnSym": "AlphaInitialize"
 // CHECK: "finalFnSym": "AlphaFinalize"
-arc.model @Alpha io !hw.modty<> storageBytes 4 initializer @AlphaInitialize finalizer @AlphaFinalize {
+arc.model @Alpha io !hw.modty<> storageBytes 4 initial @AlphaInitialize final @AlphaFinalize {
 ^bb0(%arg0: !arc.storage):
 }
 

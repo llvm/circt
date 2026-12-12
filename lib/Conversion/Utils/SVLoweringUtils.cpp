@@ -10,6 +10,7 @@
 #include "circt/Dialect/Emit/EmitOps.h"
 #include "circt/Dialect/HW/HWTypes.h"
 #include "circt/Dialect/SV/SVOps.h"
+#include "circt/Dialect/SV/SVTypes.h"
 #include "mlir/IR/SymbolTable.h"
 
 using namespace circt;
@@ -33,8 +34,8 @@ StringAttr getFileDescriptorFragmentSymName(MLIRContext *context) {
 Value createProceduralFileDescriptorGetterCallImpl(OpBuilder &builder,
                                                    Location loc,
                                                    Value fileName) {
-  assert(isa<hw::StringType>(fileName.getType()) &&
-         "expected !hw.string file name");
+  assert(isa<sv::StringType>(fileName.getType()) &&
+         "expected !sv.string file name");
   return sv::FuncCallProceduralOp::create(
              builder, loc, TypeRange{builder.getIntegerType(32)},
              getFileDescriptorGetterSymName(builder.getContext()),
@@ -73,7 +74,7 @@ void sv::emitFileDescriptorRuntime(Operation *fileScopeOp,
   if (!symbolTable.lookup(getterSymName)) {
     SmallVector<hw::ModulePort> ports;
     ports.push_back({builder.getStringAttr("name"),
-                     hw::StringType::get(builder.getContext()),
+                     sv::StringType::get(builder.getContext()),
                      hw::ModulePort::Direction::Input});
     ports.push_back({builder.getStringAttr("fd"), builder.getIntegerType(32),
                      hw::ModulePort::Direction::Output});

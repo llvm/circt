@@ -118,10 +118,6 @@ struct ArcToLLVMOptions : mlir::PassPipelineOptions<ArcToLLVMOptions> {
       *this, "no-generate-driver",
       llvm::cl::desc("Don't emit a simulation driver function for each model"),
       llvm::cl::init(false)};
-  Option<bool> noRuntime{
-      *this, "no-runtime",
-      llvm::cl::desc("Don't emit calls to the runtime library"),
-      llvm::cl::init(false)};
   Option<std::string> extraRuntimeArgs{
       *this, "extra-runtime-args",
       llvm::cl::desc(

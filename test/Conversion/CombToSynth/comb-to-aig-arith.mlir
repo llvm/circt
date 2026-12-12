@@ -2,6 +2,7 @@
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.add},cse))" | FileCheck %s --check-prefix=ALLOW_ADD
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.icmp}))" | FileCheck %s --check-prefix=ALLOW_ICMP
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.add,comb.mul,comb.sub max-emulation-unknown-bits=7},cse))" | FileCheck %s --check-prefix=ALLOW_ARITH
+// RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux adder-architecture=ripple-carry},cse))" | FileCheck %s --check-prefix=PASS_ARCH
 
 // CHECK-LABEL: @parity
 hw.module @parity(in %arg0: i4, out out: i1) {
@@ -125,6 +126,35 @@ hw.module @add_brent_kung(in %lhs: i4, in %rhs: i4, out out: i4) {
   // CHECK-NEXT: hw.output %[[RES]] : i4
   %0 = comb.add %lhs, %rhs {synth.test.arch = "BRENT-KUNG"} : i4
   hw.output %0 : i4
+}
+
+// Testing optimisations when lowering parallel prefix adds with constant bits
+// CHECK-LABEL: @dec_sklanskey
+hw.module @dec_sklanskey(in %lhs: i3, out out: i3) {
+  // CHECK-NEXT: %[[LHS0:.+]] = comb.extract %lhs from 0 : (i3) -> i1
+  // CHECK-NEXT: %[[LHS1:.+]] = comb.extract %lhs from 1 : (i3) -> i1
+  // CHECK-NEXT: %[[LHS2:.+]] = comb.extract %lhs from 2 : (i3) -> i1
+  // CHECK-NEXT: %[[TRUE:.+]] = hw.constant true
+  // Generate & Propagate Signals
+  // CHECK-NEXT: %[[P0:.+]] = comb.xor %[[LHS0]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[G0:.+]] = comb.and %[[LHS0]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[P1:.+]] = comb.xor %[[LHS1]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[G1:.+]] = comb.and %[[LHS1]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[P2:.+]] = comb.xor %[[LHS2]], %[[TRUE]] : i1
+  // CHECK-NEXT: comb.and %[[LHS2]], %[[TRUE]] : i1
+  // Reduction Tree
+  // CHECK-NEXT: %[[G10PRE:.+]] = comb.and %[[TRUE]], %[[G0]] : i1
+  // CHECK-NEXT: %[[G10:.+]] = comb.or %[[G1]], %[[G10PRE]] : i1
+  // CHECK-NEXT: comb.and %[[TRUE]], %[[TRUE]] : i1
+  // CHECK-NEXT: comb.and %[[TRUE]], %[[G10]] : i1
+  // Sum Completion
+  // CHECK-NEXT: %[[S1:.+]] = comb.xor %[[P1]], %[[G0]] : i1
+  // CHECK-NEXT: %[[S2:.+]] = comb.xor %[[P2]], %[[G10]] : i1
+  // CHECK-NEXT: %[[RES:.+]] = comb.concat %[[S2]], %[[S1]], %[[P0]] : i1, i1, i1
+  // CHECK-NEXT: hw.output %[[RES]] : i3
+  %c-1_i3 = hw.constant -1 : i3
+  %0 = comb.add %lhs, %c-1_i3 {synth.test.arch = "SKLANSKEY"} : i3
+  hw.output %0 : i3
 }
 
 // CHECK-LABEL: @add_17
@@ -740,4 +770,48 @@ hw.module @divmods_dynamic(in %lhs: i4, in %rhs: i4, out out_div: i4, out out_mo
   %div = comb.divs %lhs, %rhs : i4
   %mod = comb.mods %lhs, %rhs : i4
   hw.output %div, %mod : i4, i4
+}
+
+// By default, an 8-bit adder lowers to a Sklansky prefix tree (2-input XORs),
+// whereas adder-architecture=ripple-carry lowers it to a 3-input XOR + majority
+// chain. An op-level synth.test.arch attribute still overrides the pass option.
+// PASS_ARCH-LABEL: @add_8_pass_arch
+// PASS_ARCH: comb.xor bin %{{.+}}, %{{.+}} : i1
+// PASS_ARCH: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// CHECK-LABEL: @icmp_8_pass_arch
+// CHECK-NOT: synth.aig.and_inv
+// CHECK: hw.output
+// PASS_ARCH-LABEL: @icmp_8_pass_arch
+// PASS_ARCH: synth.aig.and_inv not
+// PASS_ARCH: comb.or bin
+// PASS_ARCH-LABEL: @add_8_op_overrides_pass_arch
+// PASS_ARCH-NOT: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// PASS_ARCH: hw.output
+hw.module @add_8_pass_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+  %0 = comb.add %lhs, %rhs : i8
+  hw.output %0 : i8
+}
+
+hw.module @icmp_8_pass_arch(in %lhs: i8, in %rhs: i8, out out: i1) {
+  %0 = comb.icmp ult %lhs, %rhs : i8
+  hw.output %0 : i1
+}
+
+hw.module @add_8_op_overrides_pass_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+  %0 = comb.add %lhs, %rhs {synth.test.arch = "SKLANSKEY"} : i8
+  hw.output %0 : i8
+}
+
+// An unrecognized synth.test.arch attribute falls back to the pass option
+// (and to the width heuristic when the pass option is default) instead of
+// crashing.
+// CHECK-LABEL: @add_8_invalid_op_arch
+// CHECK-NOT: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// CHECK: hw.output
+// PASS_ARCH-LABEL: @add_8_invalid_op_arch
+// PASS_ARCH: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// PASS_ARCH: hw.output
+hw.module @add_8_invalid_op_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+  %0 = comb.add %lhs, %rhs {synth.test.arch = "UNKNOWN"} : i8
+  hw.output %0 : i8
 }

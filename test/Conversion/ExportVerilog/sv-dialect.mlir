@@ -1931,12 +1931,12 @@ hw.module @intrinsic(in %clk: i1, out io1: i1, out io2: i1, out io3: i1, out io4
   // CHECK: assign io1 = clk === 1'bx
 
   %1 = sv.constantStr "foo"
-  %2 = sv.system "test$plusargs"(%1) : (!hw.string) -> i1
+  %2 = sv.system "test$plusargs"(%1) : (!sv.string) -> i1
   // CHECK: assign io2 = $test$plusargs("foo")
 
   %_pargs = sv.wire  : !sv.net<i5>
   %3 = sv.read_inout %_pargs : !sv.net<i5>
-  %4 = sv.system "value$plusargs"(%1, %_pargs) : (!hw.string, !sv.net<i5>) -> i1
+  %4 = sv.system "value$plusargs"(%1, %_pargs) : (!sv.string, !sv.net<i5>) -> i1
   // CHECK: assign io3 = $value$plusargs("foo", [[tmp]])
   // CHECK: assign io4 = [[tmp]]
 
@@ -1947,7 +1947,7 @@ hw.module @intrinsic(in %clk: i1, out io1: i1, out io2: i1, out io3: i1, out io4
 hw.module @sformatf(in %a: i1, out o: i1) {
   // CHECK: assign o = $test$plusargs($sformatf("test%d", a))
   %0 = sv.sformatf "test%d" (%a) : i1
-  %1 = sv.system "test$plusargs"(%0) : (!hw.string) -> i1
+  %1 = sv.system "test$plusargs"(%0) : (!sv.string) -> i1
 
   hw.output %1 : i1
 }
@@ -1957,9 +1957,9 @@ hw.module @concat_str(out o: i1) {
   %foo = sv.constantStr "foo"
   %bar = sv.constantStr "bar"
   %baz = sv.constantStr "baz"
-  %cat = sv.concat_str (%foo, %bar, %baz) : !hw.string
+  %cat = sv.concat_str (%foo, %bar, %baz) : !sv.string
   // CHECK: assign o = $test$plusargs({"foo", "bar", "baz"})
-  %0 = sv.system "test$plusargs"(%cat) : (!hw.string) -> i1
+  %0 = sv.system "test$plusargs"(%cat) : (!sv.string) -> i1
   hw.output %0 : i1
 }
 

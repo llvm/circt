@@ -44,6 +44,7 @@ struct MemoryPattern {
   Value writeAddr;               // Write address
   Value writeData;               // Write data
   Value writeEnable;             // Write enable
+  bool invertWriteEnable = false;
   Value readEnable;              // Read enable (optional)
   comb::MuxOp writeMux;          // Mux selecting between old/new memory state
   comb::MuxOp readMux;           // Mux for read data
@@ -113,7 +114,7 @@ bool RegOfVecToMemPass::analyzeMemoryPattern(FirRegOp reg,
   // Find the mux that drives this register
   auto nextValue = reg.getNext();
   auto mux = nextValue.getDefiningOp<comb::MuxOp>();
-  if (!mux)
+  if (!mux || mux != writeMux)
     return false;
 
   LLVM_DEBUG(llvm::dbgs() << "  Found driving mux: " << mux << "\n");
@@ -125,9 +126,14 @@ bool RegOfVecToMemPass::analyzeMemoryPattern(FirRegOp reg,
     return false;
   }
 
-  // Analyze mux inputs: sel ? write_result : current_memory
+  // Analyze mux inputs: sel ? write_result : current_memory (or inverted when
+  // canonicalizer folds an active-low write enable into comb.mux).
   Value writeResult = mux.getTrueValue();
   Value currentMemory = mux.getFalseValue();
+  if (writeResult == reg.getResult()) {
+    std::swap(writeResult, currentMemory);
+    pattern.invertWriteEnable = true;
+  }
 
   // Check if false value is the current register (feedback)
   if (currentMemory != reg.getResult())
@@ -135,7 +141,8 @@ bool RegOfVecToMemPass::analyzeMemoryPattern(FirRegOp reg,
 
   // Look for array_inject operation in write path
   auto arrayInject = writeResult.getDefiningOp<hw::ArrayInjectOp>();
-  if (!arrayInject)
+  if (!arrayInject || arrayInject != writeAccess ||
+      !arrayInject.getResult().hasOneUse())
     return false;
 
   LLVM_DEBUG(llvm::dbgs() << "  Found array_inject: " << arrayInject << "\n");
@@ -153,7 +160,8 @@ bool RegOfVecToMemPass::analyzeMemoryPattern(FirRegOp reg,
   // Check if read goes through output register
   for (auto *readUser : arrayGet.getResult().getUsers()) {
     if (auto outputReg = dyn_cast<FirRegOp>(readUser)) {
-      if (outputReg.getClk() == pattern.clock) {
+      if (outputReg.getClk() == pattern.clock &&
+          outputReg.getNext() == arrayGet.getResult()) {
         LLVM_DEBUG(llvm::dbgs()
                    << "  Found output register: " << outputReg << "\n");
         pattern.outputReg = outputReg;
@@ -208,9 +216,9 @@ bool RegOfVecToMemPass::createFirMemory(MemoryPattern &pattern) {
 
   // Create read port
   auto readAddr = fixZeroWidthAddr(pattern.readAddr);
-  Value readData = FirMemReadOp::create(
-      builder, firMem, readAddr, pattern.clock,
-      /*enable=*/hw::ConstantOp::create(builder, builder.getI1Type(), 1));
+  Value trueVal = hw::ConstantOp::create(builder, builder.getI1Type(), 1);
+  Value readData = FirMemReadOp::create(builder, firMem, readAddr,
+                                        pattern.clock, /*enable=*/trueVal);
 
   LLVM_DEBUG(llvm::dbgs() << "  Created read port\n"
                           << firMem << "\n " << readData);
@@ -218,8 +226,11 @@ bool RegOfVecToMemPass::createFirMemory(MemoryPattern &pattern) {
   Value mask;
   // Create write port
   auto writeAddr = fixZeroWidthAddr(pattern.writeAddr);
-  FirMemWriteOp::create(builder, firMem, writeAddr, pattern.clock,
-                        pattern.writeEnable, pattern.writeData, mask);
+  Value writeEnable = pattern.writeEnable;
+  if (pattern.invertWriteEnable)
+    writeEnable = comb::XorOp::create(builder, writeEnable, trueVal);
+  FirMemWriteOp::create(builder, firMem, writeAddr, pattern.clock, writeEnable,
+                        pattern.writeData, mask);
 
   LLVM_DEBUG(llvm::dbgs() << "  Created write port\n");
 

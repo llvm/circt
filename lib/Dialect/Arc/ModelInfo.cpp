@@ -18,40 +18,10 @@ using namespace mlir;
 using namespace circt;
 using namespace arc;
 
-LogicalResult circt::arc::collectStates(Value storage, unsigned offset,
+LogicalResult circt::arc::collectStates(ModelOp modelOp,
                                         SmallVector<StateInfo> &states) {
-  struct StateCollectionJob {
-    mlir::Value::user_iterator nextToProcess;
-    mlir::Value::user_iterator end;
-    unsigned offset;
-
-    StateCollectionJob(Value storage, unsigned offset)
-        : nextToProcess(storage.user_begin()), end(storage.user_end()),
-          offset(offset) {}
-  };
-
-  SmallVector<StateCollectionJob, 4> jobStack{{storage, offset}};
-
-  while (!jobStack.empty()) {
-    StateCollectionJob &job = jobStack.back();
-
-    if (job.nextToProcess == job.end) {
-      jobStack.pop_back();
-      continue;
-    }
-
-    Operation *op = *job.nextToProcess++;
-    unsigned offset = job.offset;
-
-    if (auto substorage = dyn_cast<AllocStorageOp>(op)) {
-      if (!substorage.getOffset().has_value())
-        return substorage.emitOpError(
-            "without allocated offset; run state allocation first");
-      Value substorageOutput = substorage.getOutput();
-      jobStack.emplace_back(substorageOutput, offset + *substorage.getOffset());
-      continue;
-    }
-
+  for (auto &opRef : modelOp.getBodyBlock()) {
+    Operation *op = &opRef;
     if (!isa<AllocStateOp, RootInputOp, RootOutputOp, AllocMemoryOp>(op))
       continue;
 
@@ -87,7 +57,7 @@ LogicalResult circt::arc::collectStates(Value storage, unsigned offset,
         if (alloc.getTap())
           stateInfo.type = StateInfo::Wire;
       }
-      stateInfo.offset = opOffset.getValue().getZExtValue() + offset;
+      stateInfo.offset = opOffset.getValue().getZExtValue();
       stateInfo.numBits = cast<StateType>(result.getType()).getBitWidth();
       for (auto name : names) {
         stateInfo.name = name.getValue();
@@ -104,7 +74,7 @@ LogicalResult circt::arc::collectStates(Value storage, unsigned offset,
       auto memType = memOp.getType();
       auto intType = memType.getWordType();
       stateInfo.type = StateInfo::Memory;
-      stateInfo.offset = opOffset.getValue().getZExtValue() + offset;
+      stateInfo.offset = opOffset.getValue().getZExtValue();
       stateInfo.numBits = intType.getWidth();
       stateInfo.memoryStride = stride.getValue().getZExtValue();
       stateInfo.memoryDepth = memType.getNumWords();
@@ -126,16 +96,15 @@ LogicalResult circt::arc::collectModels(mlir::ModuleOp module,
     if (!modelOp.getStorageBytes().has_value())
       return modelOp->emitOpError(
           "missing `storageBytes` attribute; run state allocation first");
-    auto storageArg = modelOp.getBody().getArgument(0);
-
     SmallVector<StateInfo> states;
-    if (failed(collectStates(storageArg, 0, states)))
+    if (failed(collectStates(modelOp, states)))
       return failure();
     llvm::stable_sort(states,
                       [](auto &a, auto &b) { return a.offset < b.offset; });
     models.emplace_back(std::string(modelOp.getName()),
                         *modelOp.getStorageBytes(), std::move(states),
-                        modelOp.getInitialFnAttr(), modelOp.getFinalFnAttr());
+                        modelOp.getInitialFnAttr(), modelOp.getEvalFnAttr(),
+                        modelOp.getFinalFnAttr());
   }
 
   return success();
@@ -153,6 +122,8 @@ void circt::arc::serializeModelInfoToJson(llvm::raw_ostream &outputStream,
         json.attribute("initialFnSym", !model.initialFnSym
                                            ? ""
                                            : model.initialFnSym.getValue());
+        json.attribute("evalFnSym",
+                       !model.evalFnSym ? "" : model.evalFnSym.getValue());
         json.attribute("finalFnSym",
                        !model.finalFnSym ? "" : model.finalFnSym.getValue());
         json.attributeArray("states", [&] {
@@ -196,10 +167,8 @@ circt::arc::ModelInfoAnalysis::ModelInfoAnalysis(Operation *container) {
 
   for (auto modelOp :
        container->getRegion(0).getBlocks().front().getOps<ModelOp>()) {
-    auto storageArg = modelOp.getBody().getArgument(0);
-
     SmallVector<StateInfo> states;
-    if (failed(collectStates(storageArg, 0, states))) {
+    if (failed(collectStates(modelOp, states))) {
       assert(false && "Failed to collect model states");
       continue;
     }
@@ -209,6 +178,7 @@ circt::arc::ModelInfoAnalysis::ModelInfoAnalysis(Operation *container) {
            "Expected size of storage to be known");
     infoMap.try_emplace(modelOp, std::string(modelOp.getName()),
                         *modelOp.getStorageBytes(), std::move(states),
-                        modelOp.getInitialFnAttr(), modelOp.getFinalFnAttr());
+                        modelOp.getInitialFnAttr(), modelOp.getEvalFnAttr(),
+                        modelOp.getFinalFnAttr());
   }
 }

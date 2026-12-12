@@ -11,9 +11,29 @@
 - **Faster serial list decoding.** `SerialListTypeDeserializer` copies whole
   frames straight from each message and grows its frame vector
   geometrically, roughly halving the cost per frame.
+- **Fewer context switches on polled reads.** `PollingBuffer` fulfils a
+  waiting reader's promise after releasing its lock, so the woken reader's
+  next `readAsync()` doesn't block on it.
+- **Generated whole-array accessors copy bytes where the layout allows.**
+  Byte-aligned arrays of 8-bit integers, of whole-byte structs and unions,
+  and (on little-endian hosts) of 16-, 32- and 64-bit integers are one byte
+  copy: ~1 ns for 64 bytes, down from ~30 ns. Regenerate headers to benefit.
 
 ### Fixed
 
+- **Cosim's device-to-host memory writes no longer tear 64-bit words.**
+  `CosimHostMem` stored DMA write data a byte at a time, low byte first, so a
+  host thread polling a 64-bit value (such as a DMA engine's published ring
+  index) could read new low bytes with old high bytes. A real host's memory
+  system doesn't do that. A write is now stored as a sequence of naturally
+  aligned atomic stores, each as large as possible up to 64 bits, so a host
+  thread polling with atomic loads sees each aligned word change at once.
+- **Cosim's device reads of host memory no longer tear 64-bit words.**
+  `CosimHostMem` read DMA read data a byte at a time, so a device reading a
+  64-bit value a host thread was updating (such as a ring index the host
+  publishes) could get a mix of old and new bytes. Reads now load host memory
+  with the same naturally aligned atomic accesses as writes, so a host thread
+  updating with atomic stores never has its aligned word read half-written.
 - **Cosim no longer drops bits of host-to-device messages under Questa.**
   `Cosim_Endpoint_FromHost` copied the last byte of a message whose width
   isn't a multiple of 8 out of the DPI call's buffer with a continuous

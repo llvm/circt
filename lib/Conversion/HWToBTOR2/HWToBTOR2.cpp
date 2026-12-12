@@ -1216,11 +1216,7 @@ public:
               sv::VerbatimExprOp, sv::VerbatimExprSEOp, sv::IfOp, sv::IfDefOp,
               sv::IfDefProceduralOp, sv::AlwaysCombOp, seq::InitialOp,
               sv::AlwaysFFOp, seq::InitialOp, seq::YieldOp, hw::OutputOp,
-              hw::HWModuleOp, verif::FormalOp,
-              // Specifically ignore printfs, as we can't do anything with them
-              // in btor2
-              verif::FormatVerilogStringOp, verif::PrintOp>(
-            [&](auto expr) { ignore(op); })
+              hw::HWModuleOp, verif::FormalOp>([&](auto expr) { ignore(op); })
 
         // Anything else is considered unsupported and might cause a wrong
         // behavior if ignored, so an error is thrown

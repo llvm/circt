@@ -105,7 +105,6 @@ struct OpLowering {
   LogicalResult lower(hw::OutputOp op);
   LogicalResult lower(seq::InitialOp op);
   LogicalResult lower(llhd::FinalOp op);
-  LogicalResult lower(llhd::CurrentTimeOp op);
   LogicalResult lower(llhd::SignalOp op);
   LogicalResult lower(llhd::AssignOp op);
   LogicalResult lower(sim::ClockedTerminateOp op);
@@ -208,7 +207,8 @@ LogicalResult ModuleLowering::run() {
   auto modelOp = ModelOp::create(
       builder, moduleOp.getLoc(), moduleOp.getModuleNameAttr(),
       /*sym_visibility=*/{}, TypeAttr::get(moduleOp.getModuleType()),
-      IntegerAttr{}, FlatSymbolRefAttr{}, FlatSymbolRefAttr{}, ArrayAttr{});
+      IntegerAttr{}, FlatSymbolRefAttr{}, FlatSymbolRefAttr{},
+      FlatSymbolRefAttr{}, ArrayAttr{});
   auto &modelBlock = modelOp.getBody().emplaceBlock();
   storageArg = modelBlock.addArgument(StorageType::get(builder.getContext()),
                                       modelOp.getLoc());
@@ -457,7 +457,7 @@ LogicalResult OpLowering::lower() {
       // Operations with special lowering.
       .Case<StateOp, sim::DPICallOp, MemoryOp, TapOp, InstanceOp,
             CoroutineInstanceOp, hw::TriggeredOp, hw::OutputOp, seq::InitialOp,
-            llhd::FinalOp, llhd::CurrentTimeOp, llhd::SignalOp, llhd::AssignOp,
+            llhd::FinalOp, llhd::SignalOp, llhd::AssignOp,
             sim::ClockedTerminateOp>([&](auto op) { return lower(op); })
 
       // Operations that should be skipped entirely and never land on the
@@ -1157,20 +1157,6 @@ LogicalResult OpLowering::lower(seq::InitialOp op) {
   IRMapping bodyMapping;
   auto *initialBlock = module.initialBuilder.getBlock();
 
-  // Pre-lower all llhd.current_time ops inside the body. This reuses the
-  // existing lower(llhd::CurrentTimeOp) logic which handles Phase::Initial
-  // by replacing with constant 0 time.
-  auto result = op.walk([&](llhd::CurrentTimeOp timeOp) {
-    if (failed(lower(timeOp)))
-      return WalkResult::interrupt();
-    auto loweredTime = module.loweredValues.lookup({timeOp.getResult(), phase});
-    timeOp.replaceAllUsesWith(loweredTime);
-    timeOp.erase();
-    return WalkResult::advance();
-  });
-  if (result.wasInterrupted())
-    return failure();
-
   for (auto &bodyOp : op.getOps()) {
     if (isa<seq::YieldOp>(bodyOp))
       continue;
@@ -1243,20 +1229,6 @@ LogicalResult OpLowering::lower(llhd::FinalOp op) {
   if (initial)
     return success();
 
-  // Pre-lower all llhd.current_time ops inside the body. This reuses the
-  // existing lower(llhd::CurrentTimeOp) logic which handles Phase::Final
-  // by replacing with arc.current_time.
-  auto result = op.walk([&](llhd::CurrentTimeOp timeOp) {
-    if (failed(lower(timeOp)))
-      return WalkResult::interrupt();
-    auto loweredTime = module.loweredValues.lookup({timeOp.getResult(), phase});
-    timeOp.replaceAllUsesWith(loweredTime);
-    timeOp.erase();
-    return WalkResult::advance();
-  });
-  if (result.wasInterrupted())
-    return failure();
-
   // Handle the simple case where the final op contains only one block, which we
   // can inline directly.
   if (op.getBody().hasOneBlock()) {
@@ -1280,46 +1252,15 @@ LogicalResult OpLowering::lower(llhd::FinalOp op) {
   return success();
 }
 
-/// Lower `llhd.current_time` based on the current phase:
-/// - Phase::Initial: Replace with constant 0 time.
-/// - Phase::Old, Phase::New, Phase::Final: Replace with `arc.current_time`
-///   followed by `llhd.int_to_time`.
-LogicalResult OpLowering::lower(llhd::CurrentTimeOp op) {
-  if (initial)
-    return success();
-
-  auto loc = op.getLoc();
-  Value time;
-
-  switch (phase) {
-  case Phase::Initial: {
-    // During initialization, time is always 0.
-    auto zeroInt = hw::ConstantOp::create(
-        module.initialBuilder, loc, module.initialBuilder.getI64Type(), 0);
-    time = llhd::IntToTimeOp::create(module.initialBuilder, loc, zeroInt);
-    break;
-  }
-  case Phase::Old:
-  case Phase::New:
-  case Phase::Final: {
-    // Get the current time from storage.
-    auto &builder = module.getBuilder(phase);
-    auto timeInt = CurrentTimeOp::create(builder, loc, module.arcContext);
-    time = llhd::IntToTimeOp::create(builder, loc, timeInt);
-    break;
-  }
-  }
-
-  module.loweredValues[{op.getResult(), phase}] = time;
-  return success();
-}
-
 LogicalResult OpLowering::lower(sim::ClockedTerminateOp op) {
   if (phase != Phase::New)
     return success();
 
-  if (initial)
+  if (initial) {
+    lowerValue(op.getClock(), Phase::New);
+    lowerValue(op.getCondition(), phase);
     return success();
+  }
 
   auto ifClockOp = createIfClockOp(op.getClock());
   if (!ifClockOp)

@@ -9,11 +9,13 @@ firrtl.circuit "Foo" {
   //   2. A second that returns this user-provided information and includes the
   //      domain information.
   // CHECK-LABEL: firrtl.class @ClockDomain
+  // CHECK-SAME: attributes {linkonce_odr}
   // CHECK-LABEL: firrtl.class @ClockDomain_out
   // CHECK-SAME:    in %domainInfo_in: !firrtl.class<@ClockDomain()>
   // CHECK-SAME:    out %domainInfo_out: !firrtl.class<@ClockDomain()>
   // CHECK-SAME:    in %associations_in: !firrtl.list<path>
   // CHECK-SAME:    out %associations_out: !firrtl.list<path>
+  // CHECK-SAME: attributes {linkonce_odr}
   // CHECK-NEXT:    firrtl.propassign %domainInfo_out, %domainInfo_in
   // CHECK-NEXT:    firrtl.propassign %associations_out, %associations_in
   firrtl.domain @ClockDomain
@@ -576,7 +578,7 @@ firrtl.circuit "DomainCreate" {
     // CHECK-NEXT: %[[list:.+]] = firrtl.list.create :
     // CHECK-NEXT: firrtl.propassign %[[associations_in]], %[[list]]
     // CHECK-NEXT: firrtl.propassign %A_out, %A_object :
-    // CHECK-NEXT: %my_domain = firrtl.object @ClockDomain()
+    // CHECK-NEXT: %my_domain = firrtl.object.create() : () -> !firrtl.class<@ClockDomain()>
     // CHECK-NEXT: firrtl.propassign %[[domainInfo_in]], %my_domain
     %my_domain = firrtl.domain.create : !firrtl.domain<@ClockDomain()>
     firrtl.domain.define %A, %my_domain : !firrtl.domain<@ClockDomain()>
@@ -606,11 +608,7 @@ firrtl.circuit "DomainCreateWithMixedValues" {
     out %A: !firrtl.domain<@ClockDomain(name: !firrtl.string, period: !firrtl.integer)>
   ) {
     // CHECK:      %[[name_const:.+]] = firrtl.string "FastClock"
-    // CHECK-NEXT: %my_domain = firrtl.object @ClockDomain(
-    // CHECK-NEXT: %[[name_in:.+]] = firrtl.object.subfield %my_domain[name_in]
-    // CHECK-NEXT: firrtl.propassign %[[name_in]], %[[name_const]]
-    // CHECK-NEXT: %[[period_in:.+]] = firrtl.object.subfield %my_domain[period_in]
-    // CHECK-NEXT: firrtl.propassign %[[period_in]], %clk_period
+    // CHECK-NEXT: %my_domain = firrtl.object.create(%[[name_const]], %clk_period) : (!firrtl.string, !firrtl.integer) -> !firrtl.class<@ClockDomain(
     %name = firrtl.string "FastClock"
     %my_domain = firrtl.domain.create(%name, %clk_period) : !firrtl.domain<@ClockDomain(name: !firrtl.string, period: !firrtl.integer)>
     firrtl.domain.define %A, %my_domain : !firrtl.domain<@ClockDomain(name: !firrtl.string, period: !firrtl.integer)>
@@ -637,15 +635,7 @@ firrtl.circuit "DomainSubfield" {
     // CHECK:      %[[b_out:.+]] = firrtl.object.subfield %A[b_out]
     // CHECK:      %[[c_out:.+]] = firrtl.object.subfield %A[c_out]
     // CHECK:      %[[d_out:.+]] = firrtl.object.subfield %A[d_out]
-    // CHECK:      %C = firrtl.object @ClockDomain
-    // CHECK:      %[[a_in:.+]] = firrtl.object.subfield %C[a_in]
-    // CHECK-NEXT: firrtl.propassign %[[a_in]], %[[a_out]]
-    // CHECK:      %[[b_in:.+]] = firrtl.object.subfield %C[b_in]
-    // CHECK-NEXT: firrtl.propassign %[[b_in]], %[[b_out]]
-    // CHECK:      %[[c_in:.+]] = firrtl.object.subfield %C[c_in]
-    // CHECK-NEXT: firrtl.propassign %[[c_in]], %[[c_out]]
-    // CHECK:      %[[d_in:.+]] = firrtl.object.subfield %C[d_in]
-    // CHECK-NEXT: firrtl.propassign %[[d_in]], %[[d_out]]
+    // CHECK:      %C = firrtl.object.create(%[[a_out]], %[[b_out]], %[[c_out]], %[[d_out]])
     // CHECK:      %[[unused_a:.+]] = firrtl.object.subfield %A[a_out]
     // CHECK:      %[[unused_c:.+]] = firrtl.object.subfield %A[c_out]
     %a = firrtl.domain.subfield %A["a"] : !firrtl.domain<@ClockDomain(a: !firrtl.integer, b: !firrtl.integer, c: !firrtl.integer, d: !firrtl.integer)>
@@ -686,7 +676,7 @@ firrtl.circuit "WireWithPortDomain" {
 firrtl.circuit "WireWithCreateDomain" {
   firrtl.domain @ClockDomain
   // CHECK-LABEL: firrtl.module @WireWithCreateDomain()
-  // CHECK-NEXT:    %my_domain = firrtl.object @ClockDomain()
+  // CHECK-NEXT:    %my_domain = firrtl.object.create() : () -> !firrtl.class<@ClockDomain()>
   // CHECK-NEXT:    %w = firrtl.wire : !firrtl.uint<1>
   firrtl.module @WireWithCreateDomain() {
     %my_domain = firrtl.domain.create : !firrtl.domain<@ClockDomain()>
@@ -703,7 +693,7 @@ firrtl.circuit "DomainWireUsedByWire" {
   // CHECK-LABEL: firrtl.module @DomainWireUsedByWire()
   // CHECK-NEXT:    %domain_wire = firrtl.wire : !firrtl.class<@ClockDomain()>
   // CHECK-NEXT:    %w = firrtl.wire : !firrtl.uint<1>
-  // CHECK-NEXT:    %actual_domain = firrtl.object @ClockDomain()
+  // CHECK-NEXT:    %actual_domain = firrtl.object.create() : () -> !firrtl.class<@ClockDomain()>
   // CHECK-NEXT:    firrtl.propassign %domain_wire, %actual_domain : !firrtl.class<@ClockDomain()>
   // CHECK-NEXT:  }
   firrtl.module @DomainWireUsedByWire() {
@@ -722,9 +712,7 @@ firrtl.circuit "DrivenWireSubfield" {
   firrtl.domain @ClockDomain [#firrtl.domain.field<"source", !firrtl.string>]
   // CHECK-LABEL: firrtl.module @DrivenWireSubfield(
   // CHECK-NEXT:    %[[name:.+]] = firrtl.string "clk"
-  // CHECK-NEXT:    %src = firrtl.object @ClockDomain(
-  // CHECK-NEXT:    %[[src_in:.+]] = firrtl.object.subfield %src[source_in]
-  // CHECK-NEXT:    firrtl.propassign %[[src_in]], %[[name]]
+  // CHECK-NEXT:    %src = firrtl.object.create(%[[name]]) : (!firrtl.string) -> !firrtl.class<@ClockDomain(
   // CHECK-NEXT:    %wire = firrtl.wire : !firrtl.class<@ClockDomain(in source_in: !firrtl.string, out source_out: !firrtl.string)>
   // CHECK-NEXT:    firrtl.propassign %wire, %src : !firrtl.class<@ClockDomain(in source_in: !firrtl.string, out source_out: !firrtl.string)>
   // CHECK-NEXT:    %[[wire_out:.+]] = firrtl.object.subfield %wire[source_out]
@@ -817,7 +805,7 @@ firrtl.circuit "ReadOutput" {
     // CHECK-NEXT: %[[A_domainInfo_in:.+]] = firrtl.object.subfield %A_object[domainInfo_in]
     // CHECK:      %[[name_out:.+]] = firrtl.object.subfield %[[wire]][name_out]
     // CHECK-NEXT: firrtl.propassign %name, %[[name_out]]
-    // CHECK:      %d = firrtl.object @ClockDomain(
+    // CHECK:      %d = firrtl.object.create({{.*}}) : (!firrtl.string) -> !firrtl.class<@ClockDomain(
     // CHECK:      firrtl.propassign %[[wire]], %d :
     // CHECK-NEXT: firrtl.propassign %[[A_domainInfo_in]], %[[wire]] :
     %0 = firrtl.domain.subfield %A[name] : !firrtl.domain<@ClockDomain(name: !firrtl.string)>

@@ -1717,3 +1717,46 @@ hw.module @MixedDelaysOnDisjointSlots(in %v: i8, in %w: i8) {
     llhd.halt
   }
 }
+
+// Skip promotion when a folded projection itself is live across an `llhd.wait`
+// boundary, since wait capture rewrites post-wait uses of the projection into a
+// block argument.
+// CHECK-LABEL: @SkipWaitCapturedFoldedProjection
+hw.module @SkipWaitCapturedFoldedProjection(in %u: !hw.array<2xi8>, in %idx: i1, in %v: i8, in %w: i8) {
+  %d = llhd.constant_time <1ns, 0d>
+  %false = hw.constant false
+  %a = llhd.sig %u : <!hw.array<2xi8>>
+  // CHECK: llhd.process {
+  llhd.process {
+    %e0 = llhd.sig.array_get %a[%false] : <!hw.array<2xi8>>
+    llhd.assign %e0, %w : i8
+    %elem = llhd.sig.array_get %a[%idx] : <!hw.array<2xi8>>
+    llhd.wait delay %d, ^bb1
+  ^bb1:
+    // CHECK: ^bb1(%[[ARG:.+]]: !llhd.ref<i8>):
+    // CHECK-NEXT: llhd.assign %[[ARG]], %v : i8
+    llhd.assign %elem, %v : i8
+    llhd.halt
+  }
+}
+
+// Skip promotion when the slot value itself is live across an `llhd.wait`
+// boundary, since wait capture rewrites post-wait uses of the slot into a block
+// argument.
+// CHECK-LABEL: @SkipWaitCapturedSlot
+hw.module @SkipWaitCapturedSlot(in %u: !hw.array<2xi8>, in %v: i8, in %w: i8) {
+  %d = llhd.constant_time <1ns, 0d>
+  %false = hw.constant false
+  %a = llhd.sig %u : <!hw.array<2xi8>>
+  // CHECK: llhd.process {
+  llhd.process {
+    %e0 = llhd.sig.array_get %a[%false] : <!hw.array<2xi8>>
+    llhd.assign %e0, %w : i8
+    llhd.wait delay %d, ^bb1
+  ^bb1:
+    // CHECK: ^bb1(%[[ARG:.+]]: !llhd.ref<i8>):
+    // CHECK-NEXT: llhd.assign %[[ARG]], %v : i8
+    llhd.assign %e0, %v : i8
+    llhd.halt
+  }
+}

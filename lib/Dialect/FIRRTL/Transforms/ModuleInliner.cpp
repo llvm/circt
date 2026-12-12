@@ -317,7 +317,7 @@ public:
   ArrayRef<FModuleOp> getSchedule() const { return schedule; }
 
 #if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
-  void dump() const {
+  LLVM_DUMP_METHOD void dump() const {
     auto &os = llvm::dbgs();
     auto printOne = [&os](StringRef name, ModuleInfo info) {
       os << "@" << name << ": inline=" << info.hasInline

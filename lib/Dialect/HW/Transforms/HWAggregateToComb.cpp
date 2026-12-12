@@ -336,9 +336,11 @@ struct HWStructCreateOpConversion : OpConversionPattern<hw::StructCreateOp> {
   LogicalResult
   matchAndRewrite(hw::StructCreateOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    // Lower struct_create to comb.concat. The first field occupies the MSBs, so
-    // we concatenate fields in order (comb.concat places first operand at MSB).
-    rewriter.replaceOpWithNewOp<comb::ConcatOp>(op, adaptor.getInput());
+    // Lower struct_create to comb.concat (folding single-field and empty
+    // structs). The first field occupies the MSBs, so we concatenate fields in
+    // order (comb.concat places first operand at MSB).
+    rewriter.replaceOp(op, rewriter.createOrFold<comb::ConcatOp>(
+                               op.getLoc(), adaptor.getInput()));
     return success();
   }
 };

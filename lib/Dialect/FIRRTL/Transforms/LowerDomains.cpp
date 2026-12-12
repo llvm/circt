@@ -610,23 +610,11 @@ LogicalResult LowerModule::lowerModule() {
         OpBuilder builder(createDomain);
         auto classIn =
             domainToClasses.at(createDomain.getDomainAttr().getAttr()).input;
-        auto object = ObjectOp::create(builder, createDomain.getLoc(), classIn,
-                                       createDomain.getNameAttr());
+        auto object = ObjectCreateOp::create(
+            builder, createDomain.getLoc(), classIn.getInstanceType(),
+            createDomain.getNameAttr(), createDomain.getFieldValues());
         instanceGraph.lookup(op)->addInstance(object,
                                               instanceGraph.lookup(classIn));
-
-        // Get field values from the DomainCreateOp
-        auto fieldValues = createDomain.getFieldValues();
-
-        // Each domain field is lowered to an input port (fieldIdx * 2) and an
-        // output port (fieldIdx * 2 + 1). Assign field values to input ports.
-        for (auto [fieldIdx, fieldValue] : llvm::enumerate(fieldValues)) {
-          auto inputPortIdx = fieldIdx * 2;
-          auto subfield = ObjectSubfieldOp::create(
-              builder, createDomain.getLoc(), object, inputPortIdx);
-          PropAssignOp::create(builder, createDomain.getLoc(), subfield,
-                               fieldValue);
-        }
 
         createDomain.replaceAllUsesWith(UnrealizedConversionCastOp::create(
             builder, createDomain.getLoc(), {createDomain.getType()},
@@ -922,6 +910,10 @@ LogicalResult LowerCircuit::lowerDomain(DomainOp op) {
   };
   connectPairWise(classIn);
   connectPairWise(classOut);
+
+  // Mark `linkonce_odr` to link same domains in separate artifacts.
+  classIn.setLinkonceOdr(true);
+  classOut.setLinkonceOdr(true);
 
   classes.insert({name, {classIn, classOut}});
   instanceGraph.addModule(classIn);

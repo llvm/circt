@@ -401,6 +401,9 @@ struct Context {
   FailureOr<moore::SVModuleOp>
   convertUserDefinedPrimitiveDef(const slang::ast::PrimitiveSymbol &primitive);
 
+  FailureOr<moore::SVModuleOp> convertCombinationalUserDefinedPrimitiveDef(
+      moore::SVModuleOp moduleOp, const slang::ast::PrimitiveSymbol &primitive);
+
   FailureOr<moore::SVModuleOp> convertSequentialUserDefinedPrimitiveDef(
       moore::SVModuleOp moduleOp, const slang::ast::PrimitiveSymbol &primitive);
 
@@ -723,6 +726,11 @@ private:
 /// `slang::ConstantRange::translateIndex`.
 Value getSelectIndex(Context &context, Location loc, Value index,
                      const slang::ConstantRange &range);
+
+/// Return a net type around `type` if `storage` is a net, and a ref type
+/// otherwise.
+moore::WrapperType getStorageType(const slang::ast::Symbol *storage,
+                                  moore::UnpackedType type);
 
 } // namespace ImportVerilog
 } // namespace circt

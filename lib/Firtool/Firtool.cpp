@@ -24,106 +24,127 @@
 
 using namespace circt;
 
-LogicalResult firtool::populatePreprocessTransforms(mlir::PassManager &pm,
-                                                    const FirtoolOptions &opt) {
-  pm.nest<firrtl::CircuitOp>().addPass(
-      firrtl::createCheckRecursiveInstantiation());
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createCheckLayers());
+//===----------------------------------------------------------------------===//
+// Preprocess Transforms
+//===----------------------------------------------------------------------===//
+
+static LogicalResult
+addPreprocessCircuitPasses(mlir::OpPassManager &cpm,
+                           const firtool::FirtoolOptions &opt) {
+  cpm.addPass(firrtl::createCheckRecursiveInstantiation());
+  cpm.addPass(firrtl::createCheckLayers());
   // Legalize away "open" aggregates to hw-only versions.
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerOpenAggs());
+  cpm.addPass(firrtl::createLowerOpenAggs());
 
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createResolvePaths());
+  cpm.addPass(firrtl::createResolvePaths());
 
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerFIRRTLAnnotations(
+  cpm.addPass(firrtl::createLowerFIRRTLAnnotations(
       {/*ignoreAnnotationClassless=*/opt.shouldDisableClasslessAnnotations(),
        /*ignoreAnnotationUnknown=*/opt.shouldDisableUnknownAnnotations(),
        /*noRefTypePorts=*/opt.shouldLowerNoRefTypePortAnnotations()}));
 
   if (opt.shouldEnableDebugInfo())
-    pm.nest<firrtl::CircuitOp>().addNestedPass<firrtl::FModuleOp>(
-        firrtl::createMaterializeDebugInfo());
+    cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createMaterializeDebugInfo());
 
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerIntmodules(
+  cpm.addPass(firrtl::createLowerIntmodules(
       {/*fixupEICGWrapper=*/opt.shouldFixupEICGWrapper()}));
-  pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-      firrtl::createLowerIntrinsics());
+  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createLowerIntrinsics());
 
   return success();
 }
 
-LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
-                                                  const FirtoolOptions &opt) {
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerSignatures());
+LogicalResult firtool::populatePreprocessTransforms(mlir::PassManager &pm,
+                                                    const FirtoolOptions &opt) {
+  return addPreprocessCircuitPasses(pm.nest<firrtl::CircuitOp>(), opt);
+}
+
+//===----------------------------------------------------------------------===//
+// CHIRRTL to Low FIRRTL
+//===----------------------------------------------------------------------===//
+
+/// Add the passes that collect metadata about, or restructure, the hierarchy
+/// below the DUT.
+static void addDesignMetadataPasses(mlir::OpPassManager &cpm,
+                                    const firtool::FirtoolOptions &opt) {
+  cpm.addPass(firrtl::createAddSeqMemPorts());
+
+  cpm.addPass(firrtl::createCreateSiFiveMetadata(
+      {/*replSeqMem=*/opt.shouldReplaceSequentialMemories(),
+       /*replSeqMemFile=*/opt.getReplaceSequentialMemoriesFile().str()}));
+
+  // This pass must be run after InjectDUTHierarchy.
+  //
+  // TODO: This pass should be deleted along with InjectDUTHierarchy.
+  cpm.addPass(firrtl::createExtractInstances());
+}
+
+static LogicalResult
+addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
+                                   const firtool::FirtoolOptions &opt) {
+  cpm.addPass(firrtl::createLowerSignatures());
 
   // This pass is _not_ idempotent.  It preserves its controlling annotation for
   // use by ExtractInstances.  This pass should be run before ExtractInstances.
   //
   // TODO: This pass should be deleted.
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createInjectDUTHierarchy());
+  cpm.addPass(firrtl::createInjectDUTHierarchy());
 
   if (!opt.shouldDisableOptimization()) {
     if (opt.shouldDisableCSEinClasses())
-      pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-          mlir::createCSEPass());
+      cpm.nest<firrtl::FModuleOp>().addPass(mlir::createCSEPass());
     else
-      pm.nest<firrtl::CircuitOp>().nestAny().addPass(mlir::createCSEPass());
+      cpm.nestAny().addPass(mlir::createCSEPass());
   }
 
-  pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-      firrtl::createPassiveWires());
+  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createPassiveWires());
 
-  pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
+  cpm.nest<firrtl::FModuleOp>().addPass(
       firrtl::createDropName({/*preserveMode=*/opt.getPreserveMode()}));
 
-  pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-      firrtl::createLowerCHIRRTLPass());
+  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createLowerCHIRRTLPass());
 
   // Run LowerMatches before InferWidths, as the latter does not support the
   // match statement, but it does support what they lower to.
-  pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-      firrtl::createLowerMatches());
+  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createLowerMatches());
 
   // Width inference creates canonicalization opportunities.
   firrtl::InferWidthsOptions inferWidthsOptions;
   inferWidthsOptions.warnOnTruncation = opt.shouldWarnOnTruncation();
-  pm.nest<firrtl::CircuitOp>().addPass(
-      firrtl::createInferWidths(inferWidthsOptions));
-  pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-      firrtl::createLowerSizeOf());
+  cpm.addPass(firrtl::createInferWidths(inferWidthsOptions));
+  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createLowerSizeOf());
 
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createInferResets());
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createFullReset());
+  cpm.addPass(firrtl::createInferResets());
+  cpm.addPass(firrtl::createFullReset());
 
   // TODO: Move this to the same location as SpecializeLayers.
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createSpecializeOption(
+  cpm.addPass(firrtl::createSpecializeOption(
       {/*selectDefaultInstanceChoice*/ opt
            .shouldSelectDefaultInstanceChoice()}));
 
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createDropConst());
+  cpm.addPass(firrtl::createDropConst());
 
   if (opt.shouldDedup())
-    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createDedup());
+    cpm.addPass(firrtl::createDedup());
 
   if (opt.shouldConvertVecOfBundle()) {
-    pm.addNestedPass<firrtl::CircuitOp>(firrtl::createLowerFIRRTLTypes(
+    cpm.addPass(firrtl::createLowerFIRRTLTypes(
         {/*preserveAggregate=*/firrtl::PreserveAggregate::All,
          /*preserveMemories*/ firrtl::PreserveAggregate::All}));
-    pm.addNestedPass<firrtl::CircuitOp>(firrtl::createVBToBV());
+    cpm.addPass(firrtl::createVBToBV());
   }
 
   if (!opt.shouldLowerMemories())
-    pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-        firrtl::createFlattenMemory());
+    cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createFlattenMemory());
 
   // The input mlir file could be firrtl dialect so we might need to clean
   // things up.
   //  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createLowerSignaturesPass());
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createLowerFIRRTLTypes(
+  cpm.addPass(firrtl::createLowerFIRRTLTypes(
       {/*preserveAggregate=*/opt.getPreserveAggregate(),
        /*preserveMemory=*/firrtl::PreserveAggregate::None}));
 
   {
-    auto &modulePM = pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>();
+    auto &modulePM = cpm.nest<firrtl::FModuleOp>();
     modulePM.addPass(firrtl::createExpandWhens());
     modulePM.addPass(firrtl::createSFCCompat());
   }
@@ -133,129 +154,168 @@ LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
   // default connections that are then overridden later.  If this pass is run
   // before ExpandWhens, then users can get errors if they rely on last-connect
   // semantics.
-  if (auto mode = FirtoolOptions::toInferDomainsPassMode(opt.getDomainMode())) {
+  if (auto mode = firtool::FirtoolOptions::toInferDomainsPassMode(
+          opt.getDomainMode())) {
     firrtl::InferDomainsOptions passOptions;
     passOptions.mode = *mode;
     passOptions.skippedDomains.assign(opt.getSkippedDomains().begin(),
                                       opt.getSkippedDomains().end());
-    pm.nest<firrtl::CircuitOp>().addPass(
-        firrtl::createInferDomains(passOptions));
+    cpm.addPass(firrtl::createInferDomains(passOptions));
   }
 
   if (opt.shouldStripDomain())
-    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createStripDomains());
+    cpm.addPass(firrtl::createStripDomains());
 
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createCheckCombLoops());
+  cpm.addPass(firrtl::createCheckCombLoops());
 
   // Must run this pass after all diagnostic passes have run, otherwise it can
   // hide errors.
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createSpecializeLayers());
+  cpm.addPass(firrtl::createSpecializeLayers());
 
   // Run after inference, layer specialization.
   if (opt.shouldConvertProbesToSignals())
-    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createProbesToSignals());
+    cpm.addPass(firrtl::createProbesToSignals());
 
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createInliner());
+  cpm.addPass(firrtl::createInliner());
 
-  pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-      firrtl::createLayerMerge());
+  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createLayerMerge());
 
   // Preset the random initialization parameters for each module. The current
   // implementation assumes it can run at a time where every register is
   // currently in the final module it will be emitted in, all registers have
   // been created, and no registers have yet been removed.
-  if (opt.isRandomEnabled(FirtoolOptions::RandomKind::Reg))
-    pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
+  if (opt.isRandomEnabled(firtool::FirtoolOptions::RandomKind::Reg))
+    cpm.nest<firrtl::FModuleOp>().addPass(
         firrtl::createRandomizeRegisterInit());
 
   // If we parsed a FIRRTL file and have optimizations enabled, clean it up.
   if (!opt.shouldDisableOptimization())
-    pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-        createSimpleCanonicalizerPass());
+    cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
 
   // Run the infer-rw pass, which merges read and write ports of a memory with
   // mutually exclusive enables.
   if (!opt.shouldDisableOptimization())
-    pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-        firrtl::createInferReadWrite());
+    cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createInferReadWrite());
 
   if (opt.shouldReplaceSequentialMemories())
-    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerMemory());
+    cpm.addPass(firrtl::createLowerMemory());
 
   if (!opt.shouldDisableOptimization())
-    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createIMConstProp());
+    cpm.addPass(firrtl::createIMConstProp());
 
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createAddSeqMemPorts());
-
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createCreateSiFiveMetadata(
-      {/*replSeqMem=*/opt.shouldReplaceSequentialMemories(),
-       /*replSeqMemFile=*/opt.getReplaceSequentialMemoriesFile().str()}));
-
-  // This pass must be run after InjectDUTHierarchy.
-  //
-  // TODO: This pass should be deleted along with InjectDUTHierarchy.
-  pm.addNestedPass<firrtl::CircuitOp>(firrtl::createExtractInstances());
+  // These passes need the whole design below the DUT.
+  // When linking, they run once on the linked circuit instead.
+  if (!opt.shouldLinkLowFIRRTL())
+    addDesignMetadataPasses(cpm, opt);
 
   // Run SymbolDCE as late as possible, but before InnerSymbolDCE. This is for
   // hierpathop's and just for general cleanup.
-  pm.addNestedPass<firrtl::CircuitOp>(mlir::createSymbolDCEPass());
+  cpm.addPass(mlir::createSymbolDCEPass());
 
   // Run InnerSymbolDCE as late as possible, but before IMDCE.
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createInnerSymbolDCE());
+  cpm.addPass(firrtl::createInnerSymbolDCE());
 
   // The above passes, IMConstProp in particular, introduce additional
   // canonicalization opportunities that we should pick up here before we
   // proceed to output-specific pipelines.
   if (!opt.shouldDisableOptimization()) {
     if (!opt.shouldDisableWireElimination())
-      pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
+      cpm.nest<firrtl::FModuleOp>().addPass(
           circt::firrtl::createEliminateWires());
-    pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-        createSimpleCanonicalizerPass());
-    pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
+    cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
+    cpm.nest<firrtl::FModuleOp>().addPass(
         circt::firrtl::createRegisterOptimizer());
     // Re-run IMConstProp to propagate constants produced by register
     // optimizations.
-    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createIMConstProp());
-    pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-        createSimpleCanonicalizerPass());
-    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createIMDeadCodeElim());
+    cpm.addPass(firrtl::createIMConstProp());
+    cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
+    cpm.addPass(firrtl::createIMDeadCodeElim());
     if (opt.shouldInlineInputOnlyModules()) {
-      pm.nest<firrtl::CircuitOp>().addPass(
-          firrtl::createAnnotateInputOnlyModules());
-      pm.nest<firrtl::CircuitOp>().addPass(firrtl::createInliner());
-      pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-          createSimpleCanonicalizerPass());
+      cpm.addPass(firrtl::createAnnotateInputOnlyModules());
+      cpm.addPass(firrtl::createInliner());
+      cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
     }
   }
 
   // Always run this, required for legalization.
-  pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-      firrtl::createMergeConnections(
-          {/*enableAggressiveMergin=*/!opt
-               .shouldDisableAggressiveMergeConnections()}));
+  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createMergeConnections(
+      {/*enableAggressiveMergin=*/!opt
+           .shouldDisableAggressiveMergeConnections()}));
 
   return success();
 }
 
-LogicalResult firtool::populateLowFIRRTLToHW(mlir::PassManager &pm,
+LogicalResult firtool::populateCHIRRTLToLowFIRRTL(mlir::PassManager &pm,
+                                                  const FirtoolOptions &opt) {
+  return addCHIRRTLToLowFIRRTLCircuitPasses(pm.nest<firrtl::CircuitOp>(), opt);
+}
+
+//===----------------------------------------------------------------------===//
+// Link Low FIRRTL
+//===----------------------------------------------------------------------===//
+
+LogicalResult firtool::populateLinkLowFIRRTL(mlir::PassManager &pm,
                                              const FirtoolOptions &opt,
-                                             StringRef inputFilename) {
+                                             StringRef baseCircuitName) {
+  assert(opt.shouldLinkLowFIRRTL() &&
+         "the pipeline before the link must have been built for linking");
+  bool optimize =
+      opt.shouldLinkTimeOptimize() && !opt.shouldDisableOptimization();
+  pm.addPass(firrtl::createLinkCircuits(
+      {/*baseCircuitName=*/baseCircuitName.str(), /*noMangle=*/false,
+       /*internalize=*/optimize}));
+
+  auto &cpm = pm.nest<firrtl::CircuitOp>();
+
+  // Each circuit was checked in isolation, with extmodules standing in for
+  // definitions in other circuits.
+  // Re-run the checks whose verdict can change once the definitions are
+  // linked in.
+  cpm.addPass(firrtl::createCheckRecursiveInstantiation());
+  cpm.addPass(firrtl::createCheckLayers());
+  cpm.addPass(firrtl::createCheckCombLoops());
+
+  addDesignMetadataPasses(cpm, opt);
+
+  cpm.addPass(mlir::createSymbolDCEPass());
+  cpm.addPass(firrtl::createInnerSymbolDCE());
+
+  // The modules other inputs define are now private, so constants and dead
+  // ports propagate across the former input boundaries.
+  // Dedup and the Inliner do not run again: dedup groups and inline
+  // annotations were consumed per input, and register randomization was
+  // already laid out per module.
+  if (optimize) {
+    cpm.addPass(firrtl::createIMConstProp());
+    cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
+    cpm.addPass(firrtl::createIMDeadCodeElim());
+  }
+
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// Low FIRRTL to HW
+//===----------------------------------------------------------------------===//
+
+static LogicalResult
+addLowFIRRTLToHWCircuitPasses(mlir::OpPassManager &cpm,
+                              const firtool::FirtoolOptions &opt,
+                              StringRef inputFilename) {
   // Populate instance macros for instance choice operations before lowering to
   // HW.
-  pm.nest<firrtl::CircuitOp>().addPass(
-      firrtl::createPopulateInstanceChoiceSymbols());
+  cpm.addPass(firrtl::createPopulateInstanceChoiceSymbols());
 
   // Run layersink immediately before LowerXMR. LowerXMR will "freeze" the
   // location of probed objects by placing symbols on them. Run layersink first
   // so that probed objects can be sunk if possible.
   if (!opt.shouldDisableLayerSink() && !opt.shouldDisableOptimization())
-    pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLayerSink());
+    cpm.addPass(firrtl::createLayerSink());
 
   // Lower the ref.resolve and ref.send ops and remove the RefType ports.
   // LowerToHW cannot handle RefType so, this pass must be run to remove all
   // RefType ports and ops.
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerXMR());
+  cpm.addPass(firrtl::createLowerXMR());
 
   // Layer lowering passes.  Move operations into layers when possible and
   // remove layers by converting them to other constructs.  This lowering
@@ -264,17 +324,15 @@ LogicalResult firtool::populateLowFIRRTLToHW(mlir::PassManager &pm,
   // TODO: Improve LowerLayers to avoid the need for canonicalization. See:
   //   https://github.com/llvm/circt/issues/7896
 
-  pm.nest<firrtl::CircuitOp>().addPass(
-      firrtl::createLowerLayers({opt.getEmitAllBindFiles()}));
+  cpm.addPass(firrtl::createLowerLayers({opt.getEmitAllBindFiles()}));
   if (!opt.shouldDisableOptimization())
-    pm.nest<firrtl::CircuitOp>().nest<firrtl::FModuleOp>().addPass(
-        createSimpleCanonicalizerPass());
+    cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
 
   auto outputFilename = opt.getOutputFilename();
   if (outputFilename == "-")
     outputFilename = "";
 
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createAssignOutputDirs(
+  cpm.addPass(firrtl::createAssignOutputDirs(
       {/*outputDirOption=*/outputFilename.str()}));
 
   // Run passes to resolve Grand Central features.  This should run before
@@ -283,7 +341,7 @@ LogicalResult firtool::populateLowFIRRTLToHW(mlir::PassManager &pm,
   // collateral is resolved entirely by LowerAnnotations.
   // Run this after output directories are (otherwise) assigned,
   // so generated interfaces can be appropriately marked.
-  pm.addNestedPass<firrtl::CircuitOp>(
+  cpm.addPass(
       firrtl::createGrandCentral({/*companionMode=*/opt.getCompanionMode(),
                                   /*noViews*/ opt.getNoViews()}));
 
@@ -291,22 +349,32 @@ LogicalResult firtool::populateLowFIRRTLToHW(mlir::PassManager &pm,
   StringRef blackBoxRoot = opt.getBlackBoxRootPath().empty()
                                ? llvm::sys::path::parent_path(inputFilename)
                                : opt.getBlackBoxRootPath();
-  pm.nest<firrtl::CircuitOp>().addPass(
+  cpm.addPass(
       firrtl::createBlackBoxReader({/*inputPrefix=*/blackBoxRoot.str()}));
 
   // Remove TraceAnnotations and write their updated paths to an output
   // annotation file.
-  pm.nest<firrtl::CircuitOp>().addPass(
+  cpm.addPass(
       firrtl::createResolveTraces({opt.getOutputAnnotationFilename().str()}));
 
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerDPI());
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerDomains());
-  pm.nest<firrtl::CircuitOp>().addPass(firrtl::createLowerClasses());
+  cpm.addPass(firrtl::createLowerDPI());
+  cpm.addPass(firrtl::createLowerDomains());
+  cpm.addPass(firrtl::createLowerClasses());
 
   // Check for static asserts.
-  pm.nest<firrtl::CircuitOp>().addPass(circt::firrtl::createLint(
+  cpm.addPass(circt::firrtl::createLint(
       {/*lintStaticAsserts=*/opt.getLintStaticAsserts(),
        /*lintXmrsInDesign=*/opt.getLintXmrsInDesign()}));
+
+  return success();
+}
+
+LogicalResult firtool::populateLowFIRRTLToHW(mlir::PassManager &pm,
+                                             const FirtoolOptions &opt,
+                                             StringRef inputFilename) {
+  if (failed(addLowFIRRTLToHWCircuitPasses(pm.nest<firrtl::CircuitOp>(), opt,
+                                           inputFilename)))
+    return failure();
 
   pm.addPass(createLowerFIRRTLToHWPass(opt.shouldEnableAnnotationWarning(),
                                        opt.getVerificationFlavor(),
@@ -322,10 +390,14 @@ LogicalResult firtool::populateLowFIRRTLToHW(mlir::PassManager &pm,
   pm.addPass(hw::createVerifyInnerRefNamespace());
 
   // Run the verif op verification pass
-  pm.addNestedPass<hw::HWModuleOp>(verif::createVerifyClockedAssertLikePass());
+  pm.nest<hw::HWModuleOp>().addPass(verif::createVerifyClockedAssertLikePass());
 
   return success();
 }
+
+//===----------------------------------------------------------------------===//
+// HW to SV
+//===----------------------------------------------------------------------===//
 
 LogicalResult firtool::populateHWToSV(mlir::PassManager &pm,
                                       const FirtoolOptions &opt) {
@@ -343,7 +415,7 @@ LogicalResult firtool::populateHWToSV(mlir::PassManager &pm,
        !opt.isRandomEnabled(FirtoolOptions::RandomKind::Mem),
        /*emitSeparateAlwaysBlocks=*/
        opt.shouldEmitSeparateAlwaysBlocks()}));
-  pm.addNestedPass<hw::HWModuleOp>(createLowerVerifToSVPass());
+  pm.nest<hw::HWModuleOp>().addPass(createLowerVerifToSVPass());
   pm.addPass(seq::createHWMemSimImpl(
       {/*disableMemRandomization=*/!opt.isRandomEnabled(
            FirtoolOptions::RandomKind::Mem),
@@ -373,13 +445,17 @@ LogicalResult firtool::populateHWToSV(mlir::PassManager &pm,
   return success();
 }
 
+//===----------------------------------------------------------------------===//
+// Export Verilog
+//===----------------------------------------------------------------------===//
+
 namespace detail {
 LogicalResult
 populatePrepareForExportVerilog(mlir::PassManager &pm,
                                 const firtool::FirtoolOptions &opt) {
 
   // Run the verif op verification pass
-  pm.addNestedPass<hw::HWModuleOp>(verif::createVerifyClockedAssertLikePass());
+  pm.nest<hw::HWModuleOp>().addPass(verif::createVerifyClockedAssertLikePass());
 
   // Legalize unsupported operations within the modules.
   pm.nest<hw::HWModuleOp>().addPass(sv::createHWLegalizeModules());
@@ -440,6 +516,10 @@ LogicalResult firtool::populateExportSplitVerilog(mlir::PassManager &pm,
   return success();
 }
 
+//===----------------------------------------------------------------------===//
+// Finalize IR
+//===----------------------------------------------------------------------===//
+
 LogicalResult firtool::populateFinalizeIR(mlir::PassManager &pm,
                                           const FirtoolOptions &opt) {
   pm.addPass(firrtl::createFinalizeIR());
@@ -453,6 +533,10 @@ LogicalResult firtool::populateFinalizeIR(mlir::PassManager &pm,
 
   return success();
 }
+
+//===----------------------------------------------------------------------===//
+// HW to BTOR2
+//===----------------------------------------------------------------------===//
 
 /// BTOR2 emission pipeline, triggered with `--btor2` flag.
 LogicalResult firtool::populateHWToBTOR2(mlir::PassManager &pm,
@@ -806,6 +890,12 @@ public:
       "inline-input-only-modules", llvm::cl::desc("Inline input-only modules"),
       llvm::cl::init(false)};
 
+  llvm::cl::opt<bool> linkTimeOptimize{
+      "link-time-optimize",
+      llvm::cl::desc("When linking several inputs, make the public modules of "
+                     "all but the first private and optimize across inputs"),
+      llvm::cl::init(false)};
+
   llvm::cl::opt<firtool::FirtoolOptions::DomainMode> domainMode{
       "domain-mode", llvm::cl::desc("Enable domain inference and checking"),
       llvm::cl::init(firtool::FirtoolOptions::DomainMode::Disable),
@@ -884,7 +974,7 @@ circt::firtool::FirtoolOptions::FirtoolOptions()
       disableWireElimination(false), lintStaticAsserts(true),
       lintXmrsInDesign(true), emitAllBindFiles(false),
       inlineInputOnlyModules(false), domainMode(DomainMode::Disable),
-      stripDomain(true) {
+      stripDomain(true), linkLowFIRRTL(false), linkTimeOptimize(false) {
   if (!clOptions.isConstructed())
     return;
   outputFilename = clOptions->outputFilename;
@@ -935,6 +1025,7 @@ circt::firtool::FirtoolOptions::FirtoolOptions()
   lintXmrsInDesign = clOptions->lintXmrsInDesign;
   emitAllBindFiles = clOptions->emitAllBindFiles;
   inlineInputOnlyModules = clOptions->inlineInputOnlyModules;
+  linkTimeOptimize = clOptions->linkTimeOptimize;
   domainMode = clOptions->domainMode;
   stripDomain = clOptions->stripDomain;
   skippedDomains.assign(clOptions->skippedDomains.begin(),

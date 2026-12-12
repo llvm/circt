@@ -15,6 +15,17 @@
 #include <string>
 
 namespace circt {
+namespace synth {
+
+enum class AdderArchitecture {
+  Default,
+  RippleCarry,
+  Sklanskey,
+  KoggeStone,
+  BrentKung,
+};
+
+} // namespace synth
 
 #define GEN_PASS_DECL_CONVERTCOMBTOSYNTH
 #include "circt/Conversion/Passes.h.inc"

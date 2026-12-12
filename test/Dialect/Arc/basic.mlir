@@ -58,10 +58,8 @@ arc.define @LookupTable(%arg0: i32, %arg1: i8) -> () {
 func.func @StorageAccess(%arg0: !arc.storage) {
   // CHECK-NEXT: arc.storage.get %arg0[42] : !arc.storage -> !arc.state<i9>
   // CHECK-NEXT: arc.storage.get %arg0[1337] : !arc.storage -> !arc.memory<4 x i19, i32>
-  // CHECK-NEXT: arc.storage.get %arg0[9001] : !arc.storage -> !arc.storage
   %0 = arc.storage.get %arg0[42] : !arc.storage -> !arc.state<i9>
   %1 = arc.storage.get %arg0[1337] : !arc.storage -> !arc.memory<4 x i19, i32>
-  %2 = arc.storage.get %arg0[9001] : !arc.storage -> !arc.storage
   return
 }
 
@@ -297,7 +295,23 @@ func.func @with_attr() {
   return
 }
 
-arc.runtime.model @rtFooModel "FooModel" numStateBytes 123
+// CHECK-LABEL: func.func @run
+func.func @run() -> i64 {
+  // CHECK: [[STATUS:%.+]] = arc.sim.instantiate @sim_test as [[INST:%.+]] {
+  // CHECK-NEXT: arc.sim.run [[INST]] : !arc.sim.instance<@sim_test>
+  %0 = arc.sim.instantiate @sim_test as %model {
+    %1 = arc.sim.run %model : !arc.sim.instance<@sim_test>
+  }
+  return %0 : i64
+}
+
+// CHECK-LABEL: arc.runtime.model @rtFooModel "FooModel" numStateBytes 123 eval @FooEval{{$}}
+arc.runtime.model @rtFooModel "FooModel" numStateBytes 123 eval @FooEval
+// CHECK-LABEL: arc.runtime.model @rtFooModel2 "FooModel" numStateBytes 123 initial @FooInitial eval @FooEval final @FooFinal{{$}}
+arc.runtime.model @rtFooModel2 "FooModel" numStateBytes 123 initial @FooInitial eval @FooEval final @FooFinal
+func.func private @FooInitial(!arc.storage)
+func.func private @FooEval(!arc.storage)
+func.func private @FooFinal(!arc.storage)
 
 // CHECK-LABEL: func.func @with_rt
 func.func @with_rt() {
@@ -471,4 +485,21 @@ func.func @StorageAsContext(%storage: !arc.storage) -> (!arc.context) {
   // CHECK: arc.as_context %{{.+}} : !arc.storage
   %ctxt  = arc.as_context %storage : !arc.storage
   return %ctxt : !arc.context
+}
+
+// Models accept any function-like op as their initializer, eval function,
+// and finalizer.
+// CHECK-LABEL: arc.model @ModelWithArcFuncs
+// CHECK-SAME: initial @ArcInitial eval @ArcEval final @ArcFinal
+arc.model @ModelWithArcFuncs io !hw.modty<> initial @ArcInitial eval @ArcEval final @ArcFinal {
+^bb0(%arg0: !arc.storage):
+}
+arc.define @ArcInitial(%arg0: !arc.storage) {
+  arc.output
+}
+arc.define @ArcEval(%arg0: !arc.storage) {
+  arc.output
+}
+arc.define @ArcFinal(%arg0: !arc.storage) {
+  arc.output
 }

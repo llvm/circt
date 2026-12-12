@@ -13,6 +13,7 @@
 #include "circt/Dialect/HW/HWOps.h"
 #include "mlir/Parser/Parser.h"
 #include "gtest/gtest.h"
+#include <functional>
 
 using namespace mlir;
 using namespace circt;
@@ -224,6 +225,213 @@ TEST(KnownBitsTest, BasicTest) {
   ASSERT_TRUE(comb::computeKnownBits(xor1).isUnknown());
   ASSERT_TRUE(comb::computeKnownBits(xor2).isUnknown());
   ASSERT_TRUE(comb::computeKnownBits(xor3).isAllOnes());
+}
+
+TEST(KnownBitsTest, ReplicateAndCallback) {
+  const char *callbackIR = R"MLIR(
+    hw.module @callback(in %a: i4, in %b: i4, in %z: i0) {
+      %c10 = hw.constant 10 : i4     // 1010
+      %c3 = hw.constant 3 : i4       // 0011
+      %masked = comb.and %a, %c3 : i4 // 00??
+      %rep = comb.replicate %masked : (i4) -> i8 // 00??00??
+      %cat = comb.concat %c10, %masked, %b : i4, i4, i4
+      %ext = comb.extract %cat from 4 : (i12) -> i6 // bits [9:4] = 10_00??
+      %catZero = comb.concat %c10, %z, %masked : i4, i0, i4
+      %extZero = comb.extract %catZero from 2 : (i8) -> i4 // bits [5:2] = 10_00
+      // Deep chain (> default maxDepth = 2) of XOR with all-ones.
+      %c15 = hw.constant 15 : i4
+      %x1 = comb.xor %c10, %c15 : i4
+      %x2 = comb.xor %x1, %c15 : i4
+      %x3 = comb.xor %x2, %c15 : i4
+      %x4 = comb.xor %x3, %c15 : i4
+      %x5 = comb.xor %x4, %c15 : i4
+      %x6 = comb.xor %x5, %c15 : i4
+      %x7 = comb.xor %x6, %c15 : i4
+    }
+  )MLIR";
+
+  MLIRContext context;
+  context.loadDialect<hw::HWDialect>();
+  context.loadDialect<comb::CombDialect>();
+
+  OwningOpRef<ModuleOp> module =
+      parseSourceString<ModuleOp>(callbackIR, &context);
+  ASSERT_TRUE(module);
+
+  SymbolTable symbolTable(module.get());
+  auto mod = symbolTable.lookup<hw::HWModuleOp>("callback");
+  ASSERT_TRUE(mod);
+  auto it = mod.getBodyBlock()->begin();
+
+  auto c10 = cast<hw::ConstantOp>(*it++);
+  ++it; // c3
+  auto masked = cast<comb::AndOp>(*it++);
+  auto rep = cast<comb::ReplicateOp>(*it++);
+  auto cat = cast<comb::ConcatOp>(*it++);
+  auto ext = cast<comb::ExtractOp>(*it++);
+  ++it; // catZero
+  auto extZero = cast<comb::ExtractOp>(*it++);
+
+  // Replicate repeats known bits of %masked (00??) -> 00??00??.
+  KnownBits repKB = comb::computeKnownBits(rep);
+  EXPECT_EQ(repKB.Zero, APInt(8, 0b11001100));
+  EXPECT_EQ(repKB.One, APInt(8, 0));
+
+  // Uncached extract from concat only queries overlapping operands (%c10 and
+  // %masked), never querying non-overlapping operand %b.
+  SmallPtrSet<Value, 4> queried;
+  KnownBits uncachedExt = comb::computeKnownBits(
+      ext,
+      [&](Value v) {
+        queried.insert(v);
+        return comb::computeKnownBits(v);
+      },
+      [&](Value) { return false; });
+  EXPECT_EQ(uncachedExt.Zero, APInt(6, 0b011100));
+  EXPECT_EQ(uncachedExt.One, APInt(6, 0b100000));
+  EXPECT_TRUE(queried.contains(c10));
+  EXPECT_TRUE(queried.contains(masked));
+  EXPECT_FALSE(queried.contains(mod.getBodyBlock()->getArgument(1)));
+  EXPECT_FALSE(queried.contains(cat));
+
+  // When hasCachedKnownBits returns true for %cat, extract queries %cat
+  // directly instead of slicing through its operands.
+  queried.clear();
+  KnownBits cachedExt = comb::computeKnownBits(
+      ext,
+      [&](Value v) {
+        queried.insert(v);
+        return comb::computeKnownBits(v);
+      },
+      [&](Value v) { return v == cat.getResult(); });
+  EXPECT_EQ(cachedExt.Zero, APInt(6, 0b011100));
+  EXPECT_EQ(cachedExt.One, APInt(6, 0b100000));
+  EXPECT_TRUE(queried.contains(cat));
+  EXPECT_FALSE(queried.contains(c10));
+
+  // Extracting across a zero-width operand in comb.concat skips the i0 operand.
+  KnownBits zeroExtKB = comb::computeKnownBits(extZero);
+  EXPECT_EQ(zeroExtKB.Zero, APInt(4, 0b0111));
+  EXPECT_EQ(zeroExtKB.One, APInt(4, 0b1000));
+
+  // Memoized callback evaluates deep chains beyond the default maxDepth = 2.
+  Value lastVal;
+  for (; it != mod.getBodyBlock()->end(); ++it) {
+    if (auto xorOp = dyn_cast<comb::XorOp>(*it))
+      lastVal = xorOp.getResult();
+  }
+  ASSERT_TRUE(lastVal);
+  // Default maxDepth = 2 stops early and returns unknown.
+  EXPECT_TRUE(comb::computeKnownBits(lastVal).isUnknown());
+  // Memoized callback computes exact constant (7 inversions of 1010 = 0101).
+  DenseMap<Value, KnownBits> cache;
+  std::function<KnownBits(Value)> memoized = [&](Value v) -> KnownBits {
+    if (auto found = cache.find(v); found != cache.end())
+      return found->second;
+    KnownBits kb = comb::computeKnownBits(
+        v, memoized, [&](Value q) { return cache.contains(q); });
+    cache.try_emplace(v, kb);
+    return kb;
+  };
+  KnownBits deepKB = memoized(lastVal);
+  EXPECT_EQ(deepKB.One, APInt(4, 0b0101));
+  EXPECT_EQ(deepKB.Zero, APInt(4, 0b1010));
+}
+
+TEST(KnownBitsTest, DepthAndShortCircuit) {
+  const char *depthIR = R"MLIR(
+    hw.module @depth(in %sel: i1, in %a: i4, in %b: i4) {
+      %c0 = hw.constant 0 : i4
+      %c3 = hw.constant 3 : i4
+      %c15 = hw.constant 15 : i4
+      %c4 = hw.constant 4 : i4
+      %and1 = comb.and %a, %c3 : i4          // depth 1: 00??
+      %mux2 = comb.mux %sel, %and1, %c0 : i4 // depth 2: 00??
+      %xor3 = comb.xor %mux2, %c15 : i4      // depth 3: 11??
+      %andZero = comb.and %c0, %b : i4
+      %orOnes = comb.or %c15, %b : i4
+      %muxUnknown = comb.mux %sel, %a, %c0 : i4
+      %shlOver = comb.shl %b, %c4 : i4
+      %shrOver = comb.shru %b, %c4 : i4
+      %zero = hw.constant 0 : i1
+      %one = hw.constant 1 : i1
+      %knownZero = comb.and %sel, %zero : i1
+      %knownOne = comb.or %sel, %one : i1
+      %selectTrue = comb.mux %knownOne, %c3, %b : i4
+      %selectFalse = comb.mux %knownZero, %b, %c3 : i4
+      %selectUnknown = comb.mux %sel, %c3, %c15 : i4
+    }
+  )MLIR";
+
+  MLIRContext context;
+  context.loadDialect<hw::HWDialect>();
+  context.loadDialect<comb::CombDialect>();
+
+  OwningOpRef<ModuleOp> module = parseSourceString<ModuleOp>(depthIR, &context);
+  ASSERT_TRUE(module);
+
+  SymbolTable symbolTable(module.get());
+  auto mod = symbolTable.lookup<hw::HWModuleOp>("depth");
+  ASSERT_TRUE(mod);
+  auto it = mod.getBodyBlock()->begin();
+
+  auto c0 = cast<hw::ConstantOp>(*it++);
+  auto c3 = cast<hw::ConstantOp>(*it++);
+  ++it; // c15
+  ++it; // c4
+  auto and1 = cast<comb::AndOp>(*it++);
+  auto mux2 = cast<comb::MuxOp>(*it++);
+  auto xor3 = cast<comb::XorOp>(*it++);
+  auto andZero = cast<comb::AndOp>(*it++);
+  auto orOnes = cast<comb::OrOp>(*it++);
+  auto muxUnknown = cast<comb::MuxOp>(*it++);
+  auto shlOver = cast<comb::ShlOp>(*it++);
+  auto shrOver = cast<comb::ShrUOp>(*it++);
+  std::advance(it, 4); // zero, one, knownZero, knownOne
+  auto selectTrue = cast<comb::MuxOp>(*it++);
+  auto selectFalse = cast<comb::MuxOp>(*it++);
+  auto selectUnknown = cast<comb::MuxOp>(*it++);
+
+  // Constants are always resolved at maxDepth = 0, while non-constant ops stop.
+  EXPECT_EQ(comb::computeKnownBits(c3, /*maxDepth=*/0).One, APInt(4, 0b0011));
+  EXPECT_EQ(comb::computeKnownBits(c3, /*maxDepth=*/0).Zero, APInt(4, 0b1100));
+  EXPECT_TRUE(comb::computeKnownBits(and1, /*maxDepth=*/0).isUnknown());
+
+  // maxDepth = 1 handles 1 non-constant op with constant operands.
+  EXPECT_EQ(comb::computeKnownBits(and1, /*maxDepth=*/1).Zero,
+            APInt(4, 0b1100));
+  EXPECT_TRUE(comb::computeKnownBits(mux2, /*maxDepth=*/1).isUnknown());
+
+  // maxDepth = 2 handles 2 non-constant ops, stops before depth 3.
+  EXPECT_EQ(comb::computeKnownBits(mux2, /*maxDepth=*/2).Zero,
+            APInt(4, 0b1100));
+  EXPECT_TRUE(comb::computeKnownBits(xor3, /*maxDepth=*/2).isUnknown());
+  EXPECT_EQ(comb::computeKnownBits(xor3, /*maxDepth=*/3).One, APInt(4, 0b1100));
+
+  // Verify that short-circuiting never queries the unnecessary operand.
+  auto computeWithout = [&](Value value, Value skipped) {
+    return comb::computeKnownBits(value, [&](Value v) {
+      EXPECT_NE(v, skipped);
+      return comb::computeKnownBits(v);
+    });
+  };
+  Value argB = mod.getBodyBlock()->getArgument(2);
+  EXPECT_TRUE(computeWithout(andZero, argB).isZero());
+  EXPECT_TRUE(computeWithout(orOnes, argB).isAllOnes());
+  EXPECT_TRUE(computeWithout(muxUnknown, c0).isUnknown());
+  EXPECT_TRUE(computeWithout(shlOver, argB).isZero());
+  EXPECT_TRUE(computeWithout(shrOver, argB).isZero());
+
+  // A known condition selects one branch without querying the other.
+  for (auto mux : {selectTrue, selectFalse}) {
+    KnownBits bits = computeWithout(mux, argB);
+    EXPECT_EQ(bits.One, APInt(4, 3));
+    EXPECT_EQ(bits.Zero, APInt(4, 12));
+    EXPECT_TRUE(comb::computeKnownBits(mux, 1).isUnknown());
+  }
+  KnownBits unknownBits = comb::computeKnownBits(selectUnknown);
+  EXPECT_EQ(unknownBits.One, APInt(4, 3));
+  EXPECT_EQ(unknownBits.Zero, APInt(4, 0));
 }
 
 } // namespace
