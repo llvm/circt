@@ -199,6 +199,9 @@ static Value emitShiftInBoundsCheck(ConversionPatternRewriter &rewriter,
         continue;
       }
       uint64_t uMax = static_cast<uint64_t>(maxShiftAmount);
+      // Guard host uint64_t shifts and APInt::getZExtValue(). Because
+      // maxShiftAmount <= width < 2^63, any non-zero chunk extending into bit
+      // positions >= 64 is guaranteed >= maxShiftAmount (out of bounds).
       if (remainingWidth >= 64 ||
           val.getActiveBits() + static_cast<uint64_t>(remainingWidth) > 64 ||
           (val.getZExtValue() << remainingWidth) >= uMax)
@@ -220,6 +223,8 @@ static Value emitShiftInBoundsCheck(ConversionPatternRewriter &rewriter,
     if (!lsbCst || !lsbCst.getValue().isZero())
       break;
     int64_t k = lsbCst.getType().getIntOrFloatBitWidth();
+    // Avoid shifting int64_t by >= 63; wider zero LSB chunks are left in
+    // activeChunks and handled by the arbitrary-width comb.icmp ult fallback.
     if (k <= 0 || k >= 63)
       break;
     scaledMax = llvm::divideCeil(scaledMax, int64_t{1} << k);
@@ -264,6 +269,10 @@ createBarrelShiftLogic(ConversionPatternRewriter &rewriter, Location loc,
   int64_t shiftWidth = shiftAmount.getType().getIntOrFloatBitWidth();
   Value cur = lhs;
 
+  // Build log2(maxShiftAmount) barrel-shifter stages: stage `s` conditionally
+  // shifts `cur` by 2^s when bit `s` of `shiftAmount` is 1, skipping stages
+  // whose selector bit folds to 0 and eliminating the mux when it folds to 1.
+  // Any shift amount >= maxShiftAmount is masked by `inBound` below.
   for (int64_t stage = 0; stage < shiftWidth; ++stage) {
     if (stage >= 62 || (int64_t{1} << stage) >= maxShiftAmount)
       break;
@@ -303,6 +312,11 @@ createBarrelShiftLogic(ConversionPatternRewriter &rewriter, Location loc,
 // `maxShiftAmount`), whereas `getStepPadding(step)` produces the exact
 // `step`-bit padding inserted at one barrel-shifter stage (which differs from
 // `getPadding` for arithmetic right shift).
+// `maxShiftAmount` is the architectural shift-amount limit (`width` or
+// `width - 1`) used both to bound stages and to size
+// `getPadding(maxShiftAmount)` for out-of-bounds shifts; constant-0 bits in
+// `shiftAmount` (e.g. `{7'd0, b[0]}`) are still folded per stage and in
+// `emitShiftInBoundsCheck`.
 template <bool isLeftShift>
 static Value lowerShift(ConversionPatternRewriter &rewriter, Location loc,
                         Value lhs, Value shiftAmount, int64_t maxShiftAmount,
