@@ -153,7 +153,7 @@ firrtl.circuit "top" {
 // -----
 
 firrtl.circuit "UninferredReset" {
-  // expected-error @+2 {{a port "reset" with abstract reset type was unable to be inferred by InferResets}}
+  // expected-error @+2 {{a port "reset" with abstract reset type was unable to be inferred by InferResets (is this a top-level port?)}}
   // expected-note @+1 {{the module with this uninferred reset port was defined here}}
   firrtl.module @UninferredReset(in %reset: !firrtl.reset) {}
 }
@@ -162,9 +162,20 @@ firrtl.circuit "UninferredReset" {
 
 firrtl.circuit "UninferredRefReset" {
   firrtl.module @UninferredRefReset() {}
-  // expected-error @+2 {{a port "reset" with abstract reset type was unable to be inferred by InferResets}}
-  // expected-note @+1 {{the module with this uninferred reset port was defined here}}
+  // expected-error @+2 {{a port "reset" with abstract reset type was unable to be inferred by InferResets because its module is never instantiated}}
+  // expected-note @+1 {{the module with this uninferred reset port was defined here and is never instantiated}}
   firrtl.module private @UninferredRefResetPriv(out %reset: !firrtl.probe<reset>) {}
+}
+
+// -----
+
+// A private module that is never instantiated cannot have its abstract reset
+// inferred. The error should say so rather than hint at a top-level port.
+firrtl.circuit "UninstantiatedReset" {
+  firrtl.module @UninstantiatedReset() {}
+  // expected-error @+2 {{a port "reset" with abstract reset type was unable to be inferred by InferResets because its module is never instantiated}}
+  // expected-note @+1 {{the module with this uninferred reset port was defined here and is never instantiated}}
+  firrtl.module private @Bar(in %clock: !firrtl.clock, in %reset: !firrtl.reset) {}
 }
 
 // -----
