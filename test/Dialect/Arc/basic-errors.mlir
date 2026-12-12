@@ -831,3 +831,11 @@ arc.runtime.model @Foo "Foo" numStateBytes 42 eval @Baz final @Bar
 // expected-note @below {{finalizer declared here:}}
 func.func private @Bar(!arc.storage) -> i42
 func.func private @Baz(!arc.storage)
+
+// -----
+
+func.func @ContextStateOffsetNegative(%arg0: !arc.context) {
+  // expected-error @below {{attribute 'offset' failed to satisfy constraint: 32-bit signless integer attribute whose value is non-negative}}
+  %0 = arc.context.state_offset %arg0[-1] : !arc.state<i1>
+  return
+}
