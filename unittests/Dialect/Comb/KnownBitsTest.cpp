@@ -353,6 +353,13 @@ TEST(KnownBitsTest, DepthAndShortCircuit) {
       %muxUnknown = comb.mux %sel, %a, %c0 : i4
       %shlOver = comb.shl %b, %c4 : i4
       %shrOver = comb.shru %b, %c4 : i4
+      %zero = hw.constant 0 : i1
+      %one = hw.constant 1 : i1
+      %knownZero = comb.and %sel, %zero : i1
+      %knownOne = comb.or %sel, %one : i1
+      %selectTrue = comb.mux %knownOne, %c3, %b : i4
+      %selectFalse = comb.mux %knownZero, %b, %c3 : i4
+      %selectUnknown = comb.mux %sel, %c3, %c15 : i4
     }
   )MLIR";
 
@@ -380,6 +387,10 @@ TEST(KnownBitsTest, DepthAndShortCircuit) {
   auto muxUnknown = cast<comb::MuxOp>(*it++);
   auto shlOver = cast<comb::ShlOp>(*it++);
   auto shrOver = cast<comb::ShrUOp>(*it++);
+  std::advance(it, 4); // zero, one, knownZero, knownOne
+  auto selectTrue = cast<comb::MuxOp>(*it++);
+  auto selectFalse = cast<comb::MuxOp>(*it++);
+  auto selectUnknown = cast<comb::MuxOp>(*it++);
 
   // Constants are always resolved at maxDepth = 0, while non-constant ops stop.
   EXPECT_EQ(comb::computeKnownBits(c3, /*maxDepth=*/0).One, APInt(4, 0b0011));
@@ -410,6 +421,17 @@ TEST(KnownBitsTest, DepthAndShortCircuit) {
   EXPECT_TRUE(computeWithout(muxUnknown, c0).isUnknown());
   EXPECT_TRUE(computeWithout(shlOver, argB).isZero());
   EXPECT_TRUE(computeWithout(shrOver, argB).isZero());
+
+  // A known condition selects one branch without querying the other.
+  for (auto mux : {selectTrue, selectFalse}) {
+    KnownBits bits = computeWithout(mux, argB);
+    EXPECT_EQ(bits.One, APInt(4, 3));
+    EXPECT_EQ(bits.Zero, APInt(4, 12));
+    EXPECT_TRUE(comb::computeKnownBits(mux, 1).isUnknown());
+  }
+  KnownBits unknownBits = comb::computeKnownBits(selectUnknown);
+  EXPECT_EQ(unknownBits.One, APInt(4, 3));
+  EXPECT_EQ(unknownBits.Zero, APInt(4, 0));
 }
 
 } // namespace

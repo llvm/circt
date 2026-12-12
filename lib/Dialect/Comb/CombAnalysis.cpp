@@ -136,8 +136,13 @@ comb::computeKnownBits(Value v,
     return result;
   }
 
-  // `mux(cond, x, y)` is the intersection of the known bits of `x` and `y`.
+  // A known condition selects one input; otherwise intersect both inputs.
   if (auto muxOp = dyn_cast<MuxOp>(op)) {
+    KnownBits cond = computeChild(muxOp.getCond());
+    if (cond.isAllOnes())
+      return computeChild(muxOp.getTrueValue());
+    if (cond.isZero())
+      return computeChild(muxOp.getFalseValue());
     KnownBits lhs = computeChild(muxOp.getTrueValue());
     if (lhs.isUnknown())
       return lhs;
