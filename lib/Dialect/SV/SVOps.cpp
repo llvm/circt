@@ -918,6 +918,34 @@ void AlwaysFFOp::build(OpBuilder &builder, OperationState &result,
     resetCtor();
 }
 
+LogicalResult AlwaysFFOp::canonicalize(AlwaysFFOp op,
+                                       PatternRewriter &rewriter) {
+  // A synchronous reset is only tested on the clock edge, as `if (reset)`, so
+  // a constant one selects either the reset block or the body on every edge.
+  if (op.getResetStyle() != ResetType::SyncReset)
+    return failure();
+  auto constant = op.getReset().getDefiningOp<hw::ConstantOp>();
+  if (!constant)
+    return failure();
+
+  // Erase the block which never runs. If that is the body, the reset block
+  // takes its place.
+  if (constant.getValue().isAllOnes()) {
+    rewriter.eraseBlock(op.getBodyBlock());
+    rewriter.inlineRegionBefore(op.getResetBlk(), op.getBodyBlk(),
+                                op.getBodyBlk().end());
+  } else {
+    rewriter.eraseBlock(op.getResetBlock());
+  }
+
+  rewriter.modifyOpInPlace(op, [&] {
+    op.setResetStyle(ResetType::NoReset);
+    op.removeResetEdgeAttr();
+    op.getResetMutable().clear();
+  });
+  return success();
+}
+
 //===----------------------------------------------------------------------===//
 // AlwaysCombOp
 //===----------------------------------------------------------------------===//
