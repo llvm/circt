@@ -2,6 +2,7 @@
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.add},cse))" | FileCheck %s --check-prefix=ALLOW_ADD
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.icmp}))" | FileCheck %s --check-prefix=ALLOW_ICMP
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.add,comb.mul,comb.sub max-emulation-unknown-bits=7},cse))" | FileCheck %s --check-prefix=ALLOW_ARITH
+// RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux adder-architecture=ripple-carry},cse))" | FileCheck %s --check-prefix=PASS_ARCH
 
 // CHECK-LABEL: @parity
 hw.module @parity(in %arg0: i4, out out: i1) {
@@ -769,4 +770,48 @@ hw.module @divmods_dynamic(in %lhs: i4, in %rhs: i4, out out_div: i4, out out_mo
   %div = comb.divs %lhs, %rhs : i4
   %mod = comb.mods %lhs, %rhs : i4
   hw.output %div, %mod : i4, i4
+}
+
+// By default, an 8-bit adder lowers to a Sklansky prefix tree (2-input XORs),
+// whereas adder-architecture=ripple-carry lowers it to a 3-input XOR + majority
+// chain. An op-level synth.test.arch attribute still overrides the pass option.
+// PASS_ARCH-LABEL: @add_8_pass_arch
+// PASS_ARCH: comb.xor bin %{{.+}}, %{{.+}} : i1
+// PASS_ARCH: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// CHECK-LABEL: @icmp_8_pass_arch
+// CHECK-NOT: synth.aig.and_inv
+// CHECK: hw.output
+// PASS_ARCH-LABEL: @icmp_8_pass_arch
+// PASS_ARCH: synth.aig.and_inv not
+// PASS_ARCH: comb.or bin
+// PASS_ARCH-LABEL: @add_8_op_overrides_pass_arch
+// PASS_ARCH-NOT: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// PASS_ARCH: hw.output
+hw.module @add_8_pass_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+  %0 = comb.add %lhs, %rhs : i8
+  hw.output %0 : i8
+}
+
+hw.module @icmp_8_pass_arch(in %lhs: i8, in %rhs: i8, out out: i1) {
+  %0 = comb.icmp ult %lhs, %rhs : i8
+  hw.output %0 : i1
+}
+
+hw.module @add_8_op_overrides_pass_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+  %0 = comb.add %lhs, %rhs {synth.test.arch = "SKLANSKEY"} : i8
+  hw.output %0 : i8
+}
+
+// An unrecognized synth.test.arch attribute falls back to the pass option
+// (and to the width heuristic when the pass option is default) instead of
+// crashing.
+// CHECK-LABEL: @add_8_invalid_op_arch
+// CHECK-NOT: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// CHECK: hw.output
+// PASS_ARCH-LABEL: @add_8_invalid_op_arch
+// PASS_ARCH: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// PASS_ARCH: hw.output
+hw.module @add_8_invalid_op_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+  %0 = comb.add %lhs, %rhs {synth.test.arch = "UNKNOWN"} : i8
+  hw.output %0 : i8
 }

@@ -421,6 +421,49 @@ lowerSignedDivRem(OpBuilder &builder, Location loc, Value lhs, Value rhs) {
 }
 
 //===----------------------------------------------------------------------===//
+// Adder Architecture Selection
+//===----------------------------------------------------------------------===//
+
+using synth::AdderArchitecture;
+
+static AdderArchitecture determineAdderArch(Operation *op, int64_t width,
+                                            AdderArchitecture defaultArch) {
+  if (auto strAttr = op->getAttrOfType<StringAttr>("synth.test.arch")) {
+    if (std::optional<AdderArchitecture> arch =
+            llvm::StringSwitch<std::optional<AdderArchitecture>>(
+                strAttr.getValue())
+                .Case("SKLANSKEY", AdderArchitecture::Sklanskey)
+                .Case("KOGGE-STONE", AdderArchitecture::KoggeStone)
+                .Case("BRENT-KUNG", AdderArchitecture::BrentKung)
+                .Case("RIPPLE-CARRY", AdderArchitecture::RippleCarry)
+                .Default(std::nullopt))
+      return *arch;
+  }
+
+  if (defaultArch != AdderArchitecture::Default)
+    return defaultArch;
+
+  // Determine using width as a heuristic.
+  // TODO: Perform a more thorough analysis to motivate the choices or
+  // implement an adder synthesis algorithm to construct an optimal adder
+  // under the given timing constraints - see the work of Zimmermann
+
+  // For very small adders, overhead of a parallel prefix adder is likely not
+  // worth it.
+  if (width < 8)
+    return AdderArchitecture::RippleCarry;
+
+  // Sklanskey is a good compromise for high-performance, but has high fanout
+  // which may lead to wiring congestion for very large adders.
+  if (width <= 32)
+    return AdderArchitecture::Sklanskey;
+
+  // Kogge-Stone uses greater area than Sklanskey but has lower fanout thus
+  // may be preferable for larger adders.
+  return AdderArchitecture::KoggeStone;
+}
+
+//===----------------------------------------------------------------------===//
 // Conversion patterns
 //===----------------------------------------------------------------------===//
 
@@ -597,40 +640,6 @@ struct CombLowerVariadicOp : OpConversionPattern<OpTy> {
     }
   }
 };
-
-//===----------------------------------------------------------------------===//
-// Adder Architecture Selection
-//===----------------------------------------------------------------------===//
-
-enum AdderArchitecture { RippleCarry, Sklanskey, KoggeStone, BrentKung };
-AdderArchitecture determineAdderArch(Operation *op, int64_t width) {
-  auto strAttr = op->getAttrOfType<StringAttr>("synth.test.arch");
-  if (strAttr) {
-    return llvm::StringSwitch<AdderArchitecture>(strAttr.getValue())
-        .Case("SKLANSKEY", Sklanskey)
-        .Case("KOGGE-STONE", KoggeStone)
-        .Case("BRENT-KUNG", BrentKung)
-        .Case("RIPPLE-CARRY", RippleCarry);
-  }
-  // Determine using width as a heuristic.
-  // TODO: Perform a more thorough analysis to motivate the choices or
-  // implement an adder synthesis algorithm to construct an optimal adder
-  // under the given timing constraints - see the work of Zimmermann
-
-  // For very small adders, overhead of a parallel prefix adder is likely not
-  // worth it.
-  if (width < 8)
-    return AdderArchitecture::RippleCarry;
-
-  // Sklanskey is a good compromise for high-performance, but has high fanout
-  // which may lead to wiring congestion for very large adders.
-  if (width <= 32)
-    return AdderArchitecture::Sklanskey;
-
-  // Kogge-Stone uses greater area than Sklanskey but has lower fanout thus
-  // may be preferable for larger adders.
-  return AdderArchitecture::KoggeStone;
-}
 
 //===----------------------------------------------------------------------===//
 // Parallel Prefix Tree
@@ -889,7 +898,11 @@ LazyKoggeStonePrefixTree::getGroupAndPropagate(int64_t level, int64_t i) {
 }
 
 struct CombAddOpConversion : OpConversionPattern<AddOp> {
-  using OpConversionPattern<AddOp>::OpConversionPattern;
+  CombAddOpConversion(MLIRContext *context, AdderArchitecture adderArchitecture)
+      : OpConversionPattern<AddOp>(context),
+        adderArchitecture(adderArchitecture) {}
+
+  const AdderArchitecture adderArchitecture;
 
   LogicalResult
   matchAndRewrite(AddOp op, OpAdaptor adaptor,
@@ -986,7 +999,7 @@ struct CombAddOpConversion : OpConversionPattern<AddOp> {
 
     // Check if the architecture is specified by an attribute.
     auto width = op.getType().getIntOrFloatBitWidth();
-    auto arch = determineAdderArch(op, width);
+    auto arch = determineAdderArch(op, width, adderArchitecture);
     if (arch == AdderArchitecture::RippleCarry)
       return lowerRippleCarryAdder(op, inputs, carryIn, rewriter);
 
@@ -1058,6 +1071,8 @@ struct CombAddOpConversion : OpConversionPattern<AddOp> {
     case AdderArchitecture::BrentKung:
       lowerBrentKungPrefixTree(rewriter, op.getLoc(), pPrefix, g);
       break;
+    case AdderArchitecture::Default:
+      llvm_unreachable("Default adder architecture should be resolved");
     }
 
     // Generate result sum bits
@@ -1372,7 +1387,12 @@ struct CombModSOpConversion : DivModOpConversionBase<ModSOp> {
 };
 
 struct CombICmpOpConversion : OpConversionPattern<ICmpOp> {
-  using OpConversionPattern<ICmpOp>::OpConversionPattern;
+  CombICmpOpConversion(MLIRContext *context,
+                       AdderArchitecture adderArchitecture)
+      : OpConversionPattern<ICmpOp>(context),
+        adderArchitecture(adderArchitecture) {}
+
+  const AdderArchitecture adderArchitecture;
 
   // Simple comparator for small bit widths
   static Value constructRippleCarry(Location loc, Value a, Value b,
@@ -1438,6 +1458,8 @@ struct CombICmpOpConversion : OpConversionPattern<ICmpOp> {
       finalPropagate = pPrefix[width - 1];
       break;
     }
+    case AdderArchitecture::Default:
+      llvm_unreachable("Default adder architecture should be resolved");
     }
 
     // Final result: `finalGroup` gives us "a < b"
@@ -1453,16 +1475,16 @@ struct CombICmpOpConversion : OpConversionPattern<ICmpOp> {
   // Construct an unsigned comparator using either ripple-carry or
   // parallel-prefix architecture. Comparison uses parallel prefix tree as an
   // internal component, so use `AdderArchitecture` enum to select architecture.
-  static Value constructUnsignedCompare(Operation *op, Location loc, Value a,
-                                        Value b, bool isLess, bool includeEq,
-                                        ConversionPatternRewriter &rewriter) {
+  Value constructUnsignedCompare(Operation *op, Location loc, Value a, Value b,
+                                 bool isLess, bool includeEq,
+                                 ConversionPatternRewriter &rewriter) const {
     // Ensure a <= b by swapping for simplicity.
     if (!isLess)
       std::swap(a, b);
     auto width = a.getType().getIntOrFloatBitWidth();
 
     // Check if the architecture is specified by an attribute.
-    auto arch = determineAdderArch(op, width);
+    auto arch = determineAdderArch(op, width, adderArchitecture);
     if (arch == AdderArchitecture::RippleCarry)
       return constructRippleCarry(loc, a, b, includeEq, rewriter);
 
@@ -1704,21 +1726,21 @@ struct ConvertCombToSynthPass
 };
 } // namespace
 
-static void
-populateCombToAIGConversionPatterns(RewritePatternSet &patterns,
-                                    uint32_t maxEmulationUnknownBits,
-                                    bool forceAIG) {
+static void populateCombToAIGConversionPatterns(
+    RewritePatternSet &patterns, uint32_t maxEmulationUnknownBits,
+    bool forceAIG, AdderArchitecture adderArchitecture) {
   patterns.add<
       // Bitwise Logical Ops
       CombAndOpConversion, CombParityOpConversion, CombXorOpToSynthConversion,
       CombMuxOpToSynthConversion,
       // Arithmetic Ops
-      CombMulOpConversion, CombICmpOpConversion,
+      CombMulOpConversion,
       // Shift Ops
       CombShlOpConversion, CombShrUOpConversion, CombShrSOpConversion,
       // Variadic ops that must be lowered to binary operations
       CombLowerVariadicOp<AddOp>, CombLowerVariadicOp<MulOp>>(
       patterns.getContext());
+  patterns.add<CombICmpOpConversion>(patterns.getContext(), adderArchitecture);
 
   if (forceAIG) {
     patterns.add<SynthXorInverterOpConversion, SynthMuxInverterOpConversion>(
@@ -1726,8 +1748,8 @@ populateCombToAIGConversionPatterns(RewritePatternSet &patterns,
   }
   patterns.add(comb::convertSubToAdd);
 
-  patterns.add<CombOrToAIGConversion, CombAddOpConversion>(
-      patterns.getContext());
+  patterns.add<CombOrToAIGConversion>(patterns.getContext());
+  patterns.add<CombAddOpConversion>(patterns.getContext(), adderArchitecture);
   synth::populateVariadicAndInverterLoweringPatterns(patterns);
 
   if (forceAIG)
@@ -1766,7 +1788,7 @@ void ConvertCombToSynthPass::runOnOperation() {
 
   RewritePatternSet patterns(&getContext());
   populateCombToAIGConversionPatterns(patterns, maxEmulationUnknownBits,
-                                      forceAIG);
+                                      forceAIG, adderArchitecture);
 
   if (failed(mlir::applyPartialConversion(getOperation(), target,
                                           std::move(patterns))))
