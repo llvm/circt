@@ -82,22 +82,6 @@ struct ModelOpLowering : public OpConversionPattern<arc::ModelOp> {
   }
 };
 
-struct AllocStorageOpLowering
-    : public OpConversionPattern<arc::AllocStorageOp> {
-  using OpConversionPattern::OpConversionPattern;
-  LogicalResult
-  matchAndRewrite(arc::AllocStorageOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const final {
-    auto type = typeConverter->convertType(op.getType());
-    if (!op.getOffset().has_value())
-      return failure();
-    rewriter.replaceOpWithNewOp<LLVM::GEPOp>(op, type, rewriter.getI8Type(),
-                                             adaptor.getInput(),
-                                             LLVM::GEPArg(*op.getOffset()));
-    return success();
-  }
-};
-
 template <class ConcreteOp>
 struct AllocStateLikeOpLowering : public OpConversionPattern<ConcreteOp> {
   using OpConversionPattern<ConcreteOp>::OpConversionPattern;
@@ -1858,7 +1842,6 @@ void LowerArcToLLVMPass::runOnOperation() {
     AllocStateLikeOpLowering<arc::AllocStateOp>,
     AllocStateLikeOpLowering<arc::RootInputOp>,
     AllocStateLikeOpLowering<arc::RootOutputOp>,
-    AllocStorageOpLowering,
     AsContextOpLowering,
     ClockGateOpLowering,
     ClockInvOpLowering,

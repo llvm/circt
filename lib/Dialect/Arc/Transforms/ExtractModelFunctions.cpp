@@ -57,8 +57,7 @@ private:
 /// Check whether an operation describes the model's storage layout. These
 /// remain in the model when the eval function is extracted.
 static bool isLayoutOp(Operation *op) {
-  return isa<AllocStateOp, AllocMemoryOp, AllocStorageOp, RootInputOp,
-             RootOutputOp>(op);
+  return isa<AllocStateOp, AllocMemoryOp, RootInputOp, RootOutputOp>(op);
 }
 
 void ExtractModelFunctionsPass::runOnOperation() {
