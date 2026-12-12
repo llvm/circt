@@ -2959,6 +2959,34 @@ LogicalResult ArrayGetOp::canonicalize(ArrayGetOp op,
     }
   }
 
+  // Fold `array_get(array_inject(arr, c1, val), c2)` to `array_get(arr, c2)`
+  // when `c1 != c2` (or directly to `val` when `c1 == c2` and in-bounds),
+  // walking across chains of disjoint constant-index injections in a single
+  // step.
+  Value baseInput = op.getInput();
+  SmallPtrSet<Operation *, 4> visited;
+  auto numElements =
+      hw::type_cast<ArrayType>(op.getInput().getType()).getNumElements();
+  while (auto inject = baseInput.getDefiningOp<ArrayInjectOp>()) {
+    if (!visited.insert(inject).second)
+      break;
+    auto injectIdxOpt = getUIntFromValue(inject.getIndex());
+    if (!injectIdxOpt)
+      break;
+    if (*injectIdxOpt == *idxOpt) {
+      if (*idxOpt < numElements) {
+        rewriter.replaceOp(op, inject.getElement());
+        return success();
+      }
+      break;
+    }
+    baseInput = inject.getInput();
+  }
+  if (baseInput != op.getInput()) {
+    rewriter.replaceOpWithNewOp<ArrayGetOp>(op, baseInput, op.getIndex());
+    return success();
+  }
+
   return failure();
 }
 
