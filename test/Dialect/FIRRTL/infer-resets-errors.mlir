@@ -96,7 +96,7 @@ firrtl.circuit "top"   {
 // Should not allow ResetType as an Input
 firrtl.circuit "top" {
   // expected-error @+2 {{reset network never driven with concrete type}}
-  // expected-note @+1 {{here: }}
+  // expected-note @+1 @times(2) {{here: }}
   firrtl.module @top(in %in: !firrtl.bundle<foo: reset>, out %out: !firrtl.reset) {
     // expected-note @+1 {{here: }}
     %0 = firrtl.subfield %in[foo] : !firrtl.bundle<foo: reset>
