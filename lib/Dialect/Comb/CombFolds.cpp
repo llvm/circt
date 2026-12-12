@@ -429,8 +429,7 @@ LogicalResult ShlOp::canonicalize(ShlOp op, PatternRewriter &rewriter) {
   size_t newWidth = highestBit + 1;
   if (newWidth < 2 || newWidth >= width)
     return failure();
-  if (computeKnownBits(op.getRhs(), /*maxDepth=*/2).countMinLeadingZeros() <
-      width - newWidth)
+  if (computeKnownBits(op.getRhs()).countMinLeadingZeros() < width - newWidth)
     return failure();
   return success(narrowOperationWidth(op, lowestBit, highestBit, rewriter));
 }
@@ -1574,10 +1573,8 @@ OpFoldResult SubOp::fold(FoldAdaptor adaptor) {
 /// `lhs` can never borrow from bit `numBits`: the smallest possible value of
 /// lhs's low bits must be at least the largest possible value of rhs's.
 static bool subLowBitsCannotBorrow(Value lhs, Value rhs, unsigned numBits) {
-  APInt lhsMin =
-      computeKnownBits(lhs, /*maxDepth=*/2).trunc(numBits).getMinValue();
-  APInt rhsMax =
-      computeKnownBits(rhs, /*maxDepth=*/2).trunc(numBits).getMaxValue();
+  APInt lhsMin = computeKnownBits(lhs).trunc(numBits).getMinValue();
+  APInt rhsMax = computeKnownBits(rhs).trunc(numBits).getMaxValue();
   return lhsMin.uge(rhsMax);
 }
 
@@ -1630,8 +1627,7 @@ static bool addLowBitsCannotCarry(ValueRange operands, unsigned numBits) {
   APInt maxSum = APInt::getZero(numBits);
   for (Value operand : operands) {
     bool overflow;
-    APInt operandMax =
-        computeKnownBits(operand, /*maxDepth=*/2).trunc(numBits).getMaxValue();
+    APInt operandMax = computeKnownBits(operand).trunc(numBits).getMaxValue();
     maxSum = maxSum.uadd_ov(operandMax, overflow);
     if (overflow)
       return false;
