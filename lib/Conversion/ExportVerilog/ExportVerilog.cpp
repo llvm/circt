@@ -117,6 +117,14 @@ struct SubExprInfo {
 
 } // end anonymous namespace
 
+/// Terminate escaped names embedded in raw text, where the pretty printer
+/// cannot see the identifier boundary.
+static void printTerminatedName(raw_ostream &os, StringRef name) {
+  os << name;
+  if (sv::isEscapedName(name))
+    os << ' ';
+}
+
 //===----------------------------------------------------------------------===//
 // Helper routines
 //===----------------------------------------------------------------------===//
@@ -1022,6 +1030,59 @@ StringRef getVerilogValueName(Value val) {
 
 namespace {
 
+/// Terminate escaped identifier tokens with whitespace, reusing existing spaces
+/// and line breaks. `PP::neverbreak` suppresses termination for verbatim text.
+class VerilogPrettyPrinter {
+public:
+  VerilogPrettyPrinter(llvm::raw_ostream &os, uint32_t margin)
+      : pp(os, margin) {}
+
+  void add(Token t) {
+    SmallVector<Token, 2> out;
+    process(t, out);
+    // Only string tokens are inserted, which never release string storage.
+    for (Token &tok : out)
+      pp.add(tok);
+  }
+
+  template <typename R>
+  void addTokens(R &&tokens) {
+    // Go through PrettyPrinter::addTokens so that string storage referenced by
+    // later tokens of the range is not released while it is being added.
+    SmallVector<Token> out;
+    for (Token &t : tokens)
+      process(t, out);
+    pp.addTokens(out);
+  }
+
+  void eof() {
+    pendingEscapedIdTerminator = false;
+    pp.eof();
+  }
+
+  void setListener(PrettyPrinter::Listener *newListener) {
+    pp.setListener(newListener);
+  }
+  PrettyPrinter::Listener *getListener() const { return pp.getListener(); }
+
+private:
+  void process(Token t, SmallVectorImpl<Token> &out) {
+    if (auto *s = dyn_cast<StringToken>(&t)) {
+      if (pendingEscapedIdTerminator && !llvm::isSpace(s->text().front()))
+        out.push_back(StringToken(" "));
+      pendingEscapedIdTerminator = sv::isEscapedName(s->text());
+    } else if (auto *b = dyn_cast<BreakToken>(&t)) {
+      if (pendingEscapedIdTerminator && b->spaces() == 0 && !b->neverbreak())
+        t = BreakToken(1, b->offset());
+      pendingEscapedIdTerminator = false;
+    }
+    out.push_back(t);
+  }
+
+  PrettyPrinter pp;
+  bool pendingEscapedIdTerminator = false;
+};
+
 /// This class maintains the mutable state that cross-cuts and is shared by the
 /// various emitters.
 class VerilogEmitterState {
@@ -1083,7 +1144,7 @@ public:
           verilogLocMap);
 
   /// Pretty printer.
-  PrettyPrinter pp;
+  VerilogPrettyPrinter pp;
 
   /// Name of the output file, used for debug information.
   StringAttr fileName;
@@ -1120,7 +1181,7 @@ public:
   VerilogEmitterState &state;
 
   /// Stream helper (pp, saver).
-  TokenStreamWithCallback<OpLocMap, CallbackDataTy> ps;
+  TokenStreamWithCallback<OpLocMap, CallbackDataTy, VerilogPrettyPrinter> ps;
 
   explicit EmitterBase(VerilogEmitterState &state)
       : state(state),
@@ -1272,8 +1333,9 @@ void EmitterBase::emitTextWithSubstitutions(
 
       // Emit any text before the substitution.
       auto before = string.take_front(start - 2);
+      // Suppress escaped identifier termination for raw text.
       if (!before.empty())
-        ps << PPExtString(before);
+        ps << PPExtString(before) << PP::neverbreak;
 
       // operandNo can either refer to Operands or symOps.  symOps are
       // numbered after the operands.
@@ -1325,7 +1387,7 @@ void EmitterBase::emitTextWithSubstitutions(
 
   // Emit any text after the last substitution.
   if (!string.empty())
-    ps << PPExtString(string);
+    ps << PPExtString(string) << PP::neverbreak;
 }
 
 void EmitterBase::emitComment(StringAttr comment) {
@@ -1462,8 +1524,15 @@ StringAttr ExportVerilog::inferStructuralNameForTemporary(Value expr) {
     return {};
 
   // Make sure that all temporary names start with an underscore.
-  if (addPrefixUnderScore && result.strref().front() != '_')
-    result = StringAttr::get(expr.getContext(), "_" + result.strref());
+  if (addPrefixUnderScore) {
+    StringRef name = result.getValue();
+    bool escaped = sv::isEscapedName(name);
+    if (escaped)
+      name = name.drop_front();
+    if (name.front() != '_')
+      result =
+          StringAttr::get(expr.getContext(), (escaped ? "\\_" : "_") + name);
+  }
 
   return result;
 }
@@ -1732,8 +1801,8 @@ static void emitDim(Attribute width, raw_ostream &os, Location loc,
                  APInt(typedAttr.getType().getIntOrFloatBitWidth(), -1L, true));
   width = ParamExprAttr::get(PEO::Add, typedAttr, negOne);
   TokenStringSaver saver;
-  PrettyPrinter pp(os, /*margin=*/0);
-  TokenStream<> ps(pp, saver);
+  VerilogPrettyPrinter pp(os, /*margin=*/0);
+  TokenStream<VerilogPrettyPrinter> ps(pp, saver);
   ps << "[";
   if (!downTo)
     ps << "0:";
@@ -1848,8 +1917,10 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
         llvm::interleaveComma(
             enumType.getFields().getAsRange<StringAttr>(), os,
             [&](auto enumerator) {
-              os << emitter.fieldNameResolver.getEnumFieldName(
-                  hw::EnumFieldAttr::get(loc, enumerator, enumPrefixType));
+              printTerminatedName(
+                  os,
+                  emitter.fieldNameResolver.getEnumFieldName(
+                      hw::EnumFieldAttr::get(loc, enumerator, enumPrefixType)));
             });
         os << "}";
         return true;
@@ -1872,7 +1943,9 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
                               /*implicitIntType=*/false,
                               /*singleBitDefaultType=*/true, emitter,
                               /*optionalAliasType=*/{}, emitAsTwoStateType);
-          os << ' ' << emitter.getVerilogStructFieldName(element.name);
+          os << ' ';
+          printTerminatedName(os,
+                              emitter.getVerilogStructFieldName(element.name));
           emitter.printUnpackedTypePostfix(element.type, os);
           os << "; ";
         }
@@ -1891,11 +1964,18 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
                "SV packed union must have known positive bitwidth");
         os << "union packed {";
         for (auto &element : unionType.getElements()) {
+          auto fieldName = emitter.getVerilogStructFieldName(element.name);
           if (isZeroBitType(element.type)) {
-            os << "/*" << emitter.getVerilogStructFieldName(element.name)
-               << ": Zero Width;*/ ";
+            os << "/*" << fieldName << ": Zero Width;*/ ";
             continue;
           }
+          auto printPaddingName = [&](StringRef prefix) {
+            if (sv::isEscapedName(fieldName))
+              printTerminatedName(
+                  os, ("\\" + prefix + fieldName.drop_front()).str());
+            else
+              os << prefix << fieldName;
+          };
           int64_t elementWidth = hw::getBitWidth(element.type);
           // Members share the LSB of the union and are moved towards the MSB
           // by their offset.
@@ -1906,8 +1986,9 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
             os << " struct packed {";
             if (prePadding > 0) {
               os << (emitAsTwoStateType ? "bit" : "logic") << " ["
-                 << prePadding - 1 << ":0] "
-                 << "__pre_padding_" << element.name.getValue() << "; ";
+                 << prePadding - 1 << ":0] ";
+              printPaddingName("__pre_padding_");
+              os << "; ";
             }
           }
 
@@ -1916,18 +1997,21 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
               stripUnpackedTypes(element.type), os, loc, structDims,
               /*implicitIntType=*/false,
               /*singleBitDefaultType=*/true, emitter, {}, emitAsTwoStateType);
-          os << ' ' << emitter.getVerilogStructFieldName(element.name);
+          os << ' ';
+          printTerminatedName(os, fieldName);
           emitter.printUnpackedTypePostfix(element.type, os);
           os << ";";
 
           if (needsPadding) {
             if (elementOffset > 0) {
               os << " " << (emitAsTwoStateType ? "bit" : "logic") << " ["
-                 << elementOffset - 1 << ":0] "
-                 << "__post_padding_" << element.name.getValue() << ";";
+                 << elementOffset - 1 << ":0] ";
+              printPaddingName("__post_padding_");
+              os << ";";
             }
-            os << "} " << emitter.getVerilogStructFieldName(element.name)
-               << ";";
+            os << "} ";
+            printTerminatedName(os, fieldName);
+            os << ";";
           }
         }
         os << '}';
@@ -1941,8 +2025,8 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
       .Case<InterfaceType>([](InterfaceType ifaceType) { return false; })
       .Case<ModportType>([&](ModportType modportType) {
         auto modportAttr = modportType.getModport();
-        os << modportAttr.getRootReference().getValue() << "."
-           << modportAttr.getNestedReferences().front().getValue();
+        printTerminatedName(os, modportAttr.getRootReference().getValue());
+        os << "." << modportAttr.getNestedReferences().front().getValue();
         return true;
       })
       .Case<UnpackedArrayType>([&](UnpackedArrayType arrayType) {
@@ -1964,10 +2048,16 @@ static bool printPackedTypeImpl(Type type, raw_ostream &os, Location loc,
 
         if (auto *package = typedecl->getParentOp();
             isa<PackageOp, PackageExternOp>(package)) {
-          if (package != emitter.currentPackage)
-            os << getSymOpName(package) << "::";
+          if (package != emitter.currentPackage) {
+            printTerminatedName(os, getSymOpName(package));
+            os << "::";
+          }
         }
-        os << typedecl.getPreferredName();
+        // A trailing escaped type name is followed by whitespace anyway.
+        if (dims.empty())
+          os << typedecl.getPreferredName();
+        else
+          printTerminatedName(os, typedecl.getPreferredName());
         emitDims(dims, os, typedecl->getLoc(), emitter);
         return true;
       })
@@ -2073,8 +2163,9 @@ ModuleEmitter::printParamValue(PPS &ps, Attribute value,
   if (auto verbatimParam = dyn_cast<ParamVerbatimAttr>(value)) {
     // The printer does not accept empty strings.
     auto text = verbatimParam.getValue().getValue();
+    // As with sv.verbatim, leave escaped identifier termination to the author.
     if (!text.empty())
-      ps << PPExtString(text);
+      ps << PPExtString(text) << PP::neverbreak;
     return {Symbol, IsUnsigned};
   }
   if (auto parameterRef = dyn_cast<ParamDeclRefAttr>(value)) {
@@ -5221,11 +5312,11 @@ LogicalResult StmtEmitter::visitSV(GenerateCaseOp op) {
       StringRef legalName =
           legalizeName(cast<StringAttr>(caseNames[i]).getValue(), nextGenIds,
                        options.caseInsensitiveKeywords);
-      ps << ": begin: " << PPExtString(legalName);
+      ps << ": begin: " << PPSaveString(legalName);
       setPendingNewline();
       emitStatementBlock(region.getBlocks().front());
       startStatement();
-      ps << "end: " << PPExtString(legalName);
+      ps << "end: " << PPSaveString(legalName);
       setPendingNewline();
     }
   });
