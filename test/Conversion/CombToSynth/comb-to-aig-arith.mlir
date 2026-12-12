@@ -931,3 +931,11 @@ hw.module @barrel_shifts_replicate_peel(in %lhs: i4, in %b: i1, out shl_out: i4)
   %shl = comb.shl %lhs, %rhs : i4
   hw.output %shl : i4
 }
+
+// Verify i1 signed right shift folds directly to %lhs without crashing.
+// CHECK-LABEL: @i1_shrs
+// CHECK-NEXT: hw.output %lhs : i1
+hw.module @i1_shrs(in %lhs: i1, in %rhs: i1, out out: i1) {
+  %shrs = comb.shrs %lhs, %rhs : i1
+  hw.output %shrs : i1
+}

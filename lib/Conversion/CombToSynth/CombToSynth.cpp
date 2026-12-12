@@ -73,6 +73,9 @@ static Value createShiftLogic(ConversionPatternRewriter &rewriter, Location loc,
                               Value shiftAmount, int64_t maxShiftAmount,
                               llvm::function_ref<Value(int64_t)> getPadding,
                               llvm::function_ref<Value(int64_t)> getExtract) {
+  if (maxShiftAmount <= 0)
+    return getPadding(maxShiftAmount);
+
   // Extract individual bits from shift amount
   auto bits = extractBits(rewriter, shiftAmount);
 
@@ -1902,6 +1905,10 @@ struct CombShrSOpConversion : OpConversionPattern<comb::ShrSOp> {
       return rewriter.notifyMatchFailure(op.getLoc(),
                                          "i0 signed shift is unsupported");
     auto lhs = adaptor.getLhs();
+    if (width == 1) {
+      replaceOpAndCopyNamehint(rewriter, op, lhs);
+      return success();
+    }
     // Get the sign bit.
     auto sign =
         rewriter.createOrFold<comb::ExtractOp>(op.getLoc(), lhs, width - 1, 1);
