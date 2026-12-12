@@ -2940,10 +2940,10 @@ LogicalResult MuxRewriter::matchAndRewrite(MuxOp op,
   // Fold `mux(cond, array_inject(arr, idx, v1), arr)` into
   // `array_inject(arr, idx, mux(cond, v1, array_get(arr, idx)))`.
   // Note that we intentionally apply this and the symmetric false-branch fold
-  // below even when the `hw.array_inject` has multiple uses. Pushing the mux
-  // into the single modified constant index turns a whole-array mux into a
-  // constant-index `hw.array_inject` on `arr`, which allows downstream
-  // `hw.array_get` operations at other constant indices to forward directly to
+  // below even when the `hw.array_inject` has multiple uses, trading a
+  // duplicate `hw.array_inject` and an `hw.array_get` to turn a whole-array mux
+  // into a constant-index `hw.array_inject` on `arr` so downstream
+  // `hw.array_get` operations at other constant indices can forward directly to
   // `arr`.
   if (auto trueInject = op.getTrueValue().getDefiningOp<hw::ArrayInjectOp>();
       trueInject && trueInject.getInput() == op.getFalseValue() &&
