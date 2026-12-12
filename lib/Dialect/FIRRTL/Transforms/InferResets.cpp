@@ -1034,14 +1034,15 @@ LogicalResult InferResetsPass::verifyNoAbstractReset() {
   bool hasAbstractResetPorts = false;
   for (FModuleLike module :
        getOperation().getBodyBlock()->getOps<FModuleLike>()) {
-    // A private module that is never instantiated has no instance through which
-    // a concrete reset type can reach its ports, so its abstract resets can
-    // never be inferred. Call this out instead of hinting at a top-level port.
-    auto *node = instanceGraph->lookup(module.getModuleNameAttr());
-    bool isUninstantiated = node && node->noUses() && module.isPrivate();
-
     for (PortInfo port : module.getPorts()) {
       if (getBaseOfType<ResetType>(port.type)) {
+        // A private module that is never instantiated has no instance through
+        // which a concrete reset type can reach its ports, so its abstract
+        // resets can never be inferred. Call this out instead of hinting at a
+        // top-level port.
+        auto *node = instanceGraph->lookup(module.getModuleNameAttr());
+        bool isUninstantiated = node && node->noUses() && module.isPrivate();
+
         auto diag = emitError(port.loc)
                     << "a port \"" << port.getName()
                     << "\" with abstract reset type was unable to be "
@@ -1050,11 +1051,8 @@ LogicalResult InferResetsPass::verifyNoAbstractReset() {
           diag << " because its module is never instantiated";
         else
           diag << " (is this a top-level port?)";
-        auto &note = diag.attachNote(module->getLoc())
-                     << "the module with this uninferred reset port was "
-                        "defined here";
-        if (isUninstantiated)
-          note << " and is never instantiated";
+        diag.attachNote(module->getLoc())
+            << "the module with this uninferred reset port was defined here";
         hasAbstractResetPorts = true;
       }
     }
