@@ -25,6 +25,9 @@ add_circt_library(CIRCTSupport
   ValueMapper.cpp
   "${VERSION_CPP}"
 
+  DEPENDS
+  MLIRInstanceGraphInterfaceIncGen
+
   LINK_LIBS PUBLIC
   MLIRIR
   MLIRSupport

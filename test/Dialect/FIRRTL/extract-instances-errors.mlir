@@ -16,7 +16,7 @@ firrtl.circuit "ExtractMemsChoiceOnMem" attributes {annotations = [{class = "sif
       @FPGA -> @mem_fpga
     } ()
 
-    // expected-error @below {{cannot extract clock gate instances through non-InstanceOp}}
+    // expected-error @below @times(2) {{cannot extract clock gate instances through non-InstanceOp}}
     firrtl.instance_choice gate @EICG_wrapper alternatives @Platform { @FPGA -> @EICG_wrapper } ()
   }
 }

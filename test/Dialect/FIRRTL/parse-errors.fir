@@ -805,7 +805,7 @@ circuit RegReset_v2p0p0:
 FIRRTL version 3.0.0
 circuit IllegalLiteral:
   module IllegalLiteral:
-    input `b: UInt<1> ; expected-error {{unterminated literal identifier}}
+    input `b: UInt<1> ; expected-error @times(2) {{unterminated literal identifier}}
 
 ;// -----
 
