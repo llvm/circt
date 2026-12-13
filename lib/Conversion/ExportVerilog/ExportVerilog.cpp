@@ -1207,19 +1207,21 @@ public:
     return StringRef("<INVALID>");
   }
 
-  std::string formatHierarchicalPath(ArrayRef<Attribute> namepath,
-                                     Operation *op, StringRef sep) {
-    std::string text;
+  template <typename PPS>
+  void formatHierarchicalPath(PPS &ps, ArrayRef<Attribute> namepath,
+                              Operation *op, StringRef sep) {
     for (auto [index, sym] : llvm::enumerate(namepath)) {
-      if (index > 0)
-        text += (sep.empty() ? "." : sep.str());
+      if (index > 0) {
+        if (sep.empty())
+          ps << ".";
+        else
+          ps << sep;
+      }
       auto innerRef = cast<InnerRefAttr>(sym);
       auto ref = state.symbolCache.getInnerDefinition(innerRef.getModule(),
                                                       innerRef.getName());
-      text += namify(op, innerRef, ref).str();
+      ps << namify(op, innerRef, ref);
     }
-
-    return text;
   }
 
   void startStatement() { emitPendingNewlineIfNeeded(); }
@@ -1302,8 +1304,8 @@ void EmitterBase::emitTextWithSubstitutions(
         if (auto fsym = dyn_cast<FlatSymbolRefAttr>(sym)) {
           if (auto *symOp = state.symbolCache.getDefinition(fsym)) {
             if (auto globalRef = dyn_cast<HierPathOp>(symOp)) {
-              ps << formatHierarchicalPath(
-                  globalRef.getNamepathAttr().getValue(), op, fmtOptsStr);
+              formatHierarchicalPath(ps, globalRef.getNamepathAttr().getValue(),
+                                     op, fmtOptsStr);
             } else {
               symVerilogName = namify(op, sym, symOp);
             }
@@ -3016,7 +3018,7 @@ SubExprInfo ExprEmitter::visitSV(XMRRefOp op) {
       cast<InnerRefAttr>(namepath.front()).getModule());
   ps << PPExtString(getSymOpName(module));
   ps << ".";
-  ps << formatHierarchicalPath(namepath, op, ".");
+  formatHierarchicalPath(ps, namepath, op, ".");
   auto leaf = op.getVerbatimSuffixAttr();
   if (leaf && leaf.size())
     ps << PPExtString(leaf);
