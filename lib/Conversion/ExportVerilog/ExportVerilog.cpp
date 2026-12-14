@@ -1208,7 +1208,7 @@ public:
   }
 
   template <typename PPS>
-  void formatHierarchicalPath(PPS &ps, ArrayRef<Attribute> namepath,
+  void emitHierarchicalPath(PPS &ps, ArrayRef<Attribute> namepath,
                               Operation *op, StringRef sep) {
     for (auto [index, sym] : llvm::enumerate(namepath)) {
       if (index > 0) {
