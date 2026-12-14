@@ -1215,12 +1215,12 @@ public:
         if (sep.empty())
           ps << ".";
         else
-          ps << sep;
+          ps << PPExtString(sep);
       }
       auto innerRef = cast<InnerRefAttr>(sym);
       auto ref = state.symbolCache.getInnerDefinition(innerRef.getModule(),
                                                       innerRef.getName());
-      ps << namify(op, innerRef, ref);
+      ps << PPExtString(namify(op, innerRef, ref));
     }
   }
 
