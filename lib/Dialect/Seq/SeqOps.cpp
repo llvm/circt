@@ -325,6 +325,23 @@ LogicalResult verifyResets(TOp op) {
   return success();
 }
 
+LogicalResult CompRegOp::canonicalize(CompRegOp op, PatternRewriter &rewriter) {
+
+  bool hasReset = op.getReset() != nullptr;
+
+  if (!(hasReset))
+    return failure();
+  if (!mlir::matchPattern(op.getReset(), mlir::m_Zero()))
+    return failure();
+
+  rewriter.modifyOpInPlace(op, [&]() {
+    op.getResetMutable().clear();
+    op.getResetValueMutable().clear();
+  });
+
+  return success();
+}
+
 std::optional<size_t> CompRegOp::getTargetResultIndex() { return 0; }
 
 LogicalResult CompRegOp::verify() { return verifyResets(*this); }
