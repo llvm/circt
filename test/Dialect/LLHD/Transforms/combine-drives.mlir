@@ -393,6 +393,15 @@ hw.module @NetIntegerSlices(in %a : i12, in %b : i13, out o : i25) {
   hw.output %2 : i25
 }
 
+// CHECK-LABEL: @ProjectionCycle
+hw.module @ProjectionCycle(in %a : i8) {
+  %c0 = hw.constant 0 : i3
+  %t = llhd.constant_time <0ns, 1d>
+  // CHECK: llhd.drv
+  %0 = llhd.sig.extract %0 from %c0 : <i8> -> <i8>
+  llhd.drv %0, %a after %t : i8
+}
+
 // CHECK-LABEL: @NetPartiallyDriven
 hw.module @NetPartiallyDriven(in %a : i12) {
   %c0_i5 = hw.constant 0 : i5

@@ -138,7 +138,7 @@ struct ModuleContext {
   // Utilities to trace the result of a projection op back to the root signal
   // being projected into.
   SignalSlice traceProjection(Value value);
-  SignalSlice traceProjectionImpl(Value value);
+  SignalSlice getProjectionSlice(Value value, SignalSlice input);
   Signal *internSignal(Value root);
   Signal *internSignal(Value value, Signal *parent, unsigned index);
 
@@ -168,9 +168,13 @@ private:
 /// Print a signal.
 static llvm::raw_ostream &operator<<(llvm::raw_ostream &os,
                                      const Signal &signal) {
-  if (signal.parent)
-    return os << *signal.parent << "[" << signal.indexInParent << "]";
-  signal.value.printAsOperand(os, OpPrintingFlags().useLocalScope());
+  SmallVector<unsigned> indices;
+  const Signal *root = &signal;
+  for (; root->parent; root = root->parent)
+    indices.push_back(root->indexInParent);
+  root->value.printAsOperand(os, OpPrintingFlags().useLocalScope());
+  for (unsigned index : llvm::reverse(indices))
+    os << "[" << index << "]";
   return os;
 }
 
@@ -190,30 +194,46 @@ static llvm::raw_ostream &operator<<(llvm::raw_ostream &os, SignalSlice slice) {
 /// into. This returns the slice within the parent signal that the projection
 /// targets.
 SignalSlice ModuleContext::traceProjection(Value value) {
-  // Check if we have already resolved this projection.
-  if (auto it = projections.find(value); it != projections.end())
-    return it->second;
+  // Walk up the projection chain until we hit an already resolved value, the
+  // root signal, or a cycle.
+  SmallVector<Value> chain;
+  SmallPtrSet<Value, 4> visited;
+  Value current = value;
+  while (!projections.contains(current) && visited.insert(current).second) {
+    chain.push_back(current);
+    Operation *defOp = current.getDefiningOp();
+    if (!isa_and_nonnull<SigExtractOp, NetExtractOp, SigArraySliceOp,
+                         NetArraySliceOp, SigArrayGetOp, NetArrayGetOp,
+                         SigStructExtractOp, NetStructExtractOp>(defOp))
+      break;
+    current = defOp->getOperand(0);
+  }
+  SignalSlice projection = projections.lookup(current);
 
-  // Otherwise trace the projection back to the root signal.
-  auto projection = traceProjectionImpl(value);
-  if (projection)
-    projection.signal->slices.push_back(
-        ValueSlice{value, projection.offset, projection.length});
-  projections.insert({value, projection});
-  LLVM_DEBUG(llvm::dbgs() << "- Traced " << value << " to " << projection
-                          << "\n");
+  // Get the slice of each value in the chain, from the root signal down to
+  // `value`.
+  for (Value current : llvm::reverse(chain)) {
+    projection = getProjectionSlice(current, projection);
+    if (projection)
+      projection.signal->slices.push_back(
+          ValueSlice{current, projection.offset, projection.length});
+    projections.insert({current, projection});
+    LLVM_DEBUG(llvm::dbgs()
+               << "- Traced " << current << " to " << projection << "\n");
+  }
   return projection;
 }
 
-/// Uncached version of `traceProjection`.
-SignalSlice ModuleContext::traceProjectionImpl(Value value) {
+/// Get the slice targeted by a single projection, given the slice targeted by
+/// its input.
+SignalSlice ModuleContext::getProjectionSlice(Value value, SignalSlice input) {
   // Handle reprojection operations like `llhd.sig.extract` and
   // `llhd.sig.array_slice`. These don't descend into a specific subfield of the
   // input aggregate. Instead, they adjust the offset and length of the slice of
   // bits or elements targeted by the input aggregate.
   Operation *defOp = value.getDefiningOp();
   if (isa_and_nonnull<SigExtractOp, NetExtractOp>(defOp)) {
-    auto slice = traceProjection(defOp->getOperand(0));
+    auto slice = input;
     if (!slice)
       return {};
     IntegerAttr offsetAttr;
@@ -225,7 +245,7 @@ SignalSlice ModuleContext::traceProjectionImpl(Value value) {
   }
 
   if (isa_and_nonnull<SigArraySliceOp, NetArraySliceOp>(defOp)) {
-    auto slice = traceProjection(defOp->getOperand(0));
+    auto slice = input;
     if (!slice)
       return {};
     IntegerAttr offsetAttr;
@@ -240,7 +260,6 @@ SignalSlice ModuleContext::traceProjectionImpl(Value value) {
   // `llhd.sig.array_get`. These descend into one specific subfield of the input
   // aggregate and return a new handle for that specific subsignal.
   if (isa_and_nonnull<SigArrayGetOp, NetArrayGetOp>(defOp)) {
-    auto input = traceProjection(defOp->getOperand(0));
     if (!input)
       return {};
     IntegerAttr indexAttr;
@@ -254,7 +273,6 @@ SignalSlice ModuleContext::traceProjectionImpl(Value value) {
   }
 
   if (isa_and_nonnull<SigStructExtractOp, NetStructExtractOp>(defOp)) {
-    auto input = traceProjection(defOp->getOperand(0));
     if (!input)
       return {};
     auto type =
@@ -318,14 +336,10 @@ Signal *ModuleContext::internSignal(Value value, Signal *parent,
 
 /// Try to combine separate drives to slices or projections of a signal into one
 /// drive of the entire aggregate value. This only works if the drives target
-/// consecutive and non-overlapping parts of the signal. This recursively
-/// aggregates drives to any subsignals first, and then tries to aggregate
-/// drives for this signal.
+/// consecutive and non-overlapping parts of the signal. All subsignals must
+/// have been aggregated before this signal.
 void ModuleContext::aggregateDrives(Signal &signal) {
-  // First try to aggregate drives to our subsignals. This handles signals in a
-  // depth-first manner, first trying to combine drives to leaf fields to be
-  // combined into a single aggregate drive before processing the parent. We
-  // collect the different combinations of delay and enable operands of the
+  // We collect the different combinations of delay and enable operands of the
   // drives as separate vectors of drive slices.
   SmallMapVector<std::pair<Value, Value>, SmallVector<DriveSlice>, 2> drives;
   SmallPtrSet<Operation *, 8> knownDrives;
@@ -335,14 +349,12 @@ void ModuleContext::aggregateDrives(Signal &signal) {
         DriveSlice{op, op.getValue(), offset, length});
   };
   for (auto *subsignal : signal.subsignals) {
-    aggregateDrives(*subsignal);
-
-    // The above call to `aggregateDrives` has populated the signal's
-    // `completeDrives` with the drive ops that assign a full value to the
-    // signal. Use those to seed the drive slices. Each of these drives to a
-    // subsignal assign a single element of the current signal. We indicate the
-    // fact that this is a single scalar element as opposed to a length-1 slice
-    // of the aggregate by setting the drive slice's length field to 0.
+    // Aggregating the subsignal has populated its `completeDrives` with the
+    // drive ops that assign a full value to the subsignal. Use those to seed
+    // the drive slices. Each of these drives to a subsignal assign a single
+    // element of the current signal. We indicate the fact that this is a single
+    // scalar element as opposed to a length-1 slice of the aggregate by setting
+    // the drive slice's length field to 0.
     for (auto driveOp : subsignal->completeDrives)
       addDrive(driveOp, subsignal->indexInParent, 0);
   }
@@ -702,9 +714,18 @@ void CombineDrivesPass::runOnOperation() {
             &op))
       context.traceProjection(op.getResult(0));
 
-  // Aggregate drives to these projections.
-  for (auto *signal : context.rootSignals)
-    context.aggregateDrives(*signal);
+  // Aggregate drives to these projections, subsignals before their parents.
+  for (auto *root : context.rootSignals) {
+    SmallVector<Signal *> worklist = {root};
+    SmallVector<Signal *> order;
+    while (!worklist.empty()) {
+      Signal *signal = worklist.pop_back_val();
+      order.push_back(signal);
+      llvm::append_range(worklist, signal->subsignals);
+    }
+    for (Signal *signal : llvm::reverse(order))
+      context.aggregateDrives(*signal);
+  }
 
   // Clean up any ops that have become obsolete.
   context.pruner.eraseNow();
