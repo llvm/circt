@@ -1209,7 +1209,7 @@ public:
 
   template <typename PPS>
   void emitHierarchicalPath(PPS &ps, ArrayRef<Attribute> namepath,
-                              Operation *op, StringRef sep) {
+                            Operation *op, StringRef sep) {
     for (auto [index, sym] : llvm::enumerate(namepath)) {
       if (index > 0) {
         if (sep.empty())
@@ -1304,8 +1304,8 @@ void EmitterBase::emitTextWithSubstitutions(
         if (auto fsym = dyn_cast<FlatSymbolRefAttr>(sym)) {
           if (auto *symOp = state.symbolCache.getDefinition(fsym)) {
             if (auto globalRef = dyn_cast<HierPathOp>(symOp)) {
-              formatHierarchicalPath(ps, globalRef.getNamepathAttr().getValue(),
-                                     op, fmtOptsStr);
+              emitHierarchicalPath(ps, globalRef.getNamepathAttr().getValue(),
+                                   op, fmtOptsStr);
             } else {
               symVerilogName = namify(op, sym, symOp);
             }
@@ -3018,7 +3018,7 @@ SubExprInfo ExprEmitter::visitSV(XMRRefOp op) {
       cast<InnerRefAttr>(namepath.front()).getModule());
   ps << PPExtString(getSymOpName(module));
   ps << ".";
-  formatHierarchicalPath(ps, namepath, op, ".");
+  emitHierarchicalPath(ps, namepath, op, ".");
   auto leaf = op.getVerbatimSuffixAttr();
   if (leaf && leaf.size())
     ps << PPExtString(leaf);
