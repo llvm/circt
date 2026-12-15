@@ -831,7 +831,8 @@ public:
   void visitComb(comb::MulOp op) { visitVariadicOp(op, "mul"); }
   void visitComb(comb::DivSOp op) { visitBinOp(op, "sdiv"); }
   void visitComb(comb::DivUOp op) { visitBinOp(op, "udiv"); }
-  void visitComb(comb::ModSOp op) { visitBinOp(op, "smod"); }
+  void visitComb(comb::ModSOp op) { visitBinOp(op, "srem"); }
+  void visitComb(comb::ModUOp op) { visitBinOp(op, "urem"); }
   void visitComb(comb::ShlOp op) { visitBinOp(op, "sll"); }
   void visitComb(comb::ShrUOp op) { visitBinOp(op, "srl"); }
   void visitComb(comb::ShrSOp op) { visitBinOp(op, "sra"); }
