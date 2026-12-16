@@ -1,5 +1,6 @@
 // A project with at least four files makes slang parse them through its thread
-// pool, which is a throwing stub because CIRCT builds slang without threads.
+// pool. Without CIRCT_SLANG_USE_THREADS that pool is a stub that throws when
+// used, so the server must parse on one thread; with it, the server's pool.
 // RUN: cd %S/include/project && circt-verilog-lsp-server -lit-test -C %S/include/project/filelist.f < %s | FileCheck %s
 // REQUIRES: slang
 // Avoid Slang-internal valgrind errors about 'Conditional jump or move depends on uninitialised value(s)'.

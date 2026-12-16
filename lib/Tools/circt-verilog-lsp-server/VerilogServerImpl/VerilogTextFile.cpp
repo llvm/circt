@@ -126,10 +126,7 @@ void VerilogTextFile::initializeProjectDriver() {
     return;
   }
 
-  // CIRCT builds Slang without thread support, so its thread pool is a stub
-  // that throws when used. Slang only uses it for projects with several
-  // files, which is exactly what command files describe.
-  projectDriver->options.numThreads = 1;
+  context.configureThreads(*projectDriver);
 
   if (!projectDriver->parseAllSources()) {
     circt::lsp::Logger::error(Twine("Failed to parse Verilog project files "));
