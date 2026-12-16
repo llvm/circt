@@ -872,6 +872,7 @@ static BlockStatementCount countStatements(Block &block) {
               return 2;
             })
             .Case<IfDefOp, IfDefProceduralOp>([&](auto) { return 3; })
+            .Case<LocalParamOp, RegOp, LogicOp, VarOp>([&](auto) { return 2; })
             .Case<OutputOp>([&](OutputOp oop) {
               // Skip single-use instance outputs, they don't get statements.
               // Keep this synchronized with visitStmt(InstanceOp,OutputOp).
