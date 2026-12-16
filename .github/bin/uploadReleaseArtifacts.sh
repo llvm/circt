@@ -181,10 +181,6 @@ EOF
 configMacOsRunner=$(cat <<EOF
 [
   {
-    "runner": "macos-26-intel",
-    "cmake_c_compiler": "clang"
-  },
-  {
     "runner": "macos-15",
     "cmake_c_compiler": "clang"
   }
