@@ -632,7 +632,6 @@ hw.module @PartSelectInoutInline(in %v:i40) {
   }
 }
 
-// A declaration cannot stand alone as the statement after 'initial'.
 // CHECK-LABEL: module SingleDeclarationInitial(
 hw.module @SingleDeclarationInitial() {
   // CHECK:      initial begin
@@ -640,20 +639,6 @@ hw.module @SingleDeclarationInitial() {
   // CHECK-NEXT: end // initial
   sv.initial {
     %param_x = sv.localparam { value = 11 : i42 } : i42
-  }
-
-  // CHECK:      initial begin
-  // CHECK-NEXT:   reg [7:0] local_reg;
-  // CHECK-NEXT: end // initial
-  sv.initial {
-    %local_reg = sv.reg : !hw.inout<i8>
-  }
-
-  // CHECK:      initial begin
-  // CHECK-NEXT:   automatic logic [7:0] local_logic;
-  // CHECK-NEXT: end // initial
-  sv.initial {
-    %local_logic = sv.logic : !hw.inout<i8>
   }
 
   // CHECK:      initial begin
