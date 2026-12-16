@@ -6144,6 +6144,11 @@ FIRCircuitParser::parsePortList(SmallVectorImpl<PortInfo> &resultPorts,
     bool isOutput = getToken().is(FIRToken::kw_output);
     consumeToken();
 
+    // The lexer has already reported this error.  Backtracking would lex the
+    // same token again and report it a second time.
+    if (getToken().is(FIRToken::error))
+      return failure();
+
     // If we have something that isn't a keyword then this must be an
     // identifier, not an input/output marker.
     if (!getToken().isAny(FIRToken::identifier, FIRToken::literal_identifier) &&
