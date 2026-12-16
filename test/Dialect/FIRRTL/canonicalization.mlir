@@ -2861,6 +2861,17 @@ firrtl.module @constReg(in %clock: !firrtl.clock,
   // CHECK:  firrtl.matchingconnect %out, %[[C11]]
 }
 
+// Do not forward through a wire when the source has a different type.
+// CHECK-LABEL: firrtl.module @SingleConnectWithTypeAlias
+firrtl.module @SingleConnectWithTypeAlias(in %in: !firrtl.uint<1>) {
+  // CHECK-NEXT: %w = firrtl.wire : !firrtl.alias<Bit, uint<1>>
+  // CHECK-NEXT: firrtl.matchingconnect %w, %in
+  // CHECK-NEXT: %n = firrtl.node interesting_name %w : !firrtl.alias<Bit, uint<1>>
+  %w = firrtl.wire : !firrtl.alias<Bit, uint<1>>
+  firrtl.matchingconnect %w, %in : !firrtl.alias<Bit, uint<1>>, !firrtl.uint<1>
+  %n = firrtl.node interesting_name %w : !firrtl.alias<Bit, uint<1>>
+}
+
 // CHECK-LABEL: firrtl.module @SingleConnectInWhen
 firrtl.module @SingleConnectInWhen(in %p1: !firrtl.uint<8>, in %p2: !firrtl.uint<1>, out %out: !firrtl.uint<8>) {
   %w = firrtl.wire : !firrtl.uint<8>

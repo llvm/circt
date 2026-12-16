@@ -2410,6 +2410,11 @@ LogicalResult MatchingConnectOp::canonicalize(MatchingConnectOp op,
                                               PatternRewriter &rewriter) {
   // TODO: Canonicalize towards explicit extensions and flips here.
 
+  // Matching connects allow different type aliases, but replacing uses
+  // requires identical types.
+  if (op.getDest().getType() != op.getSrc().getType())
+    return failure();
+
   // If there is a simple value connected to a foldable decl like a wire or reg,
   // see if we can eliminate the decl.
   if (succeeded(canonicalizeSingleSetConnect(op, rewriter)))
