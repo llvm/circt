@@ -66,10 +66,23 @@ void HoistNetsPass::hoistProbes(Region *region) {
     }
   }
 
+  // Reuse a probe of the same net that already dominates the parent op, or one
+  // hoisted earlier
+  DenseMap<Value, ProbeNetOp> hoistedProbes;
+
   OpBuilder builder(parentOp);
   for (auto probe : probes) {
-    auto *clone = builder.clone(*probe);
-    probe.replaceAllUsesWith(clone);
+    auto &hoisted = hoistedProbes[probe.getNet()];
+    if (!hoisted)
+      for (auto *user : probe.getNet().getUsers())
+        if (auto existing = dyn_cast<ProbeNetOp>(user))
+          if (dominance.properlyDominates(existing.getOperation(), parentOp)) {
+            hoisted = existing;
+            break;
+          }
+    if (!hoisted)
+      hoisted = cast<ProbeNetOp>(builder.clone(*probe));
+    probe.replaceAllUsesWith(hoisted.getResult());
     probe.erase();
   }
 }

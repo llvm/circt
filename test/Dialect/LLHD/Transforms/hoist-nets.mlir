@@ -15,6 +15,21 @@ hw.module @HoistInProcess() {
   }
 }
 
+// CHECK-LABEL: @MergeWithExistingProbe
+hw.module @MergeWithExistingProbe() {
+  %net = llhd.net wire : <i8>
+  // CHECK: [[P:%.+]] = llhd.prb_net %{{.+}} {sv.namehint = "x"}
+  %x = llhd.prb_net %net {sv.namehint = "x"} : i8
+  // CHECK: llhd.process
+  llhd.process {
+    // CHECK-NOT: llhd.prb_net
+    %0 = llhd.prb_net %net : i8
+    // CHECK: comb.add [[P]], [[P]]
+    %1 = comb.add %0, %0 : i8
+    llhd.halt
+  }
+}
+
 // CHECK-LABEL: @HoistAcrossWait
 hw.module @HoistAcrossWait(in %a : i1) {
   // CHECK: [[NET:%.+]] = llhd.net wire
