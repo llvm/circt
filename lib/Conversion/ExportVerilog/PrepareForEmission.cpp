@@ -327,6 +327,7 @@ static void lowerUsersToTemporaryWire(Operation &op,
 
 // Given a side effect free "always inline" operation, make sure that it
 // exists in the same block as its users and that it has one use for each one.
+// NOLINTBEGIN(misc-no-recursion)
 static void
 lowerAlwaysInlineOperation(Operation *op, const LoweringOptions &options,
                            DenseSet<Operation *> &inlinableMultiUseOps) {
@@ -389,6 +390,7 @@ lowerAlwaysInlineOperation(Operation *op, const LoweringOptions &options,
   recursivelyHandleOperands(op);
   return;
 }
+// NOLINTEND(misc-no-recursion)
 
 // Find a nearest insertion point where logic op can be declared.
 // Logic ops are emitted as "automatic logic" in procedural regions, but
