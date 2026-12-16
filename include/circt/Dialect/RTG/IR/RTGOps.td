@@ -773,6 +773,9 @@ def TupleCreateOp : RTGOp<"tuple_create", [
   let assemblyFormat = [{
     ($elements^ `:` qualified(type($elements)))? attr-dict
   }];
+
+  let hasFolder = 1;
+  let hasCanonicalizeMethod = 1;
 }
 
 def TupleExtractOp : RTGOp<"tuple_extract", [
@@ -787,6 +790,9 @@ def TupleExtractOp : RTGOp<"tuple_extract", [
   let assemblyFormat = [{
     $tuple `at` $index `:` qualified(type($tuple)) attr-dict
   }];
+
+  let hasFolder = 1;
+  let hasCanonicalizeMethod = 1;
 }
 
 def StructCreateOp : RTGOp<"struct_create", [Pure]> {

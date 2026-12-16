@@ -287,6 +287,68 @@ rtg.test @testIndexToRegister() {
   func.call @dummy7(%31) : (!rtgtest.ireg) -> ()
 }
 
+// Tuple operations are the first aggregate cases in the ADT tests.
+// CHECK-LABEL: func.func @tuple_create_constant
+func.func @tuple_create_constant() -> !rtg.tuple<index, i1> {
+  %x = index.constant 4
+  %y = index.bool.constant true
+  // CHECK-NEXT: %{{.*}} = rtg.constant #rtg.tuple<4 : index, true> : !rtg.tuple<index, i1>
+  %tuple = rtg.tuple_create %x, %y : index, i1
+  func.return %tuple : !rtg.tuple<index, i1>
+}
+
+// CHECK-LABEL: func.func @tuple_extract_constant
+func.func @tuple_extract_constant() -> i1 {
+  %tuple = rtg.constant #rtg.tuple<3 : index, true> : !rtg.tuple<index, i1>
+  // CHECK-NEXT: %{{.*}} = rtg.constant true
+  %value = rtg.tuple_extract %tuple at 1 : !rtg.tuple<index, i1>
+  func.return %value : i1
+}
+
+// CHECK-LABEL: func.func @tuple_extract_from_create
+// CHECK-SAME: ([[FIRST:%.*]]: index, [[SECOND:%.*]]: i1)
+func.func @tuple_extract_from_create(%first: index, %second: i1) -> i1 {
+  %tuple = rtg.tuple_create %first, %second : index, i1
+  // CHECK: return [[SECOND]] : i1
+  %value = rtg.tuple_extract %tuple at 1 : !rtg.tuple<index, i1>
+  func.return %value : i1
+}
+
+// CHECK-LABEL: func.func @tuple_recreate_from_extracts
+// CHECK-SAME: ([[TUPLE:%.*]]: !rtg.tuple<index, i1>)
+func.func @tuple_recreate_from_extracts(%tuple: !rtg.tuple<index, i1>) -> !rtg.tuple<index, i1> {
+  %first = rtg.tuple_extract %tuple at 0 : !rtg.tuple<index, i1>
+  %second = rtg.tuple_extract %tuple at 1 : !rtg.tuple<index, i1>
+  %recreated = rtg.tuple_create %first, %second : index, i1
+  // CHECK: return [[TUPLE]] : !rtg.tuple<index, i1>
+  func.return %recreated : !rtg.tuple<index, i1>
+}
+
+// CHECK-LABEL: func.func @tuple_recreate_from_three_extracts
+// CHECK-SAME: ([[TUPLE:%.*]]: !rtg.tuple<index, i1, i8>)
+func.func @tuple_recreate_from_three_extracts(%tuple: !rtg.tuple<index, i1, i8>) -> !rtg.tuple<index, i1, i8> {
+  %first = rtg.tuple_extract %tuple at 0 : !rtg.tuple<index, i1, i8>
+  %second = rtg.tuple_extract %tuple at 1 : !rtg.tuple<index, i1, i8>
+  %third = rtg.tuple_extract %tuple at 2 : !rtg.tuple<index, i1, i8>
+  %recreated = rtg.tuple_create %first, %second, %third : index, i1, i8
+  // CHECK: return [[TUPLE]] : !rtg.tuple<index, i1, i8>
+  func.return %recreated : !rtg.tuple<index, i1, i8>
+}
+
+// Rebuilding only a prefix must not be replaced by the larger source tuple.
+// CHECK-LABEL: func.func @tuple_prefix_not_reduced
+// CHECK-SAME: ([[TUPLE:%.*]]: !rtg.tuple<index, i1, i8>)
+func.func @tuple_prefix_not_reduced(%tuple: !rtg.tuple<index, i1, i8>) -> !rtg.tuple<index, i1> {
+  %first = rtg.tuple_extract %tuple at 0 : !rtg.tuple<index, i1, i8>
+  %second = rtg.tuple_extract %tuple at 1 : !rtg.tuple<index, i1, i8>
+  %prefix = rtg.tuple_create %first, %second : index, i1
+  // CHECK-NEXT: [[FIRST:%.+]] = rtg.tuple_extract [[TUPLE]] at 0 : !rtg.tuple<index, i1, i8>
+  // CHECK-NEXT: [[SECOND:%.+]] = rtg.tuple_extract [[TUPLE]] at 1 : !rtg.tuple<index, i1, i8>
+  // CHECK-NEXT: [[PREFIX:%.+]] = rtg.tuple_create [[FIRST]], [[SECOND]] : index, i1
+  // CHECK-NEXT: return [[PREFIX]] : !rtg.tuple<index, i1>
+  func.return %prefix : !rtg.tuple<index, i1>
+}
+
 rtg.struct.decl @Point { x: index, y: i1 }
 
 // CHECK-LABEL: func.func @struct_create_constant
