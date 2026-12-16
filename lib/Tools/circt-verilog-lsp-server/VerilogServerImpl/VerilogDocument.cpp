@@ -168,11 +168,14 @@ VerilogDocument::VerilogDocument(
   if (projectDriver) {
     // Copy options from project driver
     driver.options = projectDriver->options;
+    driver.options.numThreads = 1;
     // Set top modules according to main buffer
     setTopModules(driver);
     // Copy dependency buffers from project driver
     copyBuffers(driver, projectDriver, canonPath);
   }
+  // Slang is built without thread support; see initializeProjectDriver.
+  driver.options.numThreads = 1;
 
   if (!driver.parseAllSources()) {
     circt::lsp::Logger::error(Twine("Failed to parse Verilog file ") +

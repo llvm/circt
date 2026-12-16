@@ -1,0 +1,42 @@
+// A project with at least four files makes slang parse them through its thread
+// pool, which is a throwing stub because CIRCT builds slang without threads.
+// RUN: cd %S/include/project && circt-verilog-lsp-server -lit-test -C %S/include/project/filelist.f < %s | FileCheck %s
+// REQUIRES: slang
+// Avoid Slang-internal valgrind errors about 'Conditional jump or move depends on uninitialised value(s)'.
+// UNSUPPORTED: valgrind
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"verilog","capabilities":{},"trace":"off"}}
+// -----
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{
+  "uri":"test:///top.sv",
+  "languageId":"verilog",
+  "version":1,
+  "text":"module top(input logic i, output logic o);\n  logic w;\n  A a(.i(i), .o(w));\n  D d(.i(w), .o(o));\nendmodule"
+}}}
+// -----
+// Find definition of `D`, which lives in the last file of the project.
+{"jsonrpc":"2.0","id":1,"method":"textDocument/definition","params":{
+  "textDocument":{"uri":"test:///top.sv"},
+  "position":{"line":3,"character":2}
+}}
+// -----
+// CHECK:       "id": 1,
+// CHECK-NEXT:  "jsonrpc": "2.0",
+// CHECK-NEXT:  "result": [
+// CHECK-NEXT:    {
+// CHECK-NEXT:      "range": {
+// CHECK-NEXT:        "end": {
+// CHECK-NEXT:          "character": 8,
+// CHECK-NEXT:          "line": 0
+// CHECK-NEXT:        },
+// CHECK-NEXT:        "start": {
+// CHECK-NEXT:          "character": 7,
+// CHECK-NEXT:          "line": 0
+// CHECK-NEXT:        }
+// CHECK-NEXT:      },
+// CHECK-NEXT:      "uri": "file://{{.*}}D.sv"
+// CHECK-NEXT:    }
+// CHECK-NEXT:  ]
+// -----
+{"jsonrpc":"2.0","id":2,"method":"shutdown"}
+// -----
+{"jsonrpc":"2.0","method":"exit"}
