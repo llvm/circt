@@ -236,6 +236,16 @@ LogicalResult ExternalizeRegistersPass::externalizeReg(
 
   // Replace the register with newInput and newOutput
   auto newInput = module.appendInput(newInputName, regType).second;
+  // A register may feed itself directly (e.g. a register that only holds its
+  // value). The operands captured by the caller would then still refer to the
+  // register that is about to be erased, so redirect them as well.
+  auto remap = [&](Value &value) {
+    if (value == result)
+      value = newInput;
+  };
+  remap(next);
+  remap(reset);
+  remap(resetValue);
   result.replaceAllUsesWith(newInput);
   if (reset) {
     if (isAsync) {
