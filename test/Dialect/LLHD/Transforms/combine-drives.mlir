@@ -270,6 +270,64 @@ hw.module @FillArrayGaps(in %u: i42) {
   llhd.assign %2, %u : i42
 }
 
+// Partially driven signals with no initial value use zero to fill in gaps.
+// CHECK-LABEL: @FillGapsWithoutInitialValue
+hw.module @FillGapsWithoutInitialValue(in %u: i1) {
+  %c0_i3 = hw.constant 0 : i3
+  // CHECK: %a = llhd.sig : <i6>
+  // CHECK-NEXT: [[TMP:%.+]] = comb.concat [[DEFAULT:%.+]], %u
+  // CHECK-NEXT: llhd.assign %a, [[TMP]] :
+  // CHECK-NEXT: [[ZERO:%.+]] = hw.constant 0 : i6
+  // CHECK-NEXT: [[DEFAULT]] = comb.extract [[ZERO]] from 1 : (i6) -> i5
+  %a = llhd.sig : <i6>
+  %0 = llhd.sig.extract %a from %c0_i3 : <i6> -> <i1>
+  llhd.assign %0, %u : i1
+}
+
+// Partially driven struct signals with no initial value use a zero bitcast to
+// the struct type to fill in gaps.
+// CHECK-LABEL: @FillStructGapsWithoutInitialValue
+hw.module @FillStructGapsWithoutInitialValue(in %u: i42) {
+  // CHECK: %a = llhd.sig : <!hw.struct<a: i42, b: i32>>
+  // CHECK-NEXT: [[TMP:%.+]] = hw.struct_create (%u, [[DEFAULT_B:%.+]])
+  // CHECK-NEXT: llhd.assign %a, [[TMP]] :
+  // CHECK-NEXT: [[ZERO:%.+]] = hw.constant 0 : i74
+  // CHECK-NEXT: [[INIT:%.+]] = hw.bitcast [[ZERO]] : (i74) -> !hw.struct<a: i42, b: i32>
+  // CHECK-NEXT: [[DEFAULT_B]] = hw.struct_extract [[INIT]]["b"]
+  %a = llhd.sig : <!hw.struct<a: i42, b: i32>>
+  %0 = llhd.sig.struct_extract %a["a"] : <!hw.struct<a: i42, b: i32>>
+  llhd.assign %0, %u : i42
+}
+
+// Partially driven array signals with no initial value use a zero bitcast to
+// the array type to fill in gaps.
+// CHECK-LABEL: @FillArrayGapsWithoutInitialValue
+hw.module @FillArrayGapsWithoutInitialValue(in %u: i42) {
+  %c0_i2 = hw.constant 0 : i2
+  // CHECK: %a = llhd.sig : <!hw.array<3xi42>>
+  // CHECK-NEXT: [[TMP1:%.+]] = hw.array_create %u
+  // CHECK-NEXT: [[TMP2:%.+]] = hw.array_concat [[DEFAULT:%.+]], [[TMP1]]
+  // CHECK-NEXT: llhd.assign %a, [[TMP2]] :
+  // CHECK-NEXT: [[ZERO:%.+]] = hw.constant 0 : i126
+  // CHECK-NEXT: [[INIT:%.+]] = hw.bitcast [[ZERO]] : (i126) -> !hw.array<3xi42>
+  // CHECK-NEXT: %c1_i2 = hw.constant 1 : i2
+  // CHECK-NEXT: [[DEFAULT]] = hw.array_slice [[INIT]][%c1_i2]
+  %a = llhd.sig : <!hw.array<3xi42>>
+  %0 = llhd.sig.array_get %a[%c0_i2] : <!hw.array<3xi42>>
+  llhd.assign %0, %u : i42
+}
+
+// Partially driven signals with no initial value and an unknown bit width
+// cannot use zero to fill in gaps.
+// CHECK-LABEL: @SkipGapsWithoutInitialValueAndUnknownWidth
+hw.module @SkipGapsWithoutInitialValueAndUnknownWidth(in %u: i42) {
+  // CHECK: [[TMP:%.+]] = llhd.sig.struct_extract %a["a"]
+  // CHECK: llhd.assign [[TMP]], %u
+  %a = llhd.sig : <!hw.struct<a: i42, b: f32>>
+  %0 = llhd.sig.struct_extract %a["a"] : <!hw.struct<a: i42, b: f32>>
+  llhd.assign %0, %u : i42
+}
+
 // Don't use default value to fill gaps if there are unknown signal uses. These
 // might drive a signal value that would conflict with the additional default
 // value drive.
