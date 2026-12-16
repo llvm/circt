@@ -1,4 +1,5 @@
 // REQUIRES: slang
+// UNSUPPORTED: valgrind
 // RUN: not circt-verilog --ir-moore %s 2>&1 | FileCheck %s --check-prefix=ERR
 // ERR: unknown macro or compiler directive '`mycustom_directive'
 // RUN: circt-verilog --ir-moore --ignore-directive mycustom_directive %s | FileCheck %s

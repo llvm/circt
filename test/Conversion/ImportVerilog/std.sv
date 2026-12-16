@@ -1,4 +1,5 @@
 // REQUIRES: slang
+// UNSUPPORTED: valgrind
 // RUN: circt-verilog %s --parse-only --std=1800-2017
 // RUN: circt-verilog %s --parse-only --std=1800-2023
 
