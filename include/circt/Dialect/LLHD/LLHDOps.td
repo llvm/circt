@@ -182,6 +182,7 @@ def NetKindAttr : I32EnumAttr<"NetKind", "Net type kind", [
 }
 
 def NetOp : LLHDOp<"net", [
+  DeclareOpInterfaceMethods<DestructurableAllocationOpInterface>,
   DeclareOpInterfaceMethods<OpAsmOpInterface, ["getAsmResultNames"]>,
 ]> {
   let summary = "Create a net.";
@@ -243,6 +244,7 @@ def ProbeOp : LLHDOp<"prb", [
 
 def ProbeNetOp : LLHDOp<"prb_net", [
   ProbeLikeOp,
+  DeclareOpInterfaceMethods<DestructurableAccessorOpInterface>,
   DeclareOpInterfaceMethods<SafeMemorySlotAccessOpInterface>,
   DeclareOpInterfaceMethods<MemoryEffectsOpInterface>,
   TypeMatchesNetNestedType<"result", "net">,
@@ -679,6 +681,8 @@ def NetExtractOp : LLHDOp<"net.extract", [
   Pure,
   SmallerOrEqualResultTypeWidthConstraint<"result", "input">,
   SigPtrIndexBitWidthConstraint<"lowBit", "input">,
+  DeclareOpInterfaceMethods<DestructurableAccessorOpInterface>,
+  DeclareOpInterfaceMethods<SafeMemorySlotAccessOpInterface>,
 ]> {
   let summary = "Extract a range of bits from an integer net";
   let description = [{
@@ -761,6 +765,8 @@ def NetArraySliceOp : LLHDOp<"net.array_slice", [
 
 def NetArrayGetOp : LLHDOp<"net.array_get", [
   Pure,
+  DeclareOpInterfaceMethods<DestructurableAccessorOpInterface>,
+  DeclareOpInterfaceMethods<SafeMemorySlotAccessOpInterface>,
   SigPtrIndexBitWidthConstraint<"index", "input">,
   NetArrayElementTypeConstraint<"result", "input">,
 ]> {
@@ -796,6 +802,8 @@ def NetArrayGetOp : LLHDOp<"net.array_get", [
 
 def NetStructExtractOp : LLHDOp<"net.struct_extract", [
   Pure,
+  DeclareOpInterfaceMethods<DestructurableAccessorOpInterface>,
+  DeclareOpInterfaceMethods<SafeMemorySlotAccessOpInterface>,
   DeclareOpInterfaceMethods<InferTypeOpInterface>,
 ]> {
   let summary = "Extract a field from a net of a struct.";
