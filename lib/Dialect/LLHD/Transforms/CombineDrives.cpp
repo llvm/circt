@@ -475,16 +475,40 @@ void ModuleContext::addDefaultDriveSlices(Signal &signal,
   // This currently does not work for nested signals. To support those, we
   // potentially have to walk up our parent signals to find an actual `llhd.sig`
   // op, and then descend back down, extracting subfields.
-  auto signalOp = signal.value.getDefiningOp<SignalOp>();
-  if (!signalOp || !signalOp.getInit())
-    return;
-  auto defaultValue = signalOp.getInit();
-
-  // Create drives with the default value for the gaps we've filled in.
   ImplicitLocOpBuilder builder(signal.value.getLoc(),
                                signal.value.getContext());
   builder.setInsertionPointAfterValue(signal.value);
+  Value defaultValue;
+  if (auto signalOp = signal.value.getDefiningOp<SignalOp>()) {
+    defaultValue = signalOp.getInit();
+  } else if (auto netOp = signal.value.getDefiningOp<NetOp>()) {
+    // FIXME: this defaults undriven bits to 0 where they should technically be
+    // z to allow us to lower partially driven nets
+    switch (netOp.getKind()) {
+    case NetKind::Tri:
+    case NetKind::TriAnd:
+    case NetKind::TriOr:
+    case NetKind::UWire:
+    case NetKind::Wire:
+    case NetKind::WAnd:
+    case NetKind::WOr: {
+      auto width = hw::getBitWidth(type);
+      if (width < 0)
+        return;
+      defaultValue =
+          hw::ConstantOp::create(builder, builder.getIntegerType(width), 0);
+      if (defaultValue.getType() != type)
+        defaultValue = hw::BitcastOp::create(builder, type, defaultValue);
+      break;
+    }
+    default:
+      break;
+    }
+  }
+  if (!defaultValue)
+    return;
 
+  // Create drives with the default value for the gaps we've filled in.
   for (auto &slice : gapSlices) {
     LLVM_DEBUG(llvm::dbgs()
                << "- Filling gap " << signal << "[" << slice.offset << ".."
