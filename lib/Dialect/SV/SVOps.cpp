@@ -435,6 +435,33 @@ void VarOp::getAsmResultNames(OpAsmSetValueNameFn setNameFn) {
 
 std::optional<size_t> VarOp::getTargetResultIndex() { return 0; }
 
+// If this var is only written by sv.var_assign, delete it and those writes.
+// The initializer is unobservable without a read, so it does not block this.
+LogicalResult VarOp::canonicalize(VarOp op, PatternRewriter &rewriter) {
+  // SV attributes may carry tool directives on the declaration.
+  if (hasSVAttributes(op))
+    return failure();
+
+  // An inner symbol may be referenced (hierpath, XMR, verbatim).
+  if (op.getInnerSymAttr())
+    return failure();
+
+  for (auto *user : op.getResult().getUsers()) {
+    auto assign = dyn_cast<VarAssignOp>(user);
+    // Other users may observe the var; procedural writes are kept for now.
+    if (!assign)
+      return failure();
+    // SV attributes on a write may carry tool directives.
+    if (hasSVAttributes(assign))
+      return failure();
+  }
+
+  for (auto *user : llvm::make_early_inc_range(op.getResult().getUsers()))
+    rewriter.eraseOp(user);
+  rewriter.eraseOp(op);
+  return success();
+}
+
 //===----------------------------------------------------------------------===//
 // RegOp
 //===----------------------------------------------------------------------===//

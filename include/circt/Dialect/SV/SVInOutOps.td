@@ -92,6 +92,7 @@ def VarOp : SVOp<"var", [
     `:` qualified(type($result))
     custom<ImplicitVarInitType>(ref(type($result)), ref($init), type($init))
   }];
+  let hasCanonicalizeMethod = true;
 
   let extraClassDeclaration = [{
     Type getElementType() {
