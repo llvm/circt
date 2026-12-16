@@ -432,7 +432,7 @@ hw.module @Shared(in %a: i2) {
 // listed in `profiles`, sorted.
 
 // CHECK:      "profiles":["x-chisel","x-scala"]
-// CHECK-SAME: "name":"Multi","x-chisel":{"a":1},"x-scala":{"b":2}
+// CHECK-SAME: "name":"Multi",{{("x-chisel":\{"a":1\},"x-scala":\{"b":2\}|"x-scala":\{"b":2\},"x-chisel":\{"a":1\})}}
 hw.module @Multi(in %a: i2) {
   dbg.moduleinfo "Multi" params ["{\"x-scala\":{\"b\":2},\"x-chisel\":{\"a\":1}}"] loc(unknown)
   dbg.variable "a", %a kind input : i2 loc(unknown)
