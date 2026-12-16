@@ -222,3 +222,60 @@ module repro(
     wire [15:0] lut [0:3] = '{ 16'h0201, 16'h0274, 16'h02d6, 16'h0378 };
     assign out = lut[index];
 endmodule
+
+typedef struct packed { logic a; } packed_element_t;
+
+// Assign equivalent element types by position, even when the bounds differ.
+// CHECK-LABEL: @array_assign_equivalent_elements
+// CHECK: %[[FIRST:.+]] = moore.extract %in from 1
+// CHECK: %[[FIRST_BIT:.+]] = moore.packed_to_sbv %[[FIRST]]
+// CHECK: %[[SECOND:.+]] = moore.extract %in from 0
+// CHECK: %[[SECOND_BIT:.+]] = moore.packed_to_sbv %[[SECOND]]
+// CHECK: %[[RESULT:.+]] = moore.array_create %[[FIRST_BIT]], %[[SECOND_BIT]] : !moore.l1, !moore.l1 -> uarray<2 x l1>
+// CHECK: moore.output %[[RESULT]]
+module array_assign_equivalent_elements
+    (input wire packed_element_t in[2], output wire logic out[4:3]);
+  assign out = in;
+endmodule
+
+// Rebuild each inner array before adding it to the result in storage order.
+// CHECK-LABEL: @array_assign_equivalent_nested_elements
+// CHECK: %[[LEFT:.+]] = moore.extract %in from 1
+// CHECK: moore.extract %[[LEFT]] from 1
+// CHECK: moore.extract %[[LEFT]] from 0
+// CHECK: %[[LEFT_ARRAY:.+]] = moore.array_create {{.*}} -> uarray<2 x l1>
+// CHECK: %[[RIGHT:.+]] = moore.extract %in from 0
+// CHECK: moore.extract %[[RIGHT]] from 1
+// CHECK: moore.extract %[[RIGHT]] from 0
+// CHECK: %[[RIGHT_ARRAY:.+]] = moore.array_create {{.*}} -> uarray<2 x l1>
+// CHECK: %[[OUTER:.+]] = moore.array_create %[[LEFT_ARRAY]], %[[RIGHT_ARRAY]]
+// CHECK: moore.output %[[OUTER]]
+module array_assign_equivalent_nested_elements
+    (input wire packed_element_t in[2][2], output wire logic out[4:3][1:0]);
+  assign out = in;
+endmodule
+
+// CHECK-LABEL: @array_cast_equivalent_elements
+// CHECK: %[[SUCCESS:.+]] = moore.constant 1 : i1
+// CHECK: moore.packed_to_sbv
+// CHECK: %[[CAST_RESULT:.+]] = moore.array_create
+// CHECK: moore.blocking_assign %dst, %[[CAST_RESULT]]
+// CHECK: moore.blocking_assign %success, %[[SUCCESS]] : i1
+module array_cast_equivalent_elements
+    (input wire packed_element_t src[2], output bit success);
+  logic dst[2];
+  initial success = $cast(dst, src);
+endmodule
+
+// CHECK-LABEL: @array_cast_incompatible_elements
+// CHECK: %[[FAILURE:.+]] = moore.constant 0 : i1
+// CHECK: moore.procedure initial {
+// CHECK-NOT: moore.blocking_assign %dst
+// CHECK: moore.blocking_assign %success, %[[FAILURE]] : i1
+// CHECK-NOT: moore.blocking_assign %dst
+// CHECK: moore.return
+module array_cast_incompatible_elements
+    (input wire logic [1:0] src[2], output bit success);
+  logic dst[2];
+  initial success = $cast(dst, src);
+endmodule
