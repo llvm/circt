@@ -14,6 +14,7 @@
 #include "llvm/ADT/EquivalenceClasses.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/Regex.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include "Handler.h"
@@ -64,6 +65,7 @@ struct Relationship {
 struct Clock {
   StringAttr namePattern;
   SmallVector<Relationship> relationships;
+  SmallVector<std::string> clockGates;
 };
 
 struct SynchronousData {
@@ -86,6 +88,10 @@ public:
   /// Read `object`.  Fail after emitting errors if it is unknown, does not
   /// match the schema, or has unknown or invalid fields.
   static FailureOr<ClockDomain> get(om::evaluator::ObjectValue *object);
+
+  /// Build a clock from the same object passed to get(), validating its
+  /// clock gate paths. Relationships are added later.
+  FailureOr<Clock> getClock(om::evaluator::ObjectValue *object) const;
 
 private:
   static LogicalResult verifySchema(om::ClassLike cls);
@@ -148,7 +154,9 @@ LogicalResult ClockDomain::verifySchema(om::ClassLike cls) {
   std::pair<StringRef, Type> schema[] = {
       {"name_out", stringType},
       {"source_out", om::OptionType::get(om::AnyType::get(context))},
-      {"relationship_out", stringType}};
+      {"relationship_out", stringType},
+      {"clockGates_out",
+       om::RegistryType::get(context, om::FrozenPathType::get(context))}};
   bool failed = false;
   for (auto [fieldName, type] : schema) {
     auto fieldType = cls.getFieldType(StringAttr::get(context, fieldName));
@@ -201,6 +209,39 @@ getAssociationRef(om::evaluator::EvaluatorValue *association) {
   }
   // TODO: Add checks that path is empty.
   return path->getRef();
+}
+
+FailureOr<Clock>
+ClockDomain::getClock(om::evaluator::ObjectValue *object) const {
+  // The evaluator represents a registry as a ListValue.
+  auto *list =
+      cast<om::evaluator::ListValue>(object->getField("clockGates_out")->get());
+  if (list->isUnknown())
+    return emitError(object->getLoc())
+           << "domain of class '" << object->getClassOp().getSymName()
+           << "' has no known registry value for field 'clockGates_out'";
+
+  Clock clock{/*namePattern=*/name, /*relationships=*/{}, /*clockGates=*/{}};
+  for (const auto &element : list->getElements()) {
+    auto *path = cast<om::evaluator::PathValue>(element.get());
+    auto kind = path->getTargetKind();
+    if (!kind || path->isUnknown() ||
+        (kind.getValue() != om::TargetKind::Instance &&
+         kind.getValue() != om::TargetKind::MemberInstance) ||
+        path->getPath().getPath().empty())
+      return emitError(element->getLoc(),
+                       "expected clock gate path to target an instance");
+
+    // Match the instance path as a suffix, without the DUT module name.
+    std::string pattern;
+    for (auto elem : path->getPath()) {
+      pattern += "\\.";
+      pattern += llvm::Regex::escape(elem.instance.getValue());
+    }
+    pattern += '$';
+    clock.clockGates.push_back(std::move(pattern));
+  }
+  return clock;
 }
 
 /// A handler that generates Clock Spec JSON output from Clock Domain
@@ -300,8 +341,10 @@ public:
 
       // Otherwise, this is a normal clock association.  Add the clock and
       // populate the associations.
-      clocks.push_back({/*namePattern=*/name,
-                        /*relationships=*/{}});
+      auto clock = domain->getClock(objectValue);
+      if (mlir::failed(clock))
+        return failure();
+      clocks.push_back(std::move(*clock));
 
       for (auto &association : associations) {
         if (auto ref = getAssociationRef(association.get()))
@@ -344,6 +387,15 @@ public:
             });
           });
         }
+      });
+      json.attributeArray("clock_gates", [&] {
+        for (auto &clock : clocks)
+          for (auto &path : clock.clockGates)
+            json.object([&] {
+              json.attribute("path_pattern", path);
+              json.attribute("clock", clock.namePattern.getValue());
+              json.attribute("enforce_numbering", false);
+            });
       });
       json.attributeArray("static_ports", [&] {
         for (auto port : staticPorts)

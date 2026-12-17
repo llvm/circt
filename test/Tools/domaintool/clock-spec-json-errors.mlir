@@ -2,6 +2,7 @@
 
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'source_out'}}
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'relationship_out'}}
+// expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'clockGates_out'}}
 om.class @ClockDomain(
   %basepath: !om.frozenbasepath,
   %name_in: !om.string,
@@ -49,6 +50,7 @@ om.class @Foo_Class(
 // -----
 
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: field 'source_out' has type '!om.integer', expected '!om.option<!om.any>'}}
+// expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: field 'clockGates_out' has type '!om.registry<!om.string>', expected '!om.registry<!om.frozenpath>'}}
 om.class @ClockDomain(
   %basepath: !om.frozenbasepath,
   %name_in: !om.string,
@@ -56,9 +58,11 @@ om.class @ClockDomain(
 )  -> (
   name_out: !om.string,
   source_out: !om.integer,
-  relationship_out: !om.string
+  relationship_out: !om.string,
+  clockGates_out: !om.registry<!om.string>
 ) {
-  om.class.fields %name_in, %period_in, %name_in : !om.string, !om.integer, !om.string
+  %gates = om.registry_create : !om.registry<!om.string>
+  om.class.fields %name_in, %period_in, %name_in, %gates : !om.string, !om.integer, !om.string, !om.registry<!om.string>
 }
 
 om.class @ClockDomain_out(
@@ -103,11 +107,13 @@ om.class @ClockDomain(
 )  -> (
   name_out: !om.string,
   source_out: !om.option<!om.any>,
-  relationship_out: !om.string
+  relationship_out: !om.string,
+  clockGates_out: !om.registry<!om.frozenpath>
 ) {
   %source = om.option_create : !om.option<!om.any>
   %relationship = om.constant "synchronous" : !om.string
-  om.class.fields %name_in, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
+  %gates = om.registry_create : !om.registry<!om.frozenpath>
+  om.class.fields %name_in, %source, %relationship, %gates : !om.string, !om.option<!om.any>, !om.string, !om.registry<!om.frozenpath>
 }
 
 om.class @ClockDomain_out(
@@ -148,11 +154,13 @@ om.class @ClockDomain(
 )  -> (
   name_out: !om.string,
   source_out: !om.option<!om.any>,
-  relationship_out: !om.string
+  relationship_out: !om.string,
+  clockGates_out: !om.registry<!om.frozenpath>
 ) {
   %source = om.option_create : !om.option<!om.any>
   %relationship = om.constant "synchronous" : !om.string
-  om.class.fields %name_in, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
+  %gates = om.registry_create : !om.registry<!om.frozenpath>
+  om.class.fields %name_in, %source, %relationship, %gates : !om.string, !om.option<!om.any>, !om.string, !om.registry<!om.frozenpath>
 }
 
 om.class @ClockDomain_out(
@@ -199,11 +207,13 @@ om.class @ClockDomain(
 )  -> (
   name_out: !om.string,
   source_out: !om.option<!om.any>,
-  relationship_out: !om.string
+  relationship_out: !om.string,
+  clockGates_out: !om.registry<!om.frozenpath>
 ) {
   %source = om.option_create : !om.option<!om.any>
   %relationship = om.constant "synchronous" : !om.string
-  om.class.fields %name_in, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
+  %gates = om.registry_create : !om.registry<!om.frozenpath>
+  om.class.fields %name_in, %source, %relationship, %gates : !om.string, !om.option<!om.any>, !om.string, !om.registry<!om.frozenpath>
 }
 
 om.class @ClockDomain_out(
@@ -246,14 +256,16 @@ om.class @Foo_Class(
 om.class @ClockDomain(%basepath: !om.frozenbasepath) -> (
   name_out: !om.string,
   source_out: !om.option<!om.any>,
-  relationship_out: !om.string
+  relationship_out: !om.string,
+  clockGates_out: !om.registry<!om.frozenpath>
 ) {
   %name = om.constant "A" : !om.string
   %integer = om.constant #om.integer<10 : si64> : !om.integer
   %ref = om.any_cast %integer : (!om.integer) -> !om.any
   %source = om.option_create %ref : !om.option<!om.any>
   %relationship = om.constant "synchronous" : !om.string
-  om.class.fields %name, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
+  %gates = om.registry_create : !om.registry<!om.frozenpath>
+  om.class.fields %name, %source, %relationship, %gates : !om.string, !om.option<!om.any>, !om.string, !om.registry<!om.frozenpath>
 }
 
 om.class @ClockDomain_out(%basepath: !om.frozenbasepath) -> (
@@ -277,12 +289,14 @@ om.class @Foo_Class(%basepath: !om.frozenbasepath) -> (A_out: !om.class.type<@Cl
 om.class @ClockDomain(%basepath: !om.frozenbasepath) -> (
   name_out: !om.string,
   source_out: !om.option<!om.any>,
-  relationship_out: !om.string
+  relationship_out: !om.string,
+  clockGates_out: !om.registry<!om.frozenpath>
 ) {
   %name = om.constant "A" : !om.string
   %source = om.unknown : !om.option<!om.any>
   %relationship = om.constant "synchronous" : !om.string
-  om.class.fields %name, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
+  %gates = om.registry_create : !om.registry<!om.frozenpath>
+  om.class.fields %name, %source, %relationship, %gates : !om.string, !om.option<!om.any>, !om.string, !om.registry<!om.frozenpath>
 }
 
 om.class @ClockDomain_out(%basepath: !om.frozenbasepath) -> (
@@ -310,10 +324,12 @@ om.class @ClockDomain(
 ) -> (
   name_out: !om.string,
   source_out: !om.option<!om.any>,
-  relationship_out: !om.string
+  relationship_out: !om.string,
+  clockGates_out: !om.registry<!om.frozenpath>
 ) {
   %relationship = om.constant "synchronous" : !om.string
-  om.class.fields %name, %source, %relationship : !om.string, !om.option<!om.any>, !om.string
+  %gates = om.registry_create : !om.registry<!om.frozenpath>
+  om.class.fields %name, %source, %relationship, %gates : !om.string, !om.option<!om.any>, !om.string, !om.registry<!om.frozenpath>
 }
 
 om.class @ClockDomain_out(
@@ -342,4 +358,35 @@ om.class @Foo_Class(%basepath: !om.frozenbasepath) -> (
   %a_out = om.object @ClockDomain_out(%A) : (!om.class.type<@ClockDomain>) -> !om.class.type<@ClockDomain_out>
   %b_out = om.object @ClockDomain_out(%B) : (!om.class.type<@ClockDomain>) -> !om.class.type<@ClockDomain_out>
   om.class.fields %a_out, %b_out : !om.class.type<@ClockDomain_out>, !om.class.type<@ClockDomain_out>
+}
+
+// -----
+
+om.class @ClockDomain(%basepath: !om.frozenbasepath) -> (
+  name_out: !om.string,
+  source_out: !om.option<!om.any>,
+  relationship_out: !om.string,
+  clockGates_out: !om.registry<!om.frozenpath>
+) {
+  %name = om.constant "A" : !om.string
+  %source = om.option_create : !om.option<!om.any>
+  %relationship = om.constant "synchronous" : !om.string
+  // expected-error @below {{expected clock gate path to target an instance}}
+  %port = om.frozenpath_create reference %basepath "Foo>a"
+  %gates = om.registry_create %port : !om.registry<!om.frozenpath>
+  om.class.fields %name, %source, %relationship, %gates : !om.string, !om.option<!om.any>, !om.string, !om.registry<!om.frozenpath>
+}
+
+om.class @ClockDomain_out(%basepath: !om.frozenbasepath) -> (
+  domainInfo_out: !om.class.type<@ClockDomain>,
+  associations_out: !om.list<!om.frozenpath>
+) {
+  %domain = om.object @ClockDomain(%basepath) : (!om.frozenbasepath) -> !om.class.type<@ClockDomain>
+  %empty = om.list_create : !om.frozenpath
+  om.class.fields %domain, %empty : !om.class.type<@ClockDomain>, !om.list<!om.frozenpath>
+}
+
+om.class @Foo_Class(%basepath: !om.frozenbasepath) -> (A_out: !om.class.type<@ClockDomain_out>) {
+  %out = om.object @ClockDomain_out(%basepath) : (!om.frozenbasepath) -> !om.class.type<@ClockDomain_out>
+  om.class.fields %out : !om.class.type<@ClockDomain_out>
 }

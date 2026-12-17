@@ -11,9 +11,11 @@ om.class @ClockDomain(
 )  -> (
   name_out: !om.string,
   source_out: !om.option<!om.any>,
-  relationship_out: !om.string
+  relationship_out: !om.string,
+  clockGates_out: !om.registry<!om.frozenpath>
 ) {
-  om.class.fields %name_in, %source_in, %relationship_in : !om.string, !om.option<!om.any>, !om.string
+  %gates = om.registry_create : !om.registry<!om.frozenpath>
+  om.class.fields %name_in, %source_in, %relationship_in, %gates : !om.string, !om.option<!om.any>, !om.string, !om.registry<!om.frozenpath>
 }
 
 om.class @ClockDomain_out(
@@ -156,6 +158,11 @@ om.class @Rational_Class(
 // RATIONAL-NEXT:      ]
 // RATIONAL-NEXT:    }
 // RATIONAL-NEXT:  ],
+//
+// DEFAULT-NEXT:   "clock_gates": [],
+// ASYNC-NEXT:     "clock_gates": [],
+// STATIC-NEXT:    "clock_gates": [],
+// RATIONAL-NEXT:  "clock_gates": [],
 //
 // DEFAULT-NEXT:   "static_ports": [],
 // ASYNC-NEXT:     "static_ports": [],
