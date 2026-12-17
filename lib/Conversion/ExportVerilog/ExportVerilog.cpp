@@ -3015,7 +3015,7 @@ SubExprInfo ExprEmitter::visitSV(XMROp op) {
   return {Selection, IsUnsigned};
 }
 
-// TODO: This shares a lot of code with the getNameRemotely mtehod. Combine
+// TODO: This shares a lot of code with the getNameRemotely method. Combine
 // these to share logic.
 SubExprInfo ExprEmitter::visitSV(XMRRefOp op) {
   if (hasSVAttributes(op))
@@ -6201,7 +6201,7 @@ void StmtEmitter::emitStatement(Operation *op) {
 }
 
 /// Given an operation corresponding to a VerilogExpression, determine whether
-/// it is safe to emit inline into a 'localparam' or 'automatic logic' varaible
+/// it is safe to emit inline into a 'localparam' or 'automatic logic' variable
 /// initializer in a procedural region.
 ///
 /// We can't emit exprs inline when they refer to something else that can't be

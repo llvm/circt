@@ -37,11 +37,10 @@ Type circt::sv::getAnyHWArrayElementType(Type type) {
 }
 
 /// Return true if the specified type has a packed layout, i.e. it
-/// represents a contiguous, bit-sliceable vector: basic bit-vectors, or
+/// represents a contiguous, bit-sliceable vector: basic bit-vectors, enums, or
 /// packed aggregates (hw.array, hw.struct, hw.union) built up entirely out of
 /// packed element types.
 static bool isPackedType(Type type) {
-
   if (isa<hw::IntType, IntegerType, hw::EnumType>(type))
     return true;
 
@@ -75,7 +74,7 @@ mlir::Type circt::sv::getInOutElementType(mlir::Type type) {
 // SV handle type logic.
 //===----------------------------------------------------------------------===//
 
-/// Return the element type of an SV handle type  or null if the operand is not
+/// Return the element type of an SV handle type or null if the operand is not
 /// an SV handle (NetType or VarType).
 /// Note: InOutType to be removed.
 mlir::Type circt::sv::getHandleElementType(mlir::Type type) {
