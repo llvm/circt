@@ -2385,17 +2385,15 @@ static LogicalResult canonicalizeSingleSetConnect(MatchingConnectOp op,
     return failure();
 
   // The source must be a module port (other than the destination itself) or a
-  // constant in the same block as the destination.
-  auto *declBlock = dest.getParentBlock();
-  if (cnst ? cnst->getBlock() != declBlock
-           : !isa<BlockArgument>(replacement) || replacement == dest)
+  // constant.
+  if (!cnst && (!isa<BlockArgument>(replacement) || replacement == dest))
     return failure();
 
-  // Ok, we know we are doing the transformation.
-
-  // This will be replaced with the constant source.  First, make sure the
-  // constant dominates all users.
-  if (cnst && cnst != &declBlock->front())
+  // The driver is in the destination's block. A constant from an enclosing
+  // block already dominates the destination's readers. Move a local constant
+  // to the front to dominate earlier readers.
+  auto *declBlock = dest.getParentBlock();
+  if (cnst && cnst->getBlock() == declBlock && cnst != &declBlock->front())
     rewriter.moveOpBefore(cnst, &declBlock->front());
 
   // An output port cannot be removed.  Replace its readers, but keep the
