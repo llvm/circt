@@ -5291,9 +5291,11 @@ FModuleLike FIRStmtParser::getReferencedModule(SMLoc loc,
   return referencedModule;
 }
 
-/// object ::= 'object' id 'of' id info?
+/// object ::= 'object' id 'of' id ('(' object_args? ')')? info?
+/// object_args ::= exp (',' exp)*
 ParseResult FIRStmtParser::parseObject() {
   auto startTok = consumeToken(FIRToken::kw_object);
+  auto startLoc = startTok.getLoc();
 
   // If this was actually the start of a connect or something else handle
   // that.
@@ -5307,20 +5309,46 @@ ParseResult FIRStmtParser::parseObject() {
   StringRef className;
   if (parseId(id, "expected object name") ||
       parseToken(FIRToken::kw_of, "expected 'of' in object") ||
-      parseId(className, "expected class name") || parseOptionalInfo())
+      parseId(className, "expected class name"))
     return failure();
 
-  locationProcessor.setLoc(startTok.getLoc());
+  bool hasArguments = consumeIf(FIRToken::l_paren);
+  if (hasArguments && requireFeature(missingSpecFIRVersion,
+                                     "object constructor arguments", startLoc))
+    return failure();
 
-  // Look up the class that is being referenced.
   const auto &classMap = getConstants().classMap;
   auto lookup = classMap.find(className);
   if (lookup == classMap.end())
-    return emitError(startTok.getLoc(), "use of undefined class name '" +
-                                            className + "' in object");
+    return emitError(startLoc, "use of undefined class name '" + className +
+                                   "' in object");
   auto referencedClass = lookup->getSecond();
-  auto result = ObjectOp::create(builder, referencedClass, id);
-  return moduleContext.addSymbolEntry(id, result, startTok.getLoc());
+  SmallVector<Value> inputs;
+  if (hasArguments) {
+    locationProcessor.setLoc(startLoc);
+    if (parseListUntil(FIRToken::r_paren, [&]() -> ParseResult {
+          Value value;
+          if (parseExp(value, "expected object argument expression"))
+            return failure();
+          inputs.push_back(value);
+          return success();
+        }))
+      return failure();
+  }
+  if (parseOptionalInfo())
+    return failure();
+
+  locationProcessor.setLoc(startLoc);
+  if (!hasArguments) {
+    auto result = ObjectOp::create(builder, referencedClass, id);
+    return moduleContext.addSymbolEntry(id, result, startLoc);
+  }
+  auto classType = referencedClass.getInstanceType();
+  for (auto [input, element] : llvm::zip(inputs, classType.getInputElements()))
+    input = emitImplicitAnyRefCast(input, element.type);
+  auto result = ObjectCreateOp::create(builder, classType,
+                                       builder.getStringAttr(id), inputs);
+  return moduleContext.addSymbolEntry(id, result, startLoc);
 }
 
 /// cmem ::= 'cmem' id ':' type info?

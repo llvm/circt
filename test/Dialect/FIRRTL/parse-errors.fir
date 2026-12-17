@@ -1539,6 +1539,17 @@ circuit Top:
     skip
 
   public module Top:
+    ; expected-error @below {{object constructor arguments are a FIRRTL 7.0.0+ feature}}
+    object x of MyClass()
+
+;// -----
+FIRRTL version 6.0.0
+
+circuit Top:
+  class MyClass:
+    skip
+
+  public module Top:
     output str : String
     object x of MyClass
     ; expected-error @below {{unknown field 'missing' in type '!firrtl.class<@MyClass()>'}}
