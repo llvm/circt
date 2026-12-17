@@ -60,9 +60,70 @@ hw.module @StringSpillModuleLevel(in %a: i8) {
   %s = sv.var : !sv.var<!sv.string>
   %f = sv.sformatf "a=%d" (%a) : i8
   %c = sv.concat_str (%f, %f) : !sv.string
-  // CHECK: initial
+  // CHECK: initial begin
   sv.initial {
-    // CHECK-NEXT: s = {$sformatf("a=%d", a), $sformatf("a=%d", a)};
+    // CHECK-NEXT: automatic string _GEN = $sformatf("a=%d", a);
+    // CHECK-NEXT: s = {_GEN, _GEN};
     sv.bpassign %s, %c : !sv.var<!sv.string>, !sv.string
   }
+}
+
+// CHECK-LABEL: module StringChainedMultiUse
+hw.module @StringChainedMultiUse(in %a: i8) {
+  %s = sv.var : !sv.var<!sv.string>
+  %f = sv.sformatf "a=%d" (%a) : i8
+  %c = sv.concat_str (%f, %f, %f, %f) : !sv.string
+  %d = sv.concat_str (%c, %c, %c, %c) : !sv.string
+  %e = sv.concat_str (%d, %d, %d, %d) : !sv.string
+  // CHECK: initial begin
+  sv.initial {
+    // CHECK-NEXT: automatic string _GEN = $sformatf("a=%d", a);
+    // CHECK-NEXT: automatic string _GEN_0 = {_GEN, _GEN, _GEN, _GEN};
+    // CHECK-NEXT: automatic string _GEN_1 = {_GEN_0, _GEN_0, _GEN_0, _GEN_0};
+    // CHECK-NEXT: s = {_GEN_1, _GEN_1, _GEN_1, _GEN_1};
+    sv.bpassign %s, %e : !sv.var<!sv.string>, !sv.string
+  }
+}
+
+// CHECK-LABEL: module StringMultipleBlocks
+hw.module @StringMultipleBlocks(in %a: i8) {
+  %s = sv.var : !sv.var<!sv.string>
+  %f = sv.sformatf "a=%d" (%a) : i8
+  %c = sv.concat_str (%f, %f) : !sv.string
+  // CHECK: initial begin
+  sv.initial {
+    // CHECK-NEXT: automatic string _GEN = $sformatf("a=%d", a);
+    // CHECK-NEXT: s = {_GEN, _GEN};
+    sv.bpassign %s, %c : !sv.var<!sv.string>, !sv.string
+  }
+  // CHECK: initial begin
+  sv.initial {
+    // CHECK-NEXT: automatic string _GEN_0 = $sformatf("a=%d", a);
+    // CHECK-NEXT: s = {_GEN_0, _GEN_0};
+    sv.bpassign %s, %c : !sv.var<!sv.string>, !sv.string
+  }
+}
+
+// CHECK-LABEL: module StringNestedBlock
+hw.module @StringNestedBlock(in %a: i8, in %cond: i1) {
+  %s = sv.var : !sv.var<!sv.string>
+  %f = sv.sformatf "a=%d" (%a) : i8
+  %c = sv.concat_str (%f, %f) : !sv.string
+  // CHECK: initial begin
+  sv.initial {
+    // CHECK-NEXT: if (cond) begin
+    sv.if %cond {
+      // CHECK-NEXT: automatic string _GEN = $sformatf("a=%d", a);
+      // CHECK-NEXT: s = {_GEN, _GEN};
+      sv.bpassign %s, %c : !sv.var<!sv.string>, !sv.string
+    }
+  }
+}
+
+// CHECK-LABEL: module StringChainedModuleLevel
+hw.module @StringChainedModuleLevel(in %a: i8) {
+  %f = sv.sformatf "a=%d" (%a) : i8
+  %c = sv.concat_str (%f, %f) : !sv.string
+  // CHECK: string s = {$sformatf("a=%d", a), $sformatf("a=%d", a)};
+  %s = sv.var init %c : !sv.var<!sv.string>
 }

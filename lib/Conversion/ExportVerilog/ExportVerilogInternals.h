@@ -436,8 +436,8 @@ static inline bool isExpressionAlwaysInline(Operation *op) {
     return true;
 
   // A string cannot exist inside a net, so a module-level string shall never
-  // be spilled into a wire. Duplicate it into each user instead. These are
-  // pure operations, so re-evaluating them is safe.
+  // be spilled into a wire. Move it into its users instead. These are pure
+  // operations, so re-evaluating them is safe.
   if (isa<sv::ConstantStrOp, sv::SFormatFOp, sv::ConcatStrOp>(op) &&
       !op->getParentOp()->hasTrait<ProceduralRegion>())
     return true;
