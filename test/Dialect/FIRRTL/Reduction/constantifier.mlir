@@ -53,7 +53,7 @@ firrtl.circuit "Simple" {
     %list = firrtl.list.create %int, %int : !firrtl.list<integer>
     dbg.variable "list", %list : !firrtl.list<integer>
 
-    // CHECK-NEXT: [[TMP:%.+]] = firrtl.unresolved_path ""
+    // CHECK-NEXT: [[TMP:%.+]] = firrtl.unresolved_path "OMDeleted:"
     // CHECK-NEXT: dbg.variable "path", [[TMP]]
     %path = firrtl.unresolved_path "foo"
     dbg.variable "path", %path : !firrtl.path
@@ -68,6 +68,20 @@ firrtl.circuit "Simple" {
 
   firrtl.class @NonDummyClass() {
     firrtl.string "hello"
+  }
+
+  // A path becomes a deleted path, which names no target, even in a class.
+  // A deleted path stays.
+  // CHECK-LABEL: firrtl.class @PathClass
+  // CHECK-NEXT:    [[TMP:%.+]] = firrtl.unresolved_path "OMDeleted:"
+  // CHECK-NEXT:    firrtl.propassign %p, [[TMP]]
+  // CHECK-NEXT:    [[TMP:%.+]] = firrtl.unresolved_path "OMDeleted:"
+  // CHECK-NEXT:    firrtl.propassign %q, [[TMP]]
+  firrtl.class @PathClass(out %p: !firrtl.path, out %q: !firrtl.path) {
+    %0 = firrtl.path reference distinct[0]<>
+    firrtl.propassign %p, %0 : !firrtl.path
+    %1 = firrtl.unresolved_path "OMDeleted:"
+    firrtl.propassign %q, %1 : !firrtl.path
   }
 }
 
