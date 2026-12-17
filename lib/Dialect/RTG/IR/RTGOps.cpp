@@ -758,6 +758,18 @@ LogicalResult TupleCreateOp::inferReturnTypes(
   return success();
 }
 
+OpFoldResult TupleCreateOp::fold(FoldAdaptor adaptor) {
+  SmallVector<TypedAttr> elements;
+  elements.reserve(adaptor.getElements().size());
+  for (Attribute element : adaptor.getElements()) {
+    auto typed = dyn_cast_or_null<TypedAttr>(element);
+    if (!typed)
+      return {};
+    elements.push_back(typed);
+  }
+  return TupleAttr::get(getContext(), elements);
+}
+
 //===----------------------------------------------------------------------===//
 // TupleExtractOp
 //===----------------------------------------------------------------------===//
@@ -786,6 +798,48 @@ LogicalResult TupleExtractOp::inferReturnTypes(
   }
 
   inferredReturnTypes.push_back(tupleTy.getFieldTypes()[idx]);
+  return success();
+}
+
+OpFoldResult TupleExtractOp::fold(FoldAdaptor adaptor) {
+  auto tuple = llvm::dyn_cast_if_present<TupleAttr>(adaptor.getTuple());
+  if (!tuple)
+    return {};
+
+  return tuple.getElements()[getIndex().getZExtValue()];
+}
+
+LogicalResult TupleExtractOp::canonicalize(TupleExtractOp op,
+                                           PatternRewriter &rewriter) {
+  auto create = op.getTuple().getDefiningOp<TupleCreateOp>();
+  if (!create)
+    return failure();
+
+  // Index attributes are signless; interpret the APInt as an unsigned index.
+  uint64_t index = op.getIndex().getZExtValue();
+  rewriter.replaceOp(op, create.getElements()[index]);
+  return success();
+}
+
+LogicalResult TupleCreateOp::canonicalize(TupleCreateOp op,
+                                          PatternRewriter &rewriter) {
+  // Eta-reduce a tuple reconstructed from all of its projections.
+  Value tuple;
+  for (size_t index = 0, end = op.getElements().size(); index < end; ++index) {
+    auto extract = op.getElements()[index].getDefiningOp<TupleExtractOp>();
+    if (!extract)
+      return failure();
+    if (extract.getIndex() != index)
+      return failure();
+    if (tuple && tuple != extract.getTuple())
+      return failure();
+    tuple = extract.getTuple();
+  }
+
+  if (!tuple || tuple.getType() != op.getResult().getType())
+    return failure();
+
+  rewriter.replaceOp(op, tuple);
   return success();
 }
 

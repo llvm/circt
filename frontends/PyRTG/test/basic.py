@@ -374,6 +374,11 @@ def consumer(b):
   pass
 
 
+@sequence([TupleType([IntegerType(), ImmediateType(1)])])
+def tuple_consumer(tup):
+  consumer(tup[1])
+
+
 @test(TwoIntegers)
 def test7_bools(config):
   consumer(Immediate(1, 1))
@@ -427,8 +432,9 @@ def test9_integer_arithmetic_ops(config):
 
 
 # MLIR-LABEL: rtg.test @test90_tuples
-# MLIR-NEXT: [[V0:%.+]] = rtg.tuple_create %a, %b : index, i1
-# MLIR-NEXT: rtg.tuple_extract [[V0]] at 1 : !rtg.tuple<index, i1>
+# MLIR-NEXT: [[TUP:%.+]] = rtg.tuple_create %a, %b : index, i1
+# MLIR-NEXT: [[SEQ:%.+]] = rtg.get_sequence @tuple_consumer : !rtg.sequence<!rtg.tuple<index, i1>>
+# MLIR-NEXT: {{.*}} = rtg.substitute_sequence [[SEQ]]([[TUP]]) : !rtg.sequence<!rtg.tuple<index, i1>>
 
 
 @config
@@ -442,7 +448,7 @@ class Test90Config(Config):
 @test(Test90Config)
 def test90_tuples(config):
   tup = Tuple.create(config.a, config.b)
-  consumer(tup[1])
+  tuple_consumer(tup)
 
 
 # MLIR-LABEL: rtg.test @test91_sets
@@ -467,7 +473,7 @@ def test91_sets(config):
 
 
 # MLIR-LABEL: rtg.target @PythonParams : !rtg.dict<xlen_64: !rtg.tuple>
-# MLIR-NEXT: [[TUP:%.+]] = rtg.tuple_create
+# MLIR-NEXT: [[TUP:%.+]] = rtg.constant #rtg.tuple<> : !rtg.tuple
 # MLIR-NEXT: rtg.yield [[TUP]] : !rtg.tuple
 
 
@@ -589,6 +595,9 @@ def seq0(set: Set):
 # MLIR-NEXT: [[LABEL:%.+]] = rtg.constant #rtg.isa.label<"s1">
 # MLIR-NEXT: rtg.label local [[LABEL]]
 # MLIR-NEXT: }
+
+# MLIR-LABEL: rtg.sequence @tuple_consumer
+# MLIR: {{.*}} = rtg.tuple_extract {{.*}} at 1 : !rtg.tuple<index, i1>
 
 
 @sequence([])
