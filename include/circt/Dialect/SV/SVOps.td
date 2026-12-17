@@ -1,4 +1,4 @@
-//===- SVInOutOps.td - SV ops pertaining to inout type -----*- tablegen -*-===//
+//===- SVOps.td - SV net and variable ops ------------------*- tablegen -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,13 +6,13 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// This describes the SystemVerilog dialect ops for working with inout types.
-// These are wires, NoRegionArguments, etc.
+// This describes the SystemVerilog dialect ops for working with net and
+// variable types. These are wires, registers, etc.
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef CIRCT_DIALECT_SV_SVINOUTOPS_TD
-#define CIRCT_DIALECT_SV_SVINOUTOPS_TD
+#ifndef CIRCT_DIALECT_SV_SVOPS_TD
+#define CIRCT_DIALECT_SV_SVOPS_TD
 
 include "circt/Dialect/HW/HWAttributesNaming.td"
 include "circt/Dialect/HW/HWOpInterfaces.td"
@@ -318,4 +318,4 @@ def LogicOp : SVOp<"logic", [
   }];
 }
 
-#endif // CIRCT_DIALECT_SV_SVINOUTOPS_TD
+#endif // CIRCT_DIALECT_SV_SVOPS_TD
