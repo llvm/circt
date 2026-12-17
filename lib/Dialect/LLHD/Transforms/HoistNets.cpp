@@ -67,7 +67,8 @@ void HoistNetsPass::hoistProbes(Region *region) {
   }
 
   // Reuse a probe of the same net that already dominates the parent op, or one
-  // hoisted earlier
+  // hoisted earlier. Only probes in graph regions are reused, since probes in
+  // SSACFG regions may be separated by a wait and read different values.
   DenseMap<Value, ProbeNetOp> hoistedProbes;
 
   OpBuilder builder(parentOp);
@@ -76,7 +77,8 @@ void HoistNetsPass::hoistProbes(Region *region) {
     if (!hoisted)
       for (auto *user : probe.getNet().getUsers())
         if (auto existing = dyn_cast<ProbeNetOp>(user))
-          if (dominance.properlyDominates(existing.getOperation(), parentOp)) {
+          if (!dominance.hasSSADominance(existing->getBlock()) &&
+              dominance.properlyDominates(existing.getOperation(), parentOp)) {
             hoisted = existing;
             break;
           }

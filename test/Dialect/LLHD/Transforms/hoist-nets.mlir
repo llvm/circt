@@ -30,6 +30,42 @@ hw.module @MergeWithExistingProbe() {
   }
 }
 
+// A probe before a wait must not replace a probe after it.
+// CHECK-LABEL: @NoReuseOfProbeAcrossWait
+hw.module @NoReuseOfProbeAcrossWait(in %c : i1) {
+  llhd.process {
+    %net = llhd.net wire : <i8>
+    %0 = llhd.prb_net %net : i8
+    llhd.wait ^bb1
+  ^bb1:
+    // CHECK: ^bb1:
+    // CHECK-NEXT: [[P:%.+]] = llhd.prb_net
+    // CHECK-NEXT: scf.if
+    scf.if %c {
+      %1 = llhd.prb_net %net : i8
+      // CHECK: comb.add [[P]], [[P]]
+      %2 = comb.add %1, %1 : i8
+    }
+    llhd.halt
+  }
+}
+
+// CHECK-LABEL: @ReuseModuleLevelProbeFromNestedIf
+hw.module @ReuseModuleLevelProbeFromNestedIf(in %c : i1) {
+  %net = llhd.net wire : <i8>
+  // CHECK: [[P:%.+]] = llhd.prb_net
+  %x = llhd.prb_net %net {sv.namehint = "x"} : i8
+  llhd.process {
+    // CHECK-NOT: llhd.prb_net
+    scf.if %c {
+      %0 = llhd.prb_net %net : i8
+      // CHECK: comb.add [[P]], [[P]]
+      %1 = comb.add %0, %0 : i8
+    }
+    llhd.halt
+  }
+}
+
 // CHECK-LABEL: @HoistAcrossWait
 hw.module @HoistAcrossWait(in %a : i1) {
   // CHECK: [[NET:%.+]] = llhd.net wire
