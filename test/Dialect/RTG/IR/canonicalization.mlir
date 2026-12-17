@@ -425,3 +425,64 @@ func.func @construct_and_match_variant(%payload: index) -> index {
   // CHECK-NEXT: return %arg0 : index
   func.return %matched : index
 }
+
+// Folders: box first, then unbox.
+// CHECK-LABEL: func.func @env_box_constant
+func.func @env_box_constant() -> !rtg.env {
+  // CHECK-NEXT: %[[ENV:.*]] = rtg.constant #rtg.env<5 : index> : !rtg.env
+  // CHECK-NEXT: return %[[ENV]] : !rtg.env
+  %value = index.constant 5
+  %env = rtg.env_box %value : index
+  func.return %env : !rtg.env
+}
+
+// CHECK-LABEL: func.func @env_unbox_constant
+func.func @env_unbox_constant() -> index {
+  // CHECK-NEXT: %[[VALUE:.*]] = rtg.constant 7 : index
+  // CHECK-NEXT: return %[[VALUE]] : index
+  %env = rtg.constant #rtg.env<7 : index> : !rtg.env
+  %value = rtg.env_unbox %env : index
+  func.return %value : index
+}
+
+// A constant environment with a mismatched dynamic type must not fold away.
+// CHECK-LABEL: func.func @env_unbox_constant_mismatched_type
+func.func @env_unbox_constant_mismatched_type() -> i32 {
+  // CHECK-NEXT: %[[ENV:.*]] = rtg.constant #rtg.env<7 : index> : !rtg.env
+  // CHECK-NEXT: %[[VALUE:.*]] = rtg.env_unbox %[[ENV]] : i32
+  // CHECK-NEXT: return %[[VALUE]] : i32
+  %env = rtg.constant #rtg.env<7 : index> : !rtg.env
+  %value = rtg.env_unbox %env : i32
+  func.return %value : i32
+}
+
+// Canonicalizers: simplify round trips, then check a mismatched round trip.
+// CHECK-LABEL: func.func @env_unbox_box(
+// CHECK-SAME: %[[INPUT:.*]]: index
+func.func @env_unbox_box(%value: index) -> index {
+  // CHECK-NEXT: return %[[INPUT]] : index
+  %env = rtg.env_box %value : index
+  %unboxed = rtg.env_unbox %env : index
+  func.return %unboxed : index
+}
+
+// CHECK-LABEL: func.func @env_box_unbox(
+// CHECK-SAME: %[[ENV:.*]]: !rtg.env
+func.func @env_box_unbox(%env: !rtg.env) -> !rtg.env {
+  // CHECK-NEXT: return %[[ENV]] : !rtg.env
+  %value = rtg.env_unbox %env : index
+  %boxed = rtg.env_box %value : index
+  func.return %boxed : !rtg.env
+}
+
+// A mismatched unbox is invalid at elaboration time and must not fold away.
+// CHECK-LABEL: func.func @env_unbox_mismatched_type(
+// CHECK-SAME: %[[INPUT:.*]]: index
+func.func @env_unbox_mismatched_type(%value: index) -> i32 {
+  // CHECK: %[[ENV:.*]] = rtg.env_box %[[INPUT]] : index
+  // CHECK-NEXT: %[[VALUE:.*]] = rtg.env_unbox %[[ENV]] : i32
+  // CHECK-NEXT: return %[[VALUE]] : i32
+  %env = rtg.env_box %value : index
+  %unboxed = rtg.env_unbox %env : i32
+  func.return %unboxed : i32
+}

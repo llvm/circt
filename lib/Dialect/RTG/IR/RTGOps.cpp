@@ -843,6 +843,37 @@ LogicalResult TupleCreateOp::canonicalize(TupleCreateOp op,
   return success();
 }
 
+OpFoldResult EnvBoxOp::fold(FoldAdaptor adaptor) {
+  auto value = dyn_cast_if_present<TypedAttr>(adaptor.getValue());
+  if (!value)
+    return {};
+  return EnvAttr::get(getContext(), value);
+}
+
+LogicalResult EnvBoxOp::canonicalize(EnvBoxOp op, PatternRewriter &rewriter) {
+  auto unbox = op.getValue().getDefiningOp<EnvUnboxOp>();
+  if (!unbox)
+    return failure();
+  rewriter.replaceOp(op, unbox.getEnv());
+  return success();
+}
+
+OpFoldResult EnvUnboxOp::fold(FoldAdaptor adaptor) {
+  auto env = dyn_cast_if_present<EnvAttr>(adaptor.getEnv());
+  if (!env || env.getPayload().getType() != getValue().getType())
+    return {};
+  return env.getPayload();
+}
+
+LogicalResult EnvUnboxOp::canonicalize(EnvUnboxOp op,
+                                       PatternRewriter &rewriter) {
+  auto envBox = op.getEnv().getDefiningOp<EnvBoxOp>();
+  if (!envBox || envBox.getValue().getType() != op.getValue().getType())
+    return failure();
+  rewriter.replaceOp(op, envBox.getValue());
+  return success();
+}
+
 //===----------------------------------------------------------------------===//
 // StructCreateOp
 //===----------------------------------------------------------------------===//
