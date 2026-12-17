@@ -89,6 +89,10 @@ public:
   /// match the schema, or has unknown or invalid fields.
   static FailureOr<ClockDomain> get(om::evaluator::ObjectValue *object);
 
+  /// Build a clock from the same object passed to get(), validating its
+  /// clock gate paths. Relationships are added later.
+  FailureOr<Clock> getClock(om::evaluator::ObjectValue *object) const;
+
 private:
   static LogicalResult verifySchema(om::ClassLike cls);
   /// Requires a known object whose schema has been verified.
@@ -150,7 +154,9 @@ LogicalResult ClockDomain::verifySchema(om::ClassLike cls) {
   std::pair<StringRef, Type> schema[] = {
       {"name_out", stringType},
       {"source_out", om::OptionType::get(om::AnyType::get(context))},
-      {"relationship_out", stringType}};
+      {"relationship_out", stringType},
+      {"clockGates_out",
+       om::RegistryType::get(context, om::FrozenPathType::get(context))}};
   bool failed = false;
   for (auto [fieldName, type] : schema) {
     auto fieldType = cls.getFieldType(StringAttr::get(context, fieldName));
@@ -205,23 +211,20 @@ getAssociationRef(om::evaluator::EvaluatorValue *association) {
   return path->getRef();
 }
 
-/// Collect instance path patterns from the optional clockGates field.
-static LogicalResult collectClockGates(om::evaluator::ObjectValue *domain,
-                                       SmallVectorImpl<std::string> &gates) {
-  auto value = domain->getFields().lookup(
-      StringAttr::get(domain->getContext(), "clockGates_out"));
-  if (!value)
-    return success();
+FailureOr<Clock>
+ClockDomain::getClock(om::evaluator::ObjectValue *object) const {
+  // The evaluator represents a registry as a ListValue.
+  auto *list =
+      cast<om::evaluator::ListValue>(object->getField("clockGates_out")->get());
+  if (list->isUnknown())
+    return emitError(object->getLoc())
+           << "domain of class '" << object->getClassOp().getSymName()
+           << "' has no known registry value for field 'clockGates_out'";
 
-  auto *list = dyn_cast<om::evaluator::ListValue>(value.get());
-  if (!list || list->isUnknown() ||
-      !isa<om::FrozenPathType>(list->getListType().getElementType()))
-    return emitError(domain->getLoc(),
-                     "expected a known clockGates list of paths");
-
+  Clock clock{/*namePattern=*/name, /*relationships=*/{}, /*clockGates=*/{}};
   for (const auto &element : list->getElements()) {
-    auto *path = dyn_cast<om::evaluator::PathValue>(element.get());
-    auto kind = path ? path->getTargetKind() : om::TargetKindAttr{};
+    auto *path = cast<om::evaluator::PathValue>(element.get());
+    auto kind = path->getTargetKind();
     if (!kind || path->isUnknown() ||
         (kind.getValue() != om::TargetKind::Instance &&
          kind.getValue() != om::TargetKind::MemberInstance) ||
@@ -233,12 +236,12 @@ static LogicalResult collectClockGates(om::evaluator::ObjectValue *domain,
     std::string pattern;
     for (auto elem : path->getPath()) {
       pattern += "\\.";
-      pattern += Regex::escape(elem.instance.getValue());
+      pattern += llvm::Regex::escape(elem.instance.getValue());
     }
     pattern += '$';
-    gates.push_back(std::move(pattern));
+    clock.clockGates.push_back(std::move(pattern));
   }
-  return success();
+  return clock;
 }
 
 /// A handler that generates Clock Spec JSON output from Clock Domain
@@ -338,10 +341,10 @@ public:
 
       // Otherwise, this is a normal clock association.  Add the clock and
       // populate the associations.
-      Clock clock{name, {}, {}};
-      if (mlir::failed(collectClockGates(objectValue, clock.clockGates)))
+      auto clock = domain->getClock(objectValue);
+      if (mlir::failed(clock))
         return failure();
-      clocks.push_back(std::move(clock));
+      clocks.push_back(std::move(*clock));
 
       for (auto &association : associations) {
         if (auto ref = getAssociationRef(association.get()))

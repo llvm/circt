@@ -18,7 +18,7 @@ circuit Foo:
 
   module ClockGate:
     input A: Domain of ClockDomain
-    registry_insert A.clockGates, path("OMInstanceTarget:~Foo|ClockGate")
+    registry_insert A.clockGates, path("OMInstanceTarget:~|ClockGate")
 
   module Child:
     input A: Domain of ClockDomain
