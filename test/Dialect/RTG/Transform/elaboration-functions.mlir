@@ -82,6 +82,30 @@ rtg.test @evaluated_function_calls() {
 // CHECK: rtg.comment [[ZERO]]
 // CHECK-NOT: func.call
 
+// Indirect calls to internal functions are elaborated too.
+rtg.test @indirect_call() {
+  %callee = func.constant @empty : () -> ()
+  func.call_indirect %callee() : () -> ()
+  rtg.yield
+}
+// CHECK-LABEL: rtg.test @indirect_call_target()
+// CHECK-NEXT:   }
+
+// Function constants captured by an opaque region are materialized again.
+// CHECK-LABEL: rtg.test @function_constant_materialization_target() template "function_constant_materialization" target @target {
+// CHECK-NEXT:     %[[REGION:.*]] = scf.execute_region -> (() -> ()) {
+// CHECK-NEXT:       %[[CALLEE:.*]] = func.constant @empty : () -> ()
+// CHECK-NEXT:       scf.yield %[[CALLEE]] : () -> ()
+// CHECK-NEXT:     }
+// CHECK-NEXT:   }
+rtg.test @function_constant_materialization() {
+  %callee = func.constant @empty : () -> ()
+  %opaque = scf.execute_region -> (() -> ()) {
+    scf.yield %callee : () -> ()
+  }
+  rtg.yield
+}
+
 // -----
 
 rtg.effect @choose : () -> index

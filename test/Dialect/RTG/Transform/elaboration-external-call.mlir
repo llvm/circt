@@ -15,18 +15,16 @@ rtg.test @external_call() {
 
 // -----
 
-func.func @identity(%value: index) -> index {
-  return %value : index
-}
+func.func private @external_indirect(%value: index) -> index
 
 rtg.target @target : !rtg.dict<> {
   rtg.yield
 }
 
-rtg.test @indirect_call() {
-  %callee = func.constant @identity : (index) -> index
+rtg.test @external_indirect_call() {
+  %callee = func.constant @external_indirect : (index) -> index
   %value = index.constant 41
-  // expected-error @below {{cannot elaborate indirect function call}}
+  // expected-error @below {{cannot elaborate external function call}}
   %result = func.call_indirect %callee(%value) : (index) -> index
   rtg.yield
 }
