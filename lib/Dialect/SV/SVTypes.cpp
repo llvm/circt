@@ -74,7 +74,7 @@ mlir::Type circt::sv::getInOutElementType(mlir::Type type) {
 // SV handle type logic.
 //===----------------------------------------------------------------------===//
 
-/// Return the element type of an SV handle type  or null if the operand is not
+/// Return the element type of an SV handle type or null if the operand is not
 /// an SV handle (NetType or VarType).
 /// Note: InOutType to be removed.
 mlir::Type circt::sv::getHandleElementType(mlir::Type type) {
