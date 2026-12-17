@@ -387,20 +387,6 @@ void AddSeqMemPortsPass::createOutputFile(igraph::ModuleOpInterface moduleOp) {
 
       auto nlaSymbol = cache.getRefFor(builder.getArrayAttr(path));
       addSymbol(nlaSymbol);
-      NamedAttrList fields;
-      // There is no current client for the distinct attr, but it will be used
-      // by OM::path once the metadata is moved to OM, instead of the verbatim.
-      auto id = DistinctAttr::create(UnitAttr::get(builder.getContext()));
-      fields.append("id", id);
-      fields.append("class", builder.getStringAttr("circt.tracker"));
-      fields.append("circt.nonlocal", nlaSymbol);
-      // Now add the nonlocal annotation to the leaf instance.
-      auto *leafInstance = innerRefToInstanceMap[instancePath.front()];
-
-      AnnotationSet annos(leafInstance);
-      annos.addAnnotations(builder.getDictionaryAttr(fields));
-      annos.applyToOperation(leafInstance);
-
       os << "\n";
     }
     sv::VerbatimOp::create(builder, loc, buffer, ValueRange{},
