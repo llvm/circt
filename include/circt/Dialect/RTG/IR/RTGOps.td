@@ -804,6 +804,8 @@ def EnvBoxOp : RTGOp<"env_box", [Pure]> {
   let results = (outs EnvType:$env);
 
   let assemblyFormat = "$value `:` type($value) attr-dict";
+  let hasFolder = 1;
+  let hasCanonicalizeMethod = 1;
 }
 
 def EnvUnboxOp : RTGOp<"env_unbox", [Pure]> {
@@ -817,6 +819,8 @@ def EnvUnboxOp : RTGOp<"env_unbox", [Pure]> {
   let results = (outs AnyType:$value);
 
   let assemblyFormat = "$env `:` type($value) attr-dict";
+  let hasFolder = 1;
+  let hasCanonicalizeMethod = 1;
 }
 
 def StructCreateOp : RTGOp<"struct_create", [Pure]> {
