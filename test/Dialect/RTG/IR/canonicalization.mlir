@@ -486,3 +486,126 @@ func.func @env_unbox_mismatched_type(%value: index) -> i32 {
   %unboxed = rtg.env_unbox %env : i32
   func.return %unboxed : i32
 }
+
+// Set operations
+// CHECK-LABEL: func.func @set_create_constants
+func.func @set_create_constants() -> !rtg.set<i32> {
+  // CHECK-NEXT: %[[SET:.*]] = rtg.constant #rtg.set<1 : i32, 2 : i32> : !rtg.set<i32>
+  // CHECK-NEXT: return %[[SET]] : !rtg.set<i32>
+  %one = rtg.constant 1 : i32
+  %two = rtg.constant 2 : i32
+  %set = rtg.set_create %one, %two, %one : i32
+  func.return %set : !rtg.set<i32>
+}
+
+// CHECK-LABEL: func.func @set_create_empty
+func.func @set_create_empty() -> !rtg.set<i32> {
+  // CHECK-NEXT: %[[SET:.*]] = rtg.constant #rtg.set<> : !rtg.set<i32>
+  // CHECK-NEXT: return %[[SET]] : !rtg.set<i32>
+  %set = rtg.set_create : i32
+  func.return %set : !rtg.set<i32>
+}
+
+// CHECK-LABEL: func.func @set_create_duplicate_values(
+// CHECK-SAME: %[[VALUE:.*]]: i32
+func.func @set_create_duplicate_values(%value: i32) -> !rtg.set<i32> {
+  // CHECK-NEXT: %[[SET:.*]] = rtg.set_create %[[VALUE]] : i32
+  // CHECK-NEXT: return %[[SET]] : !rtg.set<i32>
+  %set = rtg.set_create %value, %value : i32
+  func.return %set : !rtg.set<i32>
+}
+
+// CHECK-LABEL: func.func @set_difference
+func.func @set_difference() -> !rtg.set<i32> {
+  // CHECK-NEXT: %[[RESULT:.*]] = rtg.constant #rtg.set<1 : i32, 3 : i32> : !rtg.set<i32>
+  // CHECK-NEXT: return %[[RESULT]] : !rtg.set<i32>
+  %original = rtg.constant #rtg.set<1 : i32, 2 : i32, 3 : i32> : !rtg.set<i32>
+  %diff = rtg.constant #rtg.set<2 : i32> : !rtg.set<i32>
+  %result = rtg.set_difference %original, %diff : !rtg.set<i32>
+  func.return %result : !rtg.set<i32>
+}
+
+// CHECK-LABEL: func.func @set_difference_same_operand
+func.func @set_difference_same_operand(%set: !rtg.set<i32>) -> !rtg.set<i32> {
+  // CHECK-NEXT: %[[RESULT:.*]] = rtg.constant #rtg.set<> : !rtg.set<i32>
+  // CHECK-NEXT: return %[[RESULT]] : !rtg.set<i32>
+  %result = rtg.set_difference %set, %set : !rtg.set<i32>
+  func.return %result : !rtg.set<i32>
+}
+
+// CHECK-LABEL: func.func @set_difference_empty_rhs(
+// CHECK-SAME: %[[SET:.*]]: !rtg.set<i32>
+func.func @set_difference_empty_rhs(%set: !rtg.set<i32>) -> !rtg.set<i32> {
+  // CHECK-NEXT: return %[[SET]] : !rtg.set<i32>
+  %empty = rtg.constant #rtg.set<> : !rtg.set<i32>
+  %result = rtg.set_difference %set, %empty : !rtg.set<i32>
+  func.return %result : !rtg.set<i32>
+}
+
+// CHECK-LABEL: func.func @set_union_constants
+func.func @set_union_constants() -> !rtg.set<i32> {
+  // CHECK-NEXT: %[[RESULT:.*]] = rtg.constant #rtg.set<1 : i32, 2 : i32, 3 : i32> : !rtg.set<i32>
+  // CHECK-NEXT: return %[[RESULT]] : !rtg.set<i32>
+  %left = rtg.constant #rtg.set<1 : i32, 2 : i32> : !rtg.set<i32>
+  %right = rtg.constant #rtg.set<2 : i32, 3 : i32> : !rtg.set<i32>
+  %result = rtg.set_union %left, %right : !rtg.set<i32>
+  func.return %result : !rtg.set<i32>
+}
+
+// CHECK-LABEL: func.func @set_union_identities(
+// CHECK-SAME: %[[SET:.*]]: !rtg.set<i32>
+func.func @set_union_identities(%set: !rtg.set<i32>) -> !rtg.set<i32> {
+  // CHECK-NEXT: return %[[SET]] : !rtg.set<i32>
+  %empty = rtg.constant #rtg.set<> : !rtg.set<i32>
+  %result = rtg.set_union %set, %empty, %set : !rtg.set<i32>
+  func.return %result : !rtg.set<i32>
+}
+
+// CHECK-LABEL: func.func @set_union_empty
+func.func @set_union_empty() -> !rtg.set<i32> {
+  // CHECK-NEXT: %[[RESULT:.*]] = rtg.constant #rtg.set<> : !rtg.set<i32>
+  // CHECK-NEXT: return %[[RESULT]] : !rtg.set<i32>
+  %empty = rtg.constant #rtg.set<> : !rtg.set<i32>
+  %result = rtg.set_union %empty, %empty : !rtg.set<i32>
+  func.return %result : !rtg.set<i32>
+}
+
+// CHECK-LABEL: func.func @set_size
+func.func @set_size() -> index {
+  // CHECK-NEXT: %[[SIZE:.*]] = rtg.constant 3 : index
+  // CHECK-NEXT: return %[[SIZE]] : index
+  %set = rtg.constant #rtg.set<1 : i32, 2 : i32, 3 : i32> : !rtg.set<i32>
+  %size = rtg.set_size %set : !rtg.set<i32>
+  func.return %size : index
+}
+
+// CHECK-LABEL: func.func @set_cartesian_product
+func.func @set_cartesian_product() -> !rtg.set<!rtg.tuple<i32, i64>> {
+  // CHECK-NEXT: %[[RESULT:.*]] = rtg.constant #rtg.set<#rtg.tuple<1 : i32, 3 : i64> : !rtg.tuple<i32, i64>, #rtg.tuple<2 : i32, 3 : i64> : !rtg.tuple<i32, i64>> : !rtg.set<!rtg.tuple<i32, i64>>
+  // CHECK-NEXT: return %[[RESULT]] : !rtg.set<!rtg.tuple<i32, i64>>
+  %left = rtg.constant #rtg.set<1 : i32, 2 : i32> : !rtg.set<i32>
+  %right = rtg.constant #rtg.set<3 : i64> : !rtg.set<i64>
+  %result = rtg.set_cartesian_product %left, %right : !rtg.set<i32>, !rtg.set<i64>
+  func.return %result : !rtg.set<!rtg.tuple<i32, i64>>
+}
+
+// CHECK-LABEL: func.func @empty_set_cartesian_product
+func.func @empty_set_cartesian_product() -> !rtg.set<!rtg.tuple<i32, i64>> {
+  // CHECK-NEXT: %[[RESULT:.*]] = rtg.constant #rtg.set<> : !rtg.set<!rtg.tuple<i32, i64>>
+  // CHECK-NEXT: return %[[RESULT]] : !rtg.set<!rtg.tuple<i32, i64>>
+  %empty = rtg.constant #rtg.set<> : !rtg.set<i32>
+  %other = rtg.constant #rtg.set<3 : i64> : !rtg.set<i64>
+  %result = rtg.set_cartesian_product %empty, %other : !rtg.set<i32>, !rtg.set<i64>
+  func.return %result : !rtg.set<!rtg.tuple<i32, i64>>
+}
+
+// CHECK-LABEL: func.func @set_convert_to_bag
+func.func @set_convert_to_bag() -> !rtg.bag<i32> {
+  // CHECK-NEXT: [[ELEMENT:%.+]] = rtg.constant 5 : i32
+  // CHECK-NEXT: [[ONE:%.+]] = rtg.constant 1 : index
+  // CHECK-NEXT: %[[BAG:.*]] = rtg.bag_create ([[ONE]] x [[ELEMENT]]) : i32
+  // CHECK-NEXT: return %[[BAG]] : !rtg.bag<i32>
+  %set = rtg.constant #rtg.set<5 : i32> : !rtg.set<i32>
+  %bag = rtg.set_convert_to_bag %set : !rtg.set<i32>
+  func.return %bag : !rtg.bag<i32>
+}

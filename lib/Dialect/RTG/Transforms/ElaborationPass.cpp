@@ -29,9 +29,12 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/raw_ostream.h"
 #include <memory>
 #include <random>
+#include <string>
 #include <type_traits>
+#include <utility>
 
 namespace circt {
 namespace rtg {
@@ -1078,9 +1081,22 @@ private:
   }
 
   FailureOr<ElaboratorValue> convert(SetAttr setAttr) {
+    // Keep seeded choices independent of DenseSet's iteration order.
+    SmallVector<std::pair<std::string, TypedAttr>> elements;
+    elements.reserve(setAttr.getElements()->size());
+    for (TypedAttr element : *setAttr.getElements()) {
+      std::string printed;
+      llvm::raw_string_ostream stream(printed);
+      element.print(stream);
+      elements.emplace_back(std::move(printed), element);
+    }
+    llvm::sort(elements, [](const auto &lhs, const auto &rhs) {
+      return lhs.first < rhs.first;
+    });
+
     SetVector<ElaboratorValue> set;
-    for (auto element : *setAttr.getElements()) {
-      auto converted = convert(element);
+    for (const auto &element : elements) {
+      auto converted = convert(element.second);
       if (failed(converted))
         return failure();
       set.insert(*converted);
