@@ -1261,7 +1261,6 @@ ParseResult LibertyParser::parseExpression(Value &result, StringRef expr,
 
 } // namespace
 
-
 bool LibertyLexer::isNumberStart() const {
   StringRef rest(curPtr, curBuffer.end() - curPtr);
   if (startsWithNumber(rest))
