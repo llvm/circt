@@ -143,3 +143,19 @@ hw.module @firreg_with_sync_reset(in %clk: !seq.clock, in %rst: i1, in %in: i32,
   %1 = seq.firreg %in clock %clk reset sync %rst, %c0_i32 : i32
   hw.output %1 : i32
 }
+
+// A register that only holds its value exports the new state input as its
+// next value.
+// CHECK:  hw.module @self_loop_regs(in [[CLK:%.+]] : !seq.clock, in [[RST:%.+]] : i1, in %hold_state : i32, in %hold_fir_state : i32, in %hold_rst_state : i32, out {{.+}} : i32, out hold_next : i32, out hold_fir_next : i32, out hold_rst_next : i32)
+// CHECK:    [[C0_I32:%.+]] = hw.constant 0 : i32
+// CHECK:    [[MUX:%.+]] = comb.mux [[RST]], [[C0_I32]], %hold_rst_state : i32
+// CHECK:    hw.output {{%.+}}, %hold_state, %hold_fir_state, [[MUX]]
+// CHECK:  }
+hw.module @self_loop_regs(in %clk: !seq.clock, in %rst: i1, out out: i32) {
+  %c0_i32 = hw.constant 0 : i32
+  %hold = seq.compreg %hold, %clk : i32
+  %hold_fir = seq.firreg %hold_fir clock %clk : i32
+  %hold_rst = seq.firreg %hold_rst clock %clk reset sync %rst, %c0_i32 : i32
+  %sum = comb.add %hold, %hold_fir, %hold_rst : i32
+  hw.output %sum : i32
+}
