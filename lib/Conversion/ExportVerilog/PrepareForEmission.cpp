@@ -67,12 +67,20 @@ bool ExportVerilog::isSimpleReadOrPort(Value v) {
 }
 
 // Check if the value is deemed worth spilling into a wire.
-static bool shouldSpillWire(Operation &op, const LoweringOptions &options) {
+static bool shouldSpillWire(Operation &op, const LoweringOptions &options,
+                            DenseSet<Operation *> *inlinableMultiUseOps) {
   if (!isVerilogExpression(&op))
     return false;
 
+  bool canCache = inlinableMultiUseOps && op.getResult(0).hasNUsesOrMore(2);
+  if (canCache && inlinableMultiUseOps->contains(&op))
+    return false;
+
   // Spill temporary wires if it is not possible to inline.
-  return !ExportVerilog::isExpressionEmittedInline(&op, options);
+  bool shouldSpill = !ExportVerilog::isExpressionEmittedInline(&op, options);
+  if (canCache && !shouldSpill)
+    inlinableMultiUseOps->insert(&op);
+  return shouldSpill;
 }
 
 static StringAttr getArgName(Operation *op, size_t idx) {
@@ -319,8 +327,10 @@ static void lowerUsersToTemporaryWire(Operation &op,
 
 // Given a side effect free "always inline" operation, make sure that it
 // exists in the same block as its users and that it has one use for each one.
-static void lowerAlwaysInlineOperation(Operation *op,
-                                       const LoweringOptions &options) {
+// NOLINTBEGIN(misc-no-recursion)
+static void
+lowerAlwaysInlineOperation(Operation *op, const LoweringOptions &options,
+                           DenseSet<Operation *> &inlinableMultiUseOps) {
   assert(op->getNumResults() == 1 &&
          "only support 'always inline' ops with one result");
 
@@ -332,8 +342,8 @@ static void lowerAlwaysInlineOperation(Operation *op,
     for (auto operand : op->getOperands()) {
       if (auto *operandOp = operand.getDefiningOp()) {
         if (isExpressionAlwaysInline(operandOp))
-          lowerAlwaysInlineOperation(operandOp, options);
-        else if (shouldSpillWire(*operandOp, options))
+          lowerAlwaysInlineOperation(operandOp, options, inlinableMultiUseOps);
+        else if (shouldSpillWire(*operandOp, options, &inlinableMultiUseOps))
           lowerUsersToTemporaryWire(*operandOp);
       }
     }
@@ -380,6 +390,7 @@ static void lowerAlwaysInlineOperation(Operation *op,
   recursivelyHandleOperands(op);
   return;
 }
+// NOLINTEND(misc-no-recursion)
 
 // Find a nearest insertion point where logic op can be declared.
 // Logic ops are emitted as "automatic logic" in procedural regions, but
@@ -689,7 +700,8 @@ EmittedExpressionStateManager::mergeOperandsStates(Operation *op) {
 /// If exactly one use of this op is an assign, replace the other uses with a
 /// read from the assigned wire or reg. This assumes the preconditions for doing
 /// so are met: op must be an expression in a non-procedural region.
-static bool reuseExistingInOut(Operation *op, const LoweringOptions &options) {
+static bool reuseExistingInOut(Operation *op, const LoweringOptions &options,
+                               DenseSet<Operation *> &inlinableMultiUseOps) {
   // Try to collect a single assign and all the other uses of op.
   sv::AssignOp assign;
   SmallVector<OpOperand *> uses;
@@ -733,7 +745,7 @@ static bool reuseExistingInOut(Operation *op, const LoweringOptions &options) {
   }
   if (auto *destOp = assign.getDest().getDefiningOp())
     if (isExpressionAlwaysInline(destOp))
-      lowerAlwaysInlineOperation(destOp, options);
+      lowerAlwaysInlineOperation(destOp, options, inlinableMultiUseOps);
   return true;
 }
 
@@ -954,6 +966,11 @@ static LogicalResult legalizeHWModule(Block &block,
   // avoid processing same operations infinitely.
   DenseSet<Operation *> visitedAlwaysInlineOperations;
 
+  // Ops with multiple uses that were already found to be inlinable. This
+  // avoids rescanning all of the users every time one of them is queried.
+  // This must be cleared whenever an operation is erased.
+  DenseSet<Operation *> inlinableMultiUseOps;
+
   // Debug operations to be moved to the end of the block such that they don't
   // create unnecessary spill wires.
   SmallVector<Operation *> debugOpsToMoveToEnd;
@@ -1045,7 +1062,7 @@ static LogicalResult legalizeHWModule(Block &block,
       // Process the op only when the op is never processed from the top-level
       // loop.
       if (visitedAlwaysInlineOperations.insert(&op).second)
-        lowerAlwaysInlineOperation(&op, options);
+        lowerAlwaysInlineOperation(&op, options, inlinableMultiUseOps);
 
       continue;
     }
@@ -1076,6 +1093,7 @@ static LogicalResult legalizeHWModule(Block &block,
         opIterator = std::next(op.getIterator());
 
         op.erase();
+        inlinableMultiUseOps.clear();
         continue;
       }
     }
@@ -1109,6 +1127,7 @@ static LogicalResult legalizeHWModule(Block &block,
         use.set(ReadInOutOp::create(builder, wireOp));
 
       structCreateOp.erase();
+      inlinableMultiUseOps.clear();
       continue;
     }
 
@@ -1141,6 +1160,7 @@ static LogicalResult legalizeHWModule(Block &block,
       sv::BPAssignOp::create(builder, target, arrayInjectOp.getElement());
 
       arrayInjectOp.erase();
+      inlinableMultiUseOps.clear();
       continue;
     }
 
@@ -1190,10 +1210,11 @@ static LogicalResult legalizeHWModule(Block &block,
     }
 
     // If this expression is deemed worth spilling into a wire, do it here.
-    if (shouldSpillWire(op, options)) {
+    if (shouldSpillWire(op, options, /*inlinableMultiUseOps=*/nullptr)) {
       // We first check that it is possible to reuse existing wires as a spilled
       // wire. Otherwise, create a new wire op.
-      if (isProceduralRegion || !reuseExistingInOut(&op, options)) {
+      if (isProceduralRegion ||
+          !reuseExistingInOut(&op, options, inlinableMultiUseOps)) {
         if (options.disallowLocalVariables) {
           // If we're not in a procedural region, or we are, but we can hoist
           // out of it, we are good to generate a wire.
@@ -1239,6 +1260,7 @@ static LogicalResult legalizeHWModule(Block &block,
       auto result = lowerFullyAssociativeOp(op, op.getOperands(), newOps);
       op.getResult(0).replaceAllUsesWith(result);
       op.erase();
+      inlinableMultiUseOps.clear();
 
       // Make sure we revisit the newly inserted operations.
       if (!newOps.empty())
@@ -1252,6 +1274,7 @@ static LogicalResult legalizeHWModule(Block &block,
         assert(addOp.getNumOperands() == 2 && "commutative lowering is done");
         if (cst.getValue().isNegative()) {
           Operation *firstOp = rewriteAddWithNegativeConstant(addOp, cst);
+          inlinableMultiUseOps.clear();
           opIterator = Block::iterator(firstOp);
           continue;
         }
@@ -1262,6 +1285,7 @@ static LogicalResult legalizeHWModule(Block &block,
     // have well-defined SV emission semantics.
     if (auto structExplodeOp = dyn_cast<hw::StructExplodeOp>(op)) {
       Operation *firstOp = lowerStructExplodeOp(structExplodeOp);
+      inlinableMultiUseOps.clear();
       opIterator = Block::iterator(firstOp);
       continue;
     }
@@ -1270,7 +1294,7 @@ static LogicalResult legalizeHWModule(Block &block,
     // inout, and re-use an existing inout when possible. This is legal when op
     // is an expression in a non-procedural region.
     if (!isProceduralRegion && isVerilogExpression(&op))
-      (void)reuseExistingInOut(&op, options);
+      (void)reuseExistingInOut(&op, options, inlinableMultiUseOps);
   }
 
   // Move debug operations to the end of the block.
