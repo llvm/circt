@@ -138,6 +138,15 @@ def TupleAttr : RTGAttrDef<"Tuple", [
   let assemblyFormat = "`<` (`>`) : ($elements^ `>`)?";
 }
 
+def EnvAttr : RTGAttrDef<"Env", [
+  DeclareAttrInterfaceMethods<TypedAttrInterface>,
+]> {
+  let summary = "a closure environment";
+  let parameters = (ins "::mlir::TypedAttr":$payload);
+  let mnemonic = "env";
+  let assemblyFormat = "`<` $payload `>`";
+}
+
 def StructAttr : RTGAttrDef<"Struct", [
   DeclareAttrInterfaceMethods<TypedAttrInterface>,
 ]> {

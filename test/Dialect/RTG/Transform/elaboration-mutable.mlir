@@ -349,8 +349,8 @@ rtg.test @recursive_handler_mut_locals() {
 
 // -----
 
-// A continuation captured in an opaque external region cannot be resumed after
-// that shell has completed.
+// A continuation stored in a set cannot escape an opaque external region
+// through mutable storage.
 
 rtg.effect @opaque_continuation : () -> ()
 
@@ -358,15 +358,15 @@ rtg.target @t : !rtg.dict<> {
   rtg.yield
 }
 
-rtg.test @continuation_escapes_external_region() {
-  %empty = rtg.set_create : !rtg.continuation<none>
-  %ref = rtg.mut_create %empty : !rtg.set<!rtg.continuation<none>>
+rtg.test @continuation_escapes_through_set() {
+  %initial = rtg.set_create : !rtg.continuation<none>
+  %ref = rtg.mut_create %initial : !rtg.set<!rtg.continuation<none>>
   scf.execute_region {
     rtg.with_handlers {
-      handle @opaque_continuation(%k: !rtg.continuation<none>) {
-        %set = rtg.set_create %k : !rtg.continuation<none>
+      handle @opaque_continuation(%continuation: !rtg.continuation<none>) {
+        %carrier = rtg.set_create %continuation : !rtg.continuation<none>
         // expected-error @below {{continuation cannot escape an opaque external-region shell}}
-        rtg.mut_write %ref, %set : !rtg.mut<!rtg.set<!rtg.continuation<none>>>
+        rtg.mut_write %ref, %carrier : !rtg.mut<!rtg.set<!rtg.continuation<none>>>
         rtg.yield
       }
       do {
@@ -376,9 +376,40 @@ rtg.test @continuation_escapes_external_region() {
     }
     scf.yield
   }
-  %set = rtg.mut_read %ref : !rtg.mut<!rtg.set<!rtg.continuation<none>>>
-  %k = rtg.set_select_random %set : !rtg.set<!rtg.continuation<none>>
-  rtg.resume %k : !rtg.continuation<none>
+  rtg.yield
+}
+
+// -----
+
+// The same escape check applies when the continuation is stored in an
+// environment.
+
+rtg.effect @opaque_continuation : () -> ()
+
+rtg.target @t : !rtg.dict<> {
+  rtg.yield
+}
+
+rtg.test @continuation_escapes_through_environment() {
+  %zero = index.constant 0
+  %initial = rtg.env_box %zero : index
+  %ref = rtg.mut_create %initial : !rtg.env
+  scf.execute_region {
+    rtg.with_handlers {
+      handle @opaque_continuation(%continuation: !rtg.continuation<none>) {
+        %carrier = rtg.env_box %continuation : !rtg.continuation<none>
+        // expected-error @below {{continuation cannot escape an opaque external-region shell}}
+        rtg.mut_write %ref, %carrier : !rtg.mut<!rtg.env>
+        rtg.yield
+      }
+      do {
+        rtg.perform @opaque_continuation() : () -> none
+        rtg.yield
+      }
+    }
+    scf.yield
+  }
+  rtg.yield
 }
 
 // -----
