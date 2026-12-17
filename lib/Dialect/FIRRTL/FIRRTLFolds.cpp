@@ -3489,8 +3489,9 @@ struct FoldRegMems : public mlir::OpRewritePattern<MemOp> {
     SmallPtrSet<Operation *, 8> connects;
     SmallVector<SubfieldOp> portAccesses;
     for (auto [i, port] : llvm::enumerate(mem.getResults())) {
+      // The register cannot carry a port annotation, so keep the memory.
       if (!mem.getPortAnnotation(i).empty())
-        continue;
+        return failure();
 
       auto collect = [&, port = port](ArrayRef<StringRef> fields) {
         auto portTy = type_cast<BundleType>(port.getType());

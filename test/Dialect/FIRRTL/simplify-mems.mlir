@@ -544,6 +544,85 @@ firrtl.circuit "OneAddressNoMask" {
 
 // -----
 
+// A single-address memory with an annotated port is not replaced by a register.
+firrtl.circuit "OneAddressAnnotatedWritePort" {
+  // CHECK-LABEL: firrtl.module public @OneAddressAnnotatedWritePort
+  firrtl.module public @OneAddressAnnotatedWritePort(
+      in %clock: !firrtl.clock,
+      in %en: !firrtl.uint<1>,
+      in %d: !firrtl.uint<8>,
+      out %q: !firrtl.uint<8>) {
+    %c0_ui1 = firrtl.constant 0 : !firrtl.uint<1>
+    %c1_ui1 = firrtl.constant 1 : !firrtl.uint<1>
+    // CHECK: %m_r, %m_w = firrtl.mem
+    // CHECK-SAME: portAnnotations = {{\[}}[], [{class = "test"}]]
+    // CHECK-NOT: firrtl.reg
+    // CHECK: firrtl.matchingconnect %{{.+}}, %d : !firrtl.uint<8>
+    // CHECK-NEXT: firrtl.matchingconnect %{{.+}}, %c1_ui1 : !firrtl.uint<1>
+    // CHECK-NEXT: }
+    %m_r, %m_w = firrtl.mem Undefined {depth = 1 : i64, name = "m", portAnnotations = [[], [{class = "test"}]], portNames = ["r", "w"], readLatency = 0 : i32, writeLatency = 1 : i32} : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<8>>, !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    %r_addr = firrtl.subfield %m_r[addr] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<8>>
+    %r_en = firrtl.subfield %m_r[en] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<8>>
+    %r_clk = firrtl.subfield %m_r[clk] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<8>>
+    %r_data = firrtl.subfield %m_r[data] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<8>>
+    firrtl.matchingconnect %r_addr, %c0_ui1 : !firrtl.uint<1>
+    firrtl.matchingconnect %r_en, %c1_ui1 : !firrtl.uint<1>
+    firrtl.matchingconnect %r_clk, %clock : !firrtl.clock
+    firrtl.matchingconnect %q, %r_data : !firrtl.uint<8>
+    %w_addr = firrtl.subfield %m_w[addr] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    %w_en = firrtl.subfield %m_w[en] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    %w_clk = firrtl.subfield %m_w[clk] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    %w_data = firrtl.subfield %m_w[data] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    %w_mask = firrtl.subfield %m_w[mask] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    firrtl.matchingconnect %w_addr, %c0_ui1 : !firrtl.uint<1>
+    firrtl.matchingconnect %w_en, %en : !firrtl.uint<1>
+    firrtl.matchingconnect %w_clk, %clock : !firrtl.clock
+    firrtl.matchingconnect %w_data, %d : !firrtl.uint<8>
+    firrtl.matchingconnect %w_mask, %c1_ui1 : !firrtl.uint<1>
+  }
+}
+
+// -----
+
+firrtl.circuit "OneAddressAnnotatedReadPort" {
+  // CHECK-LABEL: firrtl.module public @OneAddressAnnotatedReadPort
+  firrtl.module public @OneAddressAnnotatedReadPort(
+      in %clock: !firrtl.clock,
+      in %en: !firrtl.uint<1>,
+      in %d: !firrtl.uint<8>,
+      out %q: !firrtl.uint<8>) {
+    %c0_ui1 = firrtl.constant 0 : !firrtl.uint<1>
+    %c1_ui1 = firrtl.constant 1 : !firrtl.uint<1>
+    // CHECK: %m_r, %m_w = firrtl.mem
+    // CHECK-SAME: portAnnotations = {{\[}}[{class = "test"}], []]
+    // CHECK-NOT: firrtl.reg
+    // CHECK: firrtl.matchingconnect %{{.+}}, %d : !firrtl.uint<8>
+    // CHECK-NEXT: firrtl.matchingconnect %{{.+}}, %c1_ui1 : !firrtl.uint<1>
+    // CHECK-NEXT: }
+    %m_r, %m_w = firrtl.mem Undefined {depth = 1 : i64, name = "m", portAnnotations = [[{class = "test"}], []], portNames = ["r", "w"], readLatency = 0 : i32, writeLatency = 1 : i32} : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<8>>, !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    %r_addr = firrtl.subfield %m_r[addr] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<8>>
+    %r_en = firrtl.subfield %m_r[en] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<8>>
+    %r_clk = firrtl.subfield %m_r[clk] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<8>>
+    %r_data = firrtl.subfield %m_r[data] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<8>>
+    firrtl.matchingconnect %r_addr, %c0_ui1 : !firrtl.uint<1>
+    firrtl.matchingconnect %r_en, %c1_ui1 : !firrtl.uint<1>
+    firrtl.matchingconnect %r_clk, %clock : !firrtl.clock
+    firrtl.matchingconnect %q, %r_data : !firrtl.uint<8>
+    %w_addr = firrtl.subfield %m_w[addr] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    %w_en = firrtl.subfield %m_w[en] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    %w_clk = firrtl.subfield %m_w[clk] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    %w_data = firrtl.subfield %m_w[data] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    %w_mask = firrtl.subfield %m_w[mask] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<8>, mask: uint<1>>
+    firrtl.matchingconnect %w_addr, %c0_ui1 : !firrtl.uint<1>
+    firrtl.matchingconnect %w_en, %en : !firrtl.uint<1>
+    firrtl.matchingconnect %w_clk, %clock : !firrtl.clock
+    firrtl.matchingconnect %w_data, %d : !firrtl.uint<8>
+    firrtl.matchingconnect %w_mask, %c1_ui1 : !firrtl.uint<1>
+  }
+}
+
+// -----
+
 // This test ensures that the FoldRegMems canonicalization correctly
 // folds memories under layerblocks.
 firrtl.circuit "Rewrite1ElementMemoryToRegisterUnderLayerblock" {
