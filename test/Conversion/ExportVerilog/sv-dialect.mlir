@@ -649,6 +649,23 @@ hw.module @SingleDeclarationInitial() {
   }
 }
 
+// CHECK-LABEL: module SingleDeclarationAlways(
+hw.module @SingleDeclarationAlways(in %clock: i1) {
+  // CHECK:      always @(posedge clock) begin
+  // CHECK-NEXT:   localparam [7:0] local_param = 5;
+  // CHECK-NEXT: end // always @(posedge)
+  sv.always posedge %clock {
+    %local_param = sv.localparam { value = 5 : i8 } : i8
+  }
+
+  // CHECK:      always @(posedge clock) begin
+  // CHECK-NEXT:   automatic logic [7:0] local_var;
+  // CHECK-NEXT: end // always @(posedge)
+  sv.always posedge %clock {
+    %local_var = sv.var : !sv.var<i8>
+  }
+}
+
 // CHECK-LABEL: module AggregateConstantXZ(
 hw.module @AggregateConstantXZ(out res1: !hw.struct<foo: i2, bar: !hw.array<3xi4>>,
                                out res2 : !hw.struct<foo: i2, bar: !hw.array<3xi4>>) {

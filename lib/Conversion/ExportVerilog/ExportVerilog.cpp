@@ -872,7 +872,11 @@ static BlockStatementCount countStatements(Block &block) {
               return 2;
             })
             .Case<IfDefOp, IfDefProceduralOp>([&](auto) { return 3; })
-            .Case<LocalParamOp, VarOp>([&](auto) { return 2; })
+            .Case<LocalParamOp, VarOp>([&](auto) {
+              // A declaration cannot stand alone as a procedural statement.
+              // Count it as two statements to force a begin/end block.
+              return 2;
+            })
             .Case<OutputOp>([&](OutputOp oop) {
               // Skip single-use instance outputs, they don't get statements.
               // Keep this synchronized with visitStmt(InstanceOp,OutputOp).
