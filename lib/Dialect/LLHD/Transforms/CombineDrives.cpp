@@ -499,7 +499,7 @@ void ModuleContext::addDefaultDriveSlices(Signal &signal,
           hw::ConstantOp::create(builder, builder.getIntegerType(width), 0);
       if (defaultValue.getType() != type)
         defaultValue = hw::BitcastOp::create(builder, type, defaultValue);
-      break;
+      [[fallthrough]];
     }
     default:
       break;

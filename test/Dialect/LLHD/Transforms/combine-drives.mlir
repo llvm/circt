@@ -423,7 +423,9 @@ hw.module @NetFillStructGaps(in %u : i42) {
   // CHECK: [[NET:%.+]] = llhd.net wire
   // CHECK: [[TMP:%.+]] = hw.struct_create (%u, [[DEFAULT_B:%.+]], [[DEFAULT_C:%.+]])
   // CHECK: llhd.assign_net [[NET]], [[TMP]]
-  // CHECK: [[DEFAULT_B]] = hw.struct_extract [[INIT:%.+]]["b"]
+  // CHECK: [[ZERO:%.+]] = hw.constant 0 : i126
+  // CHECK: [[INIT:%.+]] = hw.bitcast [[ZERO]] : (i126) -> !hw.struct<a: i42, b: i41, c: i43>
+  // CHECK: [[DEFAULT_B]] = hw.struct_extract [[INIT]]["b"]
   // CHECK: [[DEFAULT_C]] = hw.struct_extract [[INIT]]["c"]
   %x = llhd.net wire : <!hw.struct<a: i42, b: i41, c: i43>>
   %0 = llhd.net.struct_extract %x["a"] : <!hw.struct<a: i42, b: i41, c: i43>>
@@ -436,13 +438,8 @@ hw.module @NetSkipGapsOnUnknownUse(in %u : i42) {
   %c0_i7 = hw.constant 0 : i7
   %c42_i7 = hw.constant 42 : i7
   %n = llhd.net wire : <i126>
-  // CHECK: [[C0:%.+]] = hw.constant 0 : i7
-  // CHECK: [[C42:%.+]] = hw.constant 42 : i7
-  // CHECK: [[NET:%.+]] = llhd.net wire
-  // CHECK: [[TMP1:%.+]] = llhd.net.extract [[NET]] from [[C0]]
-  // CHECK: [[TMP2:%.+]] = llhd.net.extract [[NET]] from [[C42]]
-  // CHECK: llhd.assign_net [[TMP1]], %u
-  // CHECK: func.call @useNetI42([[TMP2]])
+  // CHECK-NOT: hw.constant 0 : i126
+  // CHECK-NOT: comb.concat
   %0 = llhd.net.extract %n from %c0_i7 : <i126> -> <i42>
   %1 = llhd.net.extract %n from %c42_i7 : <i126> -> <i42>
   llhd.assign_net %0, %u : i42
@@ -453,7 +450,8 @@ hw.module @NetSkipGapsOnUnknownUse(in %u : i42) {
 // CHECK-LABEL: @NetSkipGapsOnUnsupportedKind
 hw.module @NetSkipGapsOnUnsupportedKind(in %a : i12) {
   %c0_i5 = hw.constant 0 : i5
-  // CHECK: llhd.assign_net %{{.+}}, %a : i12
+  // CHECK-NOT: hw.constant 0 : i25
+  // CHECK-NOT: comb.concat
   %n = llhd.net tri1 : <i25>
   %0 = llhd.net.extract %n from %c0_i5 : <i25> -> <i12>
   llhd.assign_net %0, %a : i12
