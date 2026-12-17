@@ -1,4 +1,4 @@
-// RUN: circt-opt %s --convert-hw-to-btor2 -o %t | FileCheck %s  
+// RUN: circt-opt %s --convert-hw-to-btor2 -o %t | FileCheck %s
 
 module {
   // CHECK:   [[NID0:[0-9]+]] sort bitvec 32
@@ -60,6 +60,12 @@ module {
     %weq = comb.icmp bin weq %3, %a : i32
     // CHECK:   {{[0-9]+}} neq [[NID3]] [[NID10]] 2
     %wne = comb.icmp bin wne %3, %a : i32
+
+    // CHECK:   {{[0-9]+}} urem [[NID0]] [[NID10]] 2
+    %urem = comb.modu %3, %a : i32
+    // comb.mods is a signed remainder (sign follows the dividend), i.e. srem
+    // CHECK:   {{[0-9]+}} srem [[NID0]] [[NID10]] 2
+    %srem = comb.mods %3, %a : i32
 
     // CHECK:   [[NID17:[0-9]+]] and [[NID0]] 2 [[NID10]]
     // CHECK:   [[NID18:[0-9]+]] and [[NID0]] [[NID17]] [[NID10]]

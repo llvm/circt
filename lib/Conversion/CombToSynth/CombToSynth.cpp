@@ -36,6 +36,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/DivisionByConstantInfo.h"
+#include "llvm/Support/MathExtras.h"
 #include <array>
 #include <utility>
 
@@ -72,6 +73,9 @@ static Value createShiftLogic(ConversionPatternRewriter &rewriter, Location loc,
                               Value shiftAmount, int64_t maxShiftAmount,
                               llvm::function_ref<Value(int64_t)> getPadding,
                               llvm::function_ref<Value(int64_t)> getExtract) {
+  if (maxShiftAmount <= 0)
+    return getPadding(maxShiftAmount);
+
   // Extract individual bits from shift amount
   auto bits = extractBits(rewriter, shiftAmount);
 
@@ -112,6 +116,235 @@ static Value createShiftLogic(ConversionPatternRewriter &rewriter, Location loc,
 
   return rewriter.createOrFold<comb::MuxOp>(loc, inBound, result,
                                             outOfBoundsValue);
+}
+
+// Extracts a single bit `bitIdx` from `val`, peeling `comb.concat` and
+// `comb.replicate` operations so constant-zero upper or lower shift-amount
+// chunks fold directly to `hw.constant` without materializing wide extracts.
+static Value extractSingleBitPeelingConcat(OpBuilder &builder, Location loc,
+                                           Value val, int64_t bitIdx) {
+  while (true) {
+    if (auto concat = val.getDefiningOp<comb::ConcatOp>()) {
+      int64_t curLow = 0;
+      Value matchedInput;
+      int64_t matchedBit = 0;
+      for (Value input : llvm::reverse(concat.getInputs())) {
+        int64_t inW = input.getType().getIntOrFloatBitWidth();
+        if (bitIdx >= curLow && bitIdx < curLow + inW) {
+          matchedInput = input;
+          matchedBit = bitIdx - curLow;
+          break;
+        }
+        curLow += inW;
+      }
+      if (matchedInput) {
+        val = matchedInput;
+        bitIdx = matchedBit;
+        continue;
+      }
+    }
+    if (auto rep = val.getDefiningOp<comb::ReplicateOp>()) {
+      Value in = rep.getInput();
+      int64_t inW = in.getType().getIntOrFloatBitWidth();
+      if (inW > 0) {
+        val = in;
+        bitIdx %= inW;
+        continue;
+      }
+    }
+    break;
+  }
+  return builder.createOrFold<comb::ExtractOp>(loc, val, bitIdx, 1);
+}
+
+// Flattens nested `comb.concat` operations into `chunks` from MSB to LSB.
+static void flattenConcatChunks(Value val, SmallVectorImpl<Value> &chunks) {
+  SmallVector<Value, 8> worklist = {val};
+  while (!worklist.empty()) {
+    Value cur = worklist.pop_back_val();
+    if (auto concat = cur.getDefiningOp<comb::ConcatOp>()) {
+      llvm::append_range(worklist, llvm::reverse(concat.getInputs()));
+      continue;
+    }
+    chunks.push_back(cur);
+  }
+}
+
+// Emits an unsigned bounds check `shiftAmount <u maxShiftAmount`, peeling
+// constant-zero MSB and LSB chunks from `shiftAmount` so zero-extended wide
+// shift amounts only compare their active low bits. Returns `Value()` when
+// `shiftAmount <u maxShiftAmount` is statically guaranteed to be true, or a
+// constant `i1 0` when the shift is statically out of bounds.
+static Value emitShiftInBoundsCheck(ConversionPatternRewriter &rewriter,
+                                    Location loc, Value shiftAmount,
+                                    int64_t maxShiftAmount) {
+  if (maxShiftAmount <= 0)
+    return hw::ConstantOp::create(rewriter, loc, rewriter.getI1Type(), 0);
+
+  SmallVector<Value, 4> chunks;
+  flattenConcatChunks(shiftAmount, chunks);
+
+  // Drop leading (MSB) constant-zero chunks. If a leading chunk is a non-zero
+  // constant whose minimum shifted value is >= maxShiftAmount, the shift is
+  // statically out of bounds.
+  int64_t remainingWidth = shiftAmount.getType().getIntOrFloatBitWidth();
+  size_t firstActive = 0;
+  while (firstActive < chunks.size()) {
+    int64_t chunkWidth = chunks[firstActive].getType().getIntOrFloatBitWidth();
+    remainingWidth -= chunkWidth;
+    if (auto cst = chunks[firstActive].getDefiningOp<hw::ConstantOp>()) {
+      const APInt &val = cst.getValue();
+      if (val.isZero()) {
+        ++firstActive;
+        continue;
+      }
+      uint64_t uMax = static_cast<uint64_t>(maxShiftAmount);
+      // Guard host uint64_t shifts and APInt::getZExtValue(). Because
+      // maxShiftAmount <= width < 2^63, any non-zero chunk extending into bit
+      // positions >= 64 is guaranteed >= maxShiftAmount (out of bounds).
+      if (remainingWidth >= 64 ||
+          val.getActiveBits() + static_cast<uint64_t>(remainingWidth) > 64 ||
+          (val.getZExtValue() << remainingWidth) >= uMax)
+        return hw::ConstantOp::create(rewriter, loc, rewriter.getI1Type(), 0);
+    }
+    break;
+  }
+  if (firstActive == chunks.size())
+    return Value();
+
+  ArrayRef<Value> activeChunks =
+      ArrayRef<Value>(chunks).drop_front(firstActive);
+  int64_t scaledMax = maxShiftAmount;
+
+  // Peel trailing (LSB) constant-zero chunks using the exact integer identity:
+  // `(upper << k) <u M  <=>  upper <u divideCeil(M, 1 << k)`.
+  while (activeChunks.size() > 1) {
+    auto lsbCst = activeChunks.back().getDefiningOp<hw::ConstantOp>();
+    if (!lsbCst || !lsbCst.getValue().isZero())
+      break;
+    int64_t k = lsbCst.getType().getIntOrFloatBitWidth();
+    // Avoid shifting int64_t by >= 63; wider zero LSB chunks are left in
+    // activeChunks and handled by the arbitrary-width comb.icmp ult fallback.
+    if (k <= 0 || k >= 63)
+      break;
+    scaledMax = llvm::divideCeil(scaledMax, int64_t{1} << k);
+    activeChunks = activeChunks.drop_back();
+  }
+
+  int64_t activeWidth = 0;
+  for (Value c : activeChunks)
+    activeWidth += c.getType().getIntOrFloatBitWidth();
+
+  if (activeWidth < 62 && (int64_t{1} << activeWidth) <= scaledMax)
+    return Value();
+
+  Value activeShift =
+      activeChunks.size() == 1
+          ? activeChunks.front()
+          : rewriter.createOrFold<comb::ConcatOp>(loc, activeChunks);
+  Type activeType = rewriter.getIntegerType(activeWidth);
+  return rewriter.createOrFold<comb::ICmpOp>(
+      loc, ICmpPredicate::ult, activeShift,
+      hw::ConstantOp::create(rewriter, loc, activeType, scaledMax));
+}
+
+// Constructs an O(W log W) logarithmic barrel shifter for `maxShiftAmount > 2`.
+template <bool isLeftShift>
+static Value
+createBarrelShiftLogic(ConversionPatternRewriter &rewriter, Location loc,
+                       Value lhs, Value shiftAmount, int64_t maxShiftAmount,
+                       llvm::function_ref<Value(int64_t)> getPadding,
+                       llvm::function_ref<Value(int64_t)> getStepPadding) {
+  Value inBound =
+      emitShiftInBoundsCheck(rewriter, loc, shiftAmount, maxShiftAmount);
+  if (inBound) {
+    if (auto cst = inBound.getDefiningOp<hw::ConstantOp>()) {
+      if (cst.getValue().isZero())
+        return getPadding(maxShiftAmount);
+      inBound = Value();
+    }
+  }
+
+  int64_t width = lhs.getType().getIntOrFloatBitWidth();
+  int64_t shiftWidth = shiftAmount.getType().getIntOrFloatBitWidth();
+  Value cur = lhs;
+
+  // Build log2(maxShiftAmount) barrel-shifter stages: stage `s` conditionally
+  // shifts `cur` by 2^s when bit `s` of `shiftAmount` is 1, skipping stages
+  // whose selector bit folds to 0 and eliminating the mux when it folds to 1.
+  // Any shift amount >= maxShiftAmount is masked by `inBound` below.
+  for (int64_t stage = 0; stage < shiftWidth; ++stage) {
+    if (stage >= 62 || (int64_t{1} << stage) >= maxShiftAmount)
+      break;
+    int64_t step = int64_t{1} << stage;
+    Value bit =
+        extractSingleBitPeelingConcat(rewriter, loc, shiftAmount, stage);
+    auto cstBit = bit.getDefiningOp<hw::ConstantOp>();
+    if (cstBit && cstBit.getValue().isZero())
+      continue;
+    Value extract =
+        isLeftShift
+            ? rewriter.createOrFold<comb::ExtractOp>(loc, cur, 0, width - step)
+            : rewriter.createOrFold<comb::ExtractOp>(loc, cur, step,
+                                                     width - step);
+    Value padding = getStepPadding(step);
+    Value shifted =
+        isLeftShift
+            ? rewriter.createOrFold<comb::ConcatOp>(loc, extract, padding)
+            : rewriter.createOrFold<comb::ConcatOp>(loc, padding, extract);
+    if (cstBit && cstBit.getValue().isOne())
+      cur = shifted;
+    else
+      cur = rewriter.createOrFold<comb::MuxOp>(loc, bit, shifted, cur);
+  }
+
+  if (!inBound)
+    return cur;
+  return rewriter.createOrFold<comb::MuxOp>(loc, inBound, cur,
+                                            getPadding(maxShiftAmount));
+}
+
+// Lowers a shift operation by folding constant shift amounts directly to a
+// single bit slice and padding, using a mux tree for narrow shift ranges
+// (`maxShiftAmount <= 2`), and constructing a logarithmic barrel shifter for
+// wider shift ranges. `getPadding(index)` produces the total padding for a
+// single-step shift by `index` (and the full out-of-bounds value at
+// `maxShiftAmount`), whereas `getStepPadding(step)` produces the exact
+// `step`-bit padding inserted at one barrel-shifter stage (which differs from
+// `getPadding` for arithmetic right shift).
+// `maxShiftAmount` is the architectural shift-amount limit (`width` or
+// `width - 1`) used both to bound stages and to size
+// `getPadding(maxShiftAmount)` for out-of-bounds shifts; constant-0 bits in
+// `shiftAmount` (e.g. `{7'd0, b[0]}`) are still folded per stage and in
+// `emitShiftInBoundsCheck`.
+template <bool isLeftShift>
+static Value lowerShift(ConversionPatternRewriter &rewriter, Location loc,
+                        Value lhs, Value shiftAmount, int64_t maxShiftAmount,
+                        llvm::function_ref<Value(int64_t)> getPadding,
+                        llvm::function_ref<Value(int64_t)> getExtract,
+                        llvm::function_ref<Value(int64_t)> getStepPadding) {
+  int64_t width = lhs.getType().getIntOrFloatBitWidth();
+  if (width == 0)
+    return lhs;
+  if (auto constRhs = shiftAmount.getDefiningOp<hw::ConstantOp>()) {
+    const APInt &amt = constRhs.getValueAttr().getValue();
+    if (amt.isZero())
+      return lhs;
+    if (amt.uge(maxShiftAmount))
+      return getPadding(maxShiftAmount);
+    int64_t shiftAmt = amt.getZExtValue();
+    Value extracted = getExtract(shiftAmt);
+    Value padding = getPadding(shiftAmt);
+    return isLeftShift
+               ? rewriter.createOrFold<comb::ConcatOp>(loc, extracted, padding)
+               : rewriter.createOrFold<comb::ConcatOp>(loc, padding, extracted);
+  }
+  if (maxShiftAmount <= 2)
+    return createShiftLogic<isLeftShift>(
+        rewriter, loc, shiftAmount, maxShiftAmount, getPadding, getExtract);
+  return createBarrelShiftLogic<isLeftShift>(rewriter, loc, lhs, shiftAmount,
+                                             maxShiftAmount, getPadding,
+                                             getStepPadding);
 }
 
 // Return a majority function implemented with Comb operations. `carry` has
@@ -1621,24 +1854,23 @@ struct CombShlOpConversion : OpConversionPattern<comb::ShlOp> {
                   ConversionPatternRewriter &rewriter) const override {
     auto width = op.getType().getIntOrFloatBitWidth();
     auto lhs = adaptor.getLhs();
-    auto result = createShiftLogic</*isLeftShift=*/true>(
-        rewriter, op.getLoc(), adaptor.getRhs(), width,
-        /*getPadding=*/
-        [&](int64_t index) {
-          // Don't create zero width value.
-          if (index == 0)
-            return Value();
-          // Padding is 0 for left shift.
-          return rewriter.createOrFold<hw::ConstantOp>(
-              op.getLoc(), rewriter.getIntegerType(index), 0);
-        },
-        /*getExtract=*/
-        [&](int64_t index) {
-          assert(index < width && "index out of bounds");
-          // Exract the bits from LSB.
-          return rewriter.createOrFold<comb::ExtractOp>(op.getLoc(), lhs, 0,
-                                                        width - index);
-        });
+    auto getPadding = [&](int64_t index) {
+      // Don't create zero width value.
+      if (index == 0)
+        return Value();
+      // Padding is 0 for left shift.
+      return rewriter.createOrFold<hw::ConstantOp>(
+          op.getLoc(), rewriter.getIntegerType(index), 0);
+    };
+    auto getExtract = [&](int64_t index) {
+      assert(index < width && "index out of bounds");
+      // Extract the bits from LSB.
+      return rewriter.createOrFold<comb::ExtractOp>(op.getLoc(), lhs, 0,
+                                                    width - index);
+    };
+    Value result = lowerShift</*isLeftShift=*/true>(
+        rewriter, op.getLoc(), lhs, adaptor.getRhs(), width, getPadding,
+        getExtract, getPadding);
 
     replaceOpAndCopyNamehint(rewriter, op, result);
     return success();
@@ -1653,24 +1885,23 @@ struct CombShrUOpConversion : OpConversionPattern<comb::ShrUOp> {
                   ConversionPatternRewriter &rewriter) const override {
     auto width = op.getType().getIntOrFloatBitWidth();
     auto lhs = adaptor.getLhs();
-    auto result = createShiftLogic</*isLeftShift=*/false>(
-        rewriter, op.getLoc(), adaptor.getRhs(), width,
-        /*getPadding=*/
-        [&](int64_t index) {
-          // Don't create zero width value.
-          if (index == 0)
-            return Value();
-          // Padding is 0 for right shift.
-          return rewriter.createOrFold<hw::ConstantOp>(
-              op.getLoc(), rewriter.getIntegerType(index), 0);
-        },
-        /*getExtract=*/
-        [&](int64_t index) {
-          assert(index < width && "index out of bounds");
-          // Exract the bits from MSB.
-          return rewriter.createOrFold<comb::ExtractOp>(op.getLoc(), lhs, index,
-                                                        width - index);
-        });
+    auto getPadding = [&](int64_t index) {
+      // Don't create zero width value.
+      if (index == 0)
+        return Value();
+      // Padding is 0 for right shift.
+      return rewriter.createOrFold<hw::ConstantOp>(
+          op.getLoc(), rewriter.getIntegerType(index), 0);
+    };
+    auto getExtract = [&](int64_t index) {
+      assert(index < width && "index out of bounds");
+      // Extract the bits from MSB.
+      return rewriter.createOrFold<comb::ExtractOp>(op.getLoc(), lhs, index,
+                                                    width - index);
+    };
+    Value result = lowerShift</*isLeftShift=*/false>(
+        rewriter, op.getLoc(), lhs, adaptor.getRhs(), width, getPadding,
+        getExtract, getPadding);
 
     replaceOpAndCopyNamehint(rewriter, op, result);
     return success();
@@ -1688,24 +1919,30 @@ struct CombShrSOpConversion : OpConversionPattern<comb::ShrSOp> {
       return rewriter.notifyMatchFailure(op.getLoc(),
                                          "i0 signed shift is unsupported");
     auto lhs = adaptor.getLhs();
+    if (width == 1) {
+      replaceOpAndCopyNamehint(rewriter, op, lhs);
+      return success();
+    }
     // Get the sign bit.
     auto sign =
         rewriter.createOrFold<comb::ExtractOp>(op.getLoc(), lhs, width - 1, 1);
 
     // NOTE: The max shift amount is width - 1 because the sign bit is
     // already shifted out.
-    auto result = createShiftLogic</*isLeftShift=*/false>(
-        rewriter, op.getLoc(), adaptor.getRhs(), width - 1,
-        /*getPadding=*/
-        [&](int64_t index) {
-          return rewriter.createOrFold<comb::ReplicateOp>(op.getLoc(), sign,
-                                                          index + 1);
-        },
-        /*getExtract=*/
-        [&](int64_t index) {
-          return rewriter.createOrFold<comb::ExtractOp>(op.getLoc(), lhs, index,
-                                                        width - index - 1);
-        });
+    auto getPadding = [&](int64_t index) {
+      return rewriter.createOrFold<comb::ReplicateOp>(op.getLoc(), sign,
+                                                      index + 1);
+    };
+    auto getExtract = [&](int64_t index) {
+      return rewriter.createOrFold<comb::ExtractOp>(op.getLoc(), lhs, index,
+                                                    width - index - 1);
+    };
+    auto getStepPadding = [&](int64_t step) {
+      return rewriter.createOrFold<comb::ReplicateOp>(op.getLoc(), sign, step);
+    };
+    Value result = lowerShift</*isLeftShift=*/false>(
+        rewriter, op.getLoc(), lhs, adaptor.getRhs(), width - 1, getPadding,
+        getExtract, getStepPadding);
 
     replaceOpAndCopyNamehint(rewriter, op, result);
     return success();

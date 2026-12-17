@@ -125,7 +125,7 @@ firrtl.circuit "AltBasePathStrandedInstance" {
   }
   firrtl.module @A() {
     // expected-note @below {{path targets this operation in module "AltBasePathStrandedInstance"}}
-    // expected-note @below {{the path op targets this operation in module "AltBasePathStrandedInstance"}}
+    // expected-note @below @times(2) {{the path op targets this operation in module "AltBasePathStrandedInstance"}}
     %R = firrtl.wire {
       annotations = [
         {class = "circt.tracker", id = distinct[0]<>},

@@ -107,7 +107,7 @@ firrtl.circuit "Foo" attributes {
 
 // Invalid subindex or subfield targets are checked.
 //
-// expected-error @+1 {{Unable to resolve target of annotation}}
+// expected-error @+1 @times(3) {{Unable to resolve target of annotation}}
 firrtl.circuit "Foo"  attributes {
   rawAnnotations = [
     {
@@ -209,7 +209,7 @@ firrtl.circuit "LocalOnlyAnnotation" attributes {
 
 // -----
 
-// expected-error @+1 {{Unable to apply annotation}}
+// expected-error @+1 @times(2) {{Unable to apply annotation}}
 firrtl.circuit "DontTouchOnNonReferenceTarget" attributes {
   rawAnnotations = [
     {

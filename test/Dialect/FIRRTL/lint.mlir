@@ -25,7 +25,7 @@ firrtl.circuit "lint_tests" {
 firrtl.circuit "assert_const" {
   firrtl.module @assert_const(in %clock: !firrtl.clock) {
     %true = firrtl.constant 1 : !firrtl.uint<1>
-    // expected-note @below {{constant defined here}}
+    // expected-note @below @times(2) {{constant defined here}}
     %false = firrtl.constant 0 : !firrtl.uint<1>
     // expected-error @below {{'firrtl.assert' op is guaranteed to fail simulation, as the predicate is constant false}}
     firrtl.assert %clock, %false, %true, "valid" : !firrtl.clock, !firrtl.uint<1>, !firrtl.uint<1>  {eventControl = 0 : i32, isConcurrent = false}

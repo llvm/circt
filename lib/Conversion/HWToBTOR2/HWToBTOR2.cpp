@@ -831,7 +831,8 @@ public:
   void visitComb(comb::MulOp op) { visitVariadicOp(op, "mul"); }
   void visitComb(comb::DivSOp op) { visitBinOp(op, "sdiv"); }
   void visitComb(comb::DivUOp op) { visitBinOp(op, "udiv"); }
-  void visitComb(comb::ModSOp op) { visitBinOp(op, "smod"); }
+  void visitComb(comb::ModSOp op) { visitBinOp(op, "srem"); }
+  void visitComb(comb::ModUOp op) { visitBinOp(op, "urem"); }
   void visitComb(comb::ShlOp op) { visitBinOp(op, "sll"); }
   void visitComb(comb::ShrUOp op) { visitBinOp(op, "srl"); }
   void visitComb(comb::ShrSOp op) { visitBinOp(op, "sra"); }
@@ -1111,7 +1112,9 @@ public:
   // Compregs behave in a similar way as firregs for btor2 emission
   void visit(seq::CompRegOp reg) {
     // Start by retrieving the register's name and width
-    StringRef regName = reg.getName().value();
+    // For unnamed compregs, fall back to a generic name that will be uniqued
+    // by the `SymbolNamespace`.
+    StringRef regName = reg.getName().value_or("compreg");
     auto type = reg.getType();
     if (!isa<mlir::IntegerType>(type)) {
       reg.emitError("Only integer typed seq.compregs are supported in BTOR2.");

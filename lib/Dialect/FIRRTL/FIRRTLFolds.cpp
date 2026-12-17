@@ -2410,6 +2410,11 @@ LogicalResult MatchingConnectOp::canonicalize(MatchingConnectOp op,
                                               PatternRewriter &rewriter) {
   // TODO: Canonicalize towards explicit extensions and flips here.
 
+  // Matching connects allow different type aliases, but replacing uses
+  // requires identical types.
+  if (op.getDest().getType() != op.getSrc().getType())
+    return failure();
+
   // If there is a simple value connected to a foldable decl like a wire or reg,
   // see if we can eliminate the decl.
   if (succeeded(canonicalizeSingleSetConnect(op, rewriter)))
@@ -3484,8 +3489,9 @@ struct FoldRegMems : public mlir::OpRewritePattern<MemOp> {
     SmallPtrSet<Operation *, 8> connects;
     SmallVector<SubfieldOp> portAccesses;
     for (auto [i, port] : llvm::enumerate(mem.getResults())) {
+      // The register cannot carry a port annotation, so keep the memory.
       if (!mem.getPortAnnotation(i).empty())
-        continue;
+        return failure();
 
       auto collect = [&, port = port](ArrayRef<StringRef> fields) {
         auto portTy = type_cast<BundleType>(port.getType());

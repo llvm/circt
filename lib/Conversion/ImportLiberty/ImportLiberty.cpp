@@ -165,7 +165,7 @@ private:
 ///   OrExpr    -> XorExpr { ('+'|'|') XorExpr }
 ///   XorExpr   -> AndExpr { '^' AndExpr }
 ///   AndExpr   -> UnaryExpr { ('*'|'&') UnaryExpr }
-///   UnaryExpr -> '!' UnaryExpr | '(' OrExpr ')' ['\''] | ID ['\']
+///   UnaryExpr -> '!' UnaryExpr | '(' OrExpr ')' ['\''] | ID ['\'] | 0 | 1
 class ExpressionParser {
 public:
   ExpressionParser(LibertyLexer &lexer, OpBuilder &builder, StringRef expr,
@@ -200,12 +200,14 @@ private:
   SmallVector<Token> tokens;
   size_t pos = 0;
   Value trueVal = nullptr;
+  Value falseVal = nullptr;
 
   SMLoc getLoc(const char *ptr);
   void tokenize(StringRef expr);
   Token peek() const;
   Token consume();
   Value createNot(Value val, SMLoc loc);
+  Value createConstant(bool value, SMLoc loc);
 
   ParseResult parseOrExpr(Value &result);
   ParseResult parseXorExpr(Value &result);
@@ -296,11 +298,8 @@ ExpressionParser::Token ExpressionParser::peek() const { return tokens[pos]; }
 ExpressionParser::Token ExpressionParser::consume() { return tokens[pos++]; }
 
 Value ExpressionParser::createNot(Value val, SMLoc loc) {
-  if (!trueVal)
-    trueVal = hw::ConstantOp::create(builder, lexer.translateLocation(loc),
-                                     builder.getI1Type(), 1);
   return comb::XorOp::create(builder, lexer.translateLocation(loc), val,
-                             trueVal);
+                             createConstant(true, loc));
 }
 
 /// Parse OR expressions with lowest precedence.
@@ -363,9 +362,7 @@ ParseResult ExpressionParser::parseAndExpr(Value &result) {
 }
 
 /// Parse unary expressions and primary expressions.
-/// UnaryExpr -> '!' UnaryExpr | '(' OrExpr ')' ['\''] | ID ['\']
-/// Handles prefix NOT (!), parenthesized expressions, and identifiers.
-/// Postfix NOT (') is only allowed after expressions and identifiers.
+/// UnaryExpr -> '!' UnaryExpr | '(' OrExpr ')' ['\''] | ID ['\'] | 0 | 1
 ParseResult ExpressionParser::parseUnaryExpr(Value &result) {
   // Prefix NOT (!)
   if (peek().kind == TokenKind::PREFIX_NOT) {
@@ -399,6 +396,13 @@ ParseResult ExpressionParser::parseUnaryExpr(Value &result) {
   if (peek().kind == TokenKind::ID) {
     auto tok = consume();
     StringRef name = tok.spelling;
+    if (name == "0" || name == "1") {
+      Value val = createConstant(name == "1", tok.loc);
+      if (peek().kind == TokenKind::POSTFIX_NOT)
+        val = createNot(val, consume().loc);
+      result = val;
+      return success();
+    }
     auto it = values.find(name);
     if (it == values.end())
       return emitError(tok.loc, "variable not found");
@@ -1257,12 +1261,21 @@ ParseResult LibertyParser::parseExpression(Value &result, StringRef expr,
 
 } // namespace
 
+
 bool LibertyLexer::isNumberStart() const {
   StringRef rest(curPtr, curBuffer.end() - curPtr);
   if (startsWithNumber(rest))
     return true;
   return (rest.starts_with("+") || rest.starts_with("-")) &&
          startsWithNumber(rest.drop_front());
+}
+
+Value ExpressionParser::createConstant(bool value, SMLoc loc) {
+  Value &cached = value ? trueVal : falseVal;
+  if (!cached)
+    cached = hw::ConstantOp::create(builder, lexer.translateLocation(loc),
+                                    builder.getI1Type(), value ? 1 : 0);
+  return cached;
 }
 
 namespace circt::liberty {

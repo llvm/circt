@@ -2604,3 +2604,50 @@ hw.module @muxOfTwoArrayInjectsSameDynIdx(in %c: i1, in %arr: !hw.array<4xi8>, i
   %res = comb.mux %c, %inj1, %inj2 : !hw.array<4xi8>
   hw.output %res : !hw.array<4xi8>
 }
+
+// Verify that sinking the mux unblocks downstream struct_extract forwarding
+// on other fields even when the original struct_inject has multiple uses.
+// CHECK-LABEL: hw.module @muxOfStructInjectMultiUseForwardExtract(
+// CHECK-NEXT: %[[INJ:.+]] = hw.struct_inject %s["a"], %v : !hw.struct<a: i8, b: i4>
+// CHECK-NEXT: %[[B:.+]] = hw.struct_extract %s["b"] : !hw.struct<a: i8, b: i4>
+// CHECK-NEXT: hw.output %[[INJ]], %[[B]] : !hw.struct<a: i8, b: i4>, i4
+// CHECK-NOT: comb.mux
+hw.module @muxOfStructInjectMultiUseForwardExtract(in %c: i1, in %s: !hw.struct<a: i8, b: i4>, in %v: i8, out o_inj: !hw.struct<a: i8, b: i4>, out o_b: i4) {
+  %inj = hw.struct_inject %s["a"], %v : !hw.struct<a: i8, b: i4>
+  %res = comb.mux %c, %inj, %s : !hw.struct<a: i8, b: i4>
+  %b = hw.struct_extract %res["b"] : !hw.struct<a: i8, b: i4>
+  hw.output %inj, %b : !hw.struct<a: i8, b: i4>, i4
+}
+
+// CHECK-LABEL: hw.module @muxOfStructInjectTrueBranch(
+// CHECK-NEXT: %[[OLD:.+]] = hw.struct_extract %s["a"] : !hw.struct<a: i8, b: i4>
+// CHECK-NEXT: %[[FIELD:.+]] = comb.mux %c, %v, %[[OLD]] : i8
+// CHECK-NEXT: %[[INJ:.+]] = hw.struct_inject %s["a"], %[[FIELD]] {sv.namehint = "picked"} : !hw.struct<a: i8, b: i4>
+// CHECK-NEXT: hw.output %[[INJ]] : !hw.struct<a: i8, b: i4>
+hw.module @muxOfStructInjectTrueBranch(in %c: i1, in %s: !hw.struct<a: i8, b: i4>, in %v: i8, out o: !hw.struct<a: i8, b: i4>) {
+  %inj = hw.struct_inject %s["a"], %v : !hw.struct<a: i8, b: i4>
+  %res = comb.mux %c, %inj, %s {sv.namehint = "picked"} : !hw.struct<a: i8, b: i4>
+  hw.output %res : !hw.struct<a: i8, b: i4>
+}
+
+// CHECK-LABEL: hw.module @muxOfStructInjectFalseBranch(
+// CHECK-NEXT: %[[OLD:.+]] = hw.struct_extract %s["b"] : !hw.struct<a: i8, b: i4>
+// CHECK-NEXT: %[[FIELD:.+]] = comb.mux %c, %[[OLD]], %v : i4
+// CHECK-NEXT: %[[INJ:.+]] = hw.struct_inject %s["b"], %[[FIELD]] : !hw.struct<a: i8, b: i4>
+// CHECK-NEXT: hw.output %[[INJ]] : !hw.struct<a: i8, b: i4>
+hw.module @muxOfStructInjectFalseBranch(in %c: i1, in %s: !hw.struct<a: i8, b: i4>, in %v: i4, out o: !hw.struct<a: i8, b: i4>) {
+  %inj = hw.struct_inject %s["b"], %v : !hw.struct<a: i8, b: i4>
+  %res = comb.mux %c, %s, %inj : !hw.struct<a: i8, b: i4>
+  hw.output %res : !hw.struct<a: i8, b: i4>
+}
+
+// CHECK-LABEL: hw.module @muxOfTwoStructInjectsSameField(
+// CHECK-NEXT: %[[FIELD:.+]] = comb.mux %c, %v1, %v2 : i8
+// CHECK-NEXT: %[[INJ:.+]] = hw.struct_inject %s["a"], %[[FIELD]] : !hw.struct<a: i8, b: i4>
+// CHECK-NEXT: hw.output %[[INJ]] : !hw.struct<a: i8, b: i4>
+hw.module @muxOfTwoStructInjectsSameField(in %c: i1, in %s: !hw.struct<a: i8, b: i4>, in %v1: i8, in %v2: i8, out o: !hw.struct<a: i8, b: i4>) {
+  %inj1 = hw.struct_inject %s["a"], %v1 : !hw.struct<a: i8, b: i4>
+  %inj2 = hw.struct_inject %s["a"], %v2 : !hw.struct<a: i8, b: i4>
+  %res = comb.mux %c, %inj1, %inj2 : !hw.struct<a: i8, b: i4>
+  hw.output %res : !hw.struct<a: i8, b: i4>
+}
