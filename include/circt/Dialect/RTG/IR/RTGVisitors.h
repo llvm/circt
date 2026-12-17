@@ -54,6 +54,8 @@ public:
             ArrayAppendOp,
             // Tuples
             TupleCreateOp, TupleExtractOp,
+            // Environments
+            EnvBoxOp, EnvUnboxOp,
             // Structs
             StructCreateOp, StructExtractOp,
             // Variants
@@ -139,6 +141,8 @@ public:
   HANDLE(ArrayAppendOp, Unhandled);
   HANDLE(TupleCreateOp, Unhandled);
   HANDLE(TupleExtractOp, Unhandled);
+  HANDLE(EnvBoxOp, Unhandled);
+  HANDLE(EnvUnboxOp, Unhandled);
   HANDLE(StructCreateOp, Unhandled);
   HANDLE(StructExtractOp, Unhandled);
   HANDLE(VariantCreateOp, Unhandled);
