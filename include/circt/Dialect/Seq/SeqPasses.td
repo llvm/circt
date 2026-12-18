@@ -166,7 +166,9 @@ def UnrollMemoryLatencies : Pass<"seq-unroll-mem-latency", "hw::HWModuleOp"> {
     This means that if at cycle 10 a read port with latency 2 has address 0 
     and is enabled, then the read data port will yield the data from address 0 
     at cycle 12. This is modeled by padding the read-address port with a 
-    shift-register of depth equal to the latency of that port.
+    shift-register of depth equal to the latency of that port. A `seq.hlmem`
+    read port with a read enable also gets a register which holds its data
+    between reads, since a read with a latency of 0 doesn't.
 
     For writes, the default latency is 1, therefore we can pad the write port's 
     data and address inputs with a shift-register of depth n-1.
