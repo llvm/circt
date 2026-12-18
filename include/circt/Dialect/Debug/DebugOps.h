@@ -32,6 +32,12 @@ parseOptionalScope(mlir::OpAsmParser &parser,
 /// Set an implicit scope and return whether the op has a scope operand.
 bool setImplicitScope(mlir::Operation *op, mlir::Value scope);
 
+/// Shared by the copies of a scope split across modules during extraction.
+inline constexpr llvm::StringLiteral scopeIdAttrName = "dbg.scopeId";
+
+/// Reunite copies of a scope brought into the same block by inlining.
+void mergeScopeCopies(mlir::Block &block);
+
 } // namespace circt::debug
 
 #endif // CIRCT_DIALECT_DEBUG_DEBUGOPS_H

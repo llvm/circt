@@ -21,6 +21,7 @@
 #include "mlir/Transforms/InliningUtils.h"
 #include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 
 #define DEBUG_TYPE "hw-flatten-modules"
 
@@ -69,6 +70,7 @@ struct PrefixingInliner : public InlinerInterface {
   hw::InnerRefAttr instanceRef;
   /// Scope of the inlined instance.
   Value debugScope;
+  bool hasScopeCopies = false;
 
   PrefixingInliner(MLIRContext *context, StringRef prefix,
                    InnerSymbolNamespace *ns, HWModuleOp parentModule,
@@ -119,8 +121,10 @@ struct PrefixingInliner : public InlinerInterface {
 
   /// Reparent implicit scopes. Return true to keep the operation's name.
   bool updateDebugScope(Operation *op) {
-    if (debug::setImplicitScope(op, debugScope))
+    if (debug::setImplicitScope(op, debugScope)) {
+      hasScopeCopies |= op->hasAttr(debug::scopeIdAttrName);
       return true;
+    }
     if (auto inst = dyn_cast<InstanceOp>(op);
         debugScope && inst && !inst.getScope()) {
       OpBuilder builder(inst);
@@ -274,6 +278,7 @@ void FlattenModulesPass::runOnOperation() {
   }
 
   DenseSet<Operation *> handled;
+  llvm::SmallPtrSet<Operation *, 4> modulesWithScopeCopies;
 
   InlinerConfig config;
 
@@ -309,13 +314,16 @@ void FlattenModulesPass::runOnOperation() {
       if (!handled.insert(node->getModule().getOperation()).second)
         continue;
 
+      auto module =
+          dyn_cast_or_null<HWModuleOp>(node->getModule().getOperation());
+      if (module && modulesWithScopeCopies.contains(module))
+        debug::mergeScopeCopies(*module.getBodyBlock());
+
       unsigned numUsesLeft = node->getNumUses();
       if (numUsesLeft == 0)
         continue;
 
       // Only inline private `HWModuleOp`s (no extern or generated modules).
-      auto module =
-          dyn_cast_or_null<HWModuleOp>(node->getModule().getOperation());
       if (!module || (!module.isPrivate() && !this->inlinePublic))
         continue;
 
@@ -413,6 +421,8 @@ void FlattenModulesPass::runOnOperation() {
         inst.erase();
         if (createdScope && createdScope->use_empty())
           createdScope.erase();
+        if (inliner.hasScopeCopies)
+          modulesWithScopeCopies.insert(parentModule);
         if (isLastModuleUse)
           module->erase();
       }

@@ -175,8 +175,20 @@ hw.module @Foo(in %a: i42) {
 }
 ```
 
-Despite the fact that the instance op no longer exists, the explicit `dbg.scope`
-op models the additional levle of hierarchy that used to exist in the input.
+The explicit `dbg.scope` preserves the instance's place in the source hierarchy
+after inlining.
+
+### Moving instances between modules
+
+A `firrtl.instance` or `hw.instance` can use the result of `dbg.scope` or
+`dbg.instance` as its source scope. A generated wrapper can use
+`dbg.current_scope` to keep its contents in the enclosing scope.
+
+When extraction splits a scope across modules, it gives the surviving copies
+of the same `dbg.scope` or `dbg.instance` a shared `dbg.scopeId` attribute
+of type `DistinctAttr`. Inlining merges copies in the same block only if
+they share both the ID and the parent scope. This keeps two instantiations
+of the same module separate, even when their children have identical names.
 
 
 ## Types

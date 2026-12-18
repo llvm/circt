@@ -182,6 +182,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/TrailingObjects.h"
@@ -1579,6 +1580,7 @@ private:
   /// The debug scopes created for inlined instances.
   /// Scopes that are unused after inlining will be deleted again.
   SmallVector<debug::ScopeOp> debugScopes;
+  llvm::SmallPtrSet<Block *, 4> blocksWithScopeCopies;
 
   /// Whether to create debug scopes for inlined instances.
   bool emitDebugInfo;
@@ -1612,8 +1614,11 @@ LogicalResult Inliner::run() {
 /// Prefix the op's name and unique its inner symbols in the module namespace.
 /// Renames land in `relocatedInnerSyms` for the level's inner-ref fixup.
 bool Inliner::rename(StringRef prefix, Operation *op, InliningLevel &il) {
-  if (debug::setImplicitScope(op, il.debugScope))
+  if (debug::setImplicitScope(op, il.debugScope)) {
+    if (op->hasAttr(debug::scopeIdAttrName))
+      blocksWithScopeCopies.insert(op->getBlock());
     return false;
+  }
 
   // Prefix the "name" attribute, when present.
   if (auto nameAttr = op->getAttrOfType<StringAttr>("name"))
@@ -2136,6 +2141,8 @@ LogicalResult Inliner::inlineModules() {
     if (scopeOp.use_empty())
       scopeOp.erase();
   debugScopes.clear();
+  for (auto *block : blocksWithScopeCopies)
+    debug::mergeScopeCopies(*block);
 
   return success();
 }

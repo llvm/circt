@@ -55,6 +55,28 @@ hw.module @Top() {
 
 // -----
 
+// HW allows the parent scope to appear after its child.
+hw.module private @Child(in %x: i1) {
+  %c = dbg.scope "c", "C" scope %p {dbg.scopeId = distinct[1]<>}
+  %p = dbg.scope "p", "P" {dbg.scopeId = distinct[0]<>}
+  dbg.variable "x", %x scope %c : i1
+}
+hw.module @Top(in %x: i1) {
+  %p = dbg.scope "p", "P" {dbg.scopeId = distinct[0]<>}
+  %c = dbg.scope "c", "C" scope %p {dbg.scopeId = distinct[1]<>}
+  dbg.variable "y", %x scope %c : i1
+  %s = dbg.current_scope
+  hw.instance "i" @Child(x: %x : i1) -> () scope %s
+}
+// CHECK-LABEL: hw.module @Top
+// CHECK: [[P:%.+]] = dbg.scope "p", "P"
+// CHECK: [[C:%.+]] = dbg.scope "c", "C" scope [[P]]
+// CHECK: dbg.variable "y", %x scope [[C]]
+// CHECK-NOT: dbg.scope
+// CHECK: dbg.variable "x", %x scope [[C]]
+
+// -----
+
 // The public module stays in the design, but its private child is inlined.
 hw.module @Leaf() {}
 hw.module private @Child() {

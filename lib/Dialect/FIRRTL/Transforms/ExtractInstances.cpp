@@ -22,6 +22,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "circt/Analysis/FIRRTLInstanceInfo.h"
+#include "circt/Dialect/Debug/DebugOps.h"
 #include "circt/Dialect/Emit/EmitOps.h"
 #include "circt/Dialect/FIRRTL/AnnotationDetails.h"
 #include "circt/Dialect/FIRRTL/FIRRTLAnnotationHelper.h"
@@ -76,11 +77,17 @@ struct ExtractionInfo {
 
 struct ExtractInstancesPass
     : public circt::firrtl::impl::ExtractInstancesBase<ExtractInstancesPass> {
+  using Base::Base;
+
   void runOnOperation() override;
   void collectAnnos();
   void collectAnno(InstanceOp inst, Annotation anno);
   void extractInstances();
   void groupInstances();
+  Value relocateScope(OpBuilder &builder, Value scope, Value parent,
+                      DenseMap<Value, Value> &mapping);
+  void finishScopeRelocation();
+  DenseMap<Operation *, Operation *> scopeOrigins;
   void createTraceFiles(ClassOp &sifiveMetadata);
   void createSchema();
 
@@ -174,6 +181,85 @@ struct ExtractInstancesPass
 };
 } // end anonymous namespace
 
+/// Rebuild a module-local scope chain at the new instantiation site.
+Value ExtractInstancesPass::relocateScope(OpBuilder &builder, Value scope,
+                                          Value parent,
+                                          DenseMap<Value, Value> &mapping) {
+  bool lifting = bool(parent);
+  SmallVector<Operation *> chain;
+  while (scope) {
+    if (auto mapped = mapping.lookup(scope)) {
+      parent = mapped;
+      break;
+    }
+    auto *op = scope.getDefiningOp();
+    if (isa_and_nonnull<debug::CurrentScopeOp>(op)) {
+      if (!parent)
+        parent = builder.clone(*op)->getResult(0);
+      mapping[scope] = parent;
+      break;
+    }
+    if (auto inst = dyn_cast_or_null<debug::InstanceOp>(op))
+      scope = inst.getScope();
+    else if (auto block = dyn_cast_or_null<debug::ScopeOp>(op))
+      scope = block.getScope();
+    else
+      return parent;
+    chain.push_back(op);
+  }
+  // Insert lifted scopes before all instances that may reuse them.
+  if (lifting)
+    builder.setInsertionPointAfterValue(parent);
+  for (auto *op : llvm::reverse(chain)) {
+    auto *copy = builder.clone(*op);
+    auto *origin = scopeOrigins.try_emplace(op, op).first->second;
+    scopeOrigins[copy] = origin;
+    if (parent) {
+      if (auto inst = dyn_cast<debug::InstanceOp>(copy))
+        inst.getScopeMutable().assign(parent);
+      else
+        cast<debug::ScopeOp>(copy).getScopeMutable().assign(parent);
+    }
+    parent = copy->getResult(0);
+    mapping[op->getResult(0)] = parent;
+  }
+  return parent;
+}
+
+/// Drop abandoned paths and identify the scopes that now span modules.
+/// Inlining can reunite those copies even when unrelated scopes have the
+/// same name and location.
+void ExtractInstancesPass::finishScopeRelocation() {
+  SmallVector<Operation *> dead;
+  for (auto [op, origin] : scopeOrigins)
+    if (op->use_empty())
+      dead.push_back(op);
+  while (!dead.empty()) {
+    auto *op = dead.pop_back_val();
+    auto *parent =
+        op->getNumOperands() ? op->getOperand(0).getDefiningOp() : nullptr;
+    scopeOrigins.erase(op);
+    op->erase();
+    if (parent && scopeOrigins.count(parent) && parent->use_empty())
+      dead.push_back(parent);
+  }
+
+  DenseMap<Operation *, Operation *> firstCopy;
+  for (auto [op, origin] : scopeOrigins) {
+    auto [it, inserted] = firstCopy.try_emplace(origin, op);
+    if (inserted)
+      continue;
+    auto *first = it->second;
+    auto id = first->getAttr(debug::scopeIdAttrName);
+    if (!id) {
+      id = DistinctAttr::create(UnitAttr::get(&getContext()));
+      first->setAttr(debug::scopeIdAttrName, id);
+    }
+    op->setAttr(debug::scopeIdAttrName, id);
+  }
+  scopeOrigins.clear();
+}
+
 /// Emit the annotated source code for black boxes in a circuit.
 void ExtractInstancesPass::runOnOperation() {
   circuitOp = getOperation();
@@ -213,6 +299,7 @@ void ExtractInstancesPass::runOnOperation() {
 
   // Group instances into submodules, if requested.
   groupInstances();
+  finishScopeRelocation();
   if (anyFailures)
     return signalPassFailure();
 
@@ -534,6 +621,20 @@ void ExtractInstancesPass::extractInstances() {
   // pollution of the namespace across the circuit.
   DenseMap<std::pair<Operation *, StringRef>, unsigned> prefixUniqueIDs;
 
+  // Check ancestry before lifting changes the graph. The first step of a
+  // multi-level lift may have no local scope even though an ancestor does.
+  DenseSet<InstanceGraphNode *> scopedModules;
+  if (!emitDebugInfo && !extractionWorklist.empty())
+    instanceGraph->walkInversePostOrder([&](InstanceGraphNode &node) {
+      bool inherited = scopedModules.contains(&node);
+      for (auto *edge : node) {
+        auto inst = edge->getInstance<InstanceOp>();
+        if (inherited || (inst && inst.getScope()))
+          scopedModules.insert(edge->getTarget());
+      }
+    });
+
+  DenseMap<Value, DenseMap<Value, Value>> scopeMappings;
   SmallPtrSet<Operation *, 4> nlasToRemove;
 
   auto &nlaTable = getAnalysis<NLATable>();
@@ -687,7 +788,9 @@ void ExtractInstancesPass::extractInstances() {
       if (newParentInst.getInnerSymAttr())
         innerRefToInstances[getInnerRefTo(newParentInst)] = newParentInst;
 
+      // Remap an explicit debug scope before inserting the moved instance.
       auto newInst = cast<InstanceOp>(inst->clone());
+      newInst.getScopeMutable().clear();
 
       // Ensure that the `inner_sym` of the instance is unique within the parent
       // module we're extracting it to.
@@ -701,6 +804,25 @@ void ExtractInstancesPass::extractInstances() {
 
       // Add the moved instance and hook it up to the added ports.
       ImplicitLocOpBuilder builder(inst.getLoc(), newParentInst);
+      Value parentScope = newParentInst.getScope();
+      if (emitDebugInfo || inst.getScope() || parentScope ||
+          scopedModules.contains(instRecord->getParent())) {
+        if (!parentScope) {
+          parentScope = debug::ScopeOp::create(
+              builder, newParentInst.getLoc(), newParentInst.getNameAttr(),
+              newParentInst.getModuleNameAttr().getAttr(), Value{});
+          newParentInst.getScopeMutable().assign(parentScope);
+        }
+        Value scope = inst.getScope();
+        if (scope)
+          scope = relocateScope(builder, scope, parentScope,
+                                scopeMappings[parentScope]);
+        else
+          scope = debug::ScopeOp::create(
+              builder, inst.getLoc(), inst.getNameAttr(),
+              inst.getModuleNameAttr().getAttr(), parentScope);
+        newInst.getScopeMutable().assign(scope);
+      }
       builder.setInsertionPointAfter(newParentInst);
       builder.insert(newInst);
       if (newParentInst.getInnerSymAttr())
@@ -1051,6 +1173,13 @@ void ExtractInstancesPass::groupInstances() {
         NameKindEnum::DroppableName, ArrayRef<Attribute>{},
         /*portAnnotations=*/ArrayRef<Attribute>{}, /*lowerToBind=*/false,
         /*doNotPrint=*/false, hw::InnerSymAttr::get(wrapperInstName));
+    if (emitDebugInfo || llvm::any_of(insts, [](InstanceOp inst) {
+          return bool(inst.getScope());
+        })) {
+      builder.setInsertionPoint(wrapperInst);
+      auto scope = debug::CurrentScopeOp::create(builder, wrapper.getLoc());
+      wrapperInst.getScopeMutable().assign(scope.getResult());
+    }
     unsigned portIdx = 0;
     for (auto inst : insts)
       for (auto result : inst.getResults())
@@ -1060,7 +1189,11 @@ void ExtractInstancesPass::groupInstances() {
     // wrapper ports.
     portIdx = 0;
     builder.setInsertionPointToStart(wrapper.getBodyBlock());
+    DenseMap<Value, Value> scopeMapping;
     for (auto inst : insts) {
+      if (Value scope = inst.getScope())
+        inst.getScopeMutable().assign(
+            relocateScope(builder, scope, {}, scopeMapping));
       inst->remove();
       builder.insert(inst);
       for (auto result : inst.getResults()) {

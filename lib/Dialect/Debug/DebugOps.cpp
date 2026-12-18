@@ -40,6 +40,43 @@ bool debug::setImplicitScope(Operation *op, Value scope) {
       .Default(false);
 }
 
+void debug::mergeScopeCopies(Block &block) {
+  // HW permits forward references. Merge parents first so a child's key
+  // always uses the surviving parent, regardless of textual order.
+  auto getParent = [](Operation *op) {
+    return op->getNumOperands() ? op->getOperand(0) : Value{};
+  };
+  DenseSet<Operation *> seen;
+  SmallVector<Operation *> ordered;
+  for (auto &op : block) {
+    size_t start = ordered.size();
+    auto *scope = &op;
+    while (scope && scope->getBlock() == &block &&
+           isa<ScopeOp, InstanceOp>(scope) &&
+           scope->getAttrOfType<DistinctAttr>(scopeIdAttrName) &&
+           seen.insert(scope).second) {
+      ordered.push_back(scope);
+      auto parent = getParent(scope);
+      scope = parent ? parent.getDefiningOp() : nullptr;
+    }
+    std::reverse(ordered.begin() + start, ordered.end());
+  }
+
+  DenseMap<std::pair<Attribute, Value>, Value> scopes;
+  for (auto *op : ordered) {
+    auto id = op->getAttr(scopeIdAttrName);
+    Value parent = getParent(op);
+    if (parent && parent.getDefiningOp<CurrentScopeOp>())
+      parent = {};
+    auto [it, inserted] =
+        scopes.try_emplace(std::make_pair(id, parent), op->getResult(0));
+    if (!inserted) {
+      op->getResult(0).replaceAllUsesWith(it->second);
+      op->erase();
+    }
+  }
+}
+
 //===----------------------------------------------------------------------===//
 // StructOp
 //===----------------------------------------------------------------------===//

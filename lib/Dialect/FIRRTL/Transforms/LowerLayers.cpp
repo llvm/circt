@@ -948,11 +948,8 @@ LogicalResult LowerLayersPass::runOnModuleBody(FModuleOp moduleOp,
       // to-be-created module and drive it with the value.  Move the instance
       // outside the layer block.  We will hook it up later once we replace the
       // layer block with an instance.
-      if (auto instOp = dyn_cast<InstanceOp>(op)) {
-        // Ignore instances which this pass did not create.
-        if (!createdInstances.contains(instOp))
-          return WalkResult::advance();
-
+      if (auto instOp = dyn_cast<InstanceOp>(op);
+          instOp && createdInstances.contains(instOp)) {
         LLVM_DEBUG({
           llvm::dbgs()
               << "      Found instance created from nested layer block:\n"
@@ -1139,6 +1136,13 @@ LogicalResult LowerLayersPass::runOnModuleBody(FModuleOp moduleOp,
 
     return WalkResult::advance();
   });
+  if (!result.wasInterrupted() && emitDebugInfo) {
+    for (auto *op : llvm::make_first_range(createdInstances)) {
+      OpBuilder builder(op);
+      auto scope = debug::CurrentScopeOp::create(builder, op->getLoc());
+      cast<InstanceOp>(op).getScopeMutable().assign(scope.getResult());
+    }
+  }
   return success(!result.wasInterrupted());
 }
 

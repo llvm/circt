@@ -269,6 +269,11 @@ def LowerMemory : Pass<"firrtl-lower-memory", "firrtl::CircuitOp"> {
     Statistic<"numLoweredMems", "num-lowered-mems",
       "Number of memories lowered">,
   ];
+  let dependentDialects = ["debug::DebugDialect"];
+  let options = [
+    Option<"emitDebugInfo", "emit-debug-info", "bool", "false",
+      "Preserve source debug scopes.">
+  ];
 }
 
 def Dedup : Pass<"firrtl-dedup", "firrtl::CircuitOp"> {
@@ -567,6 +572,11 @@ def InjectDUTHierarchy : Pass<"firrtl-inject-dut-hier", "firrtl::CircuitOp"> {
     DUT, e.g., SRAM extraction, to give the extracted modules a new home that is
     still inside the original DUT.
   }];
+  let dependentDialects = ["debug::DebugDialect"];
+  let options = [
+    Option<"emitDebugInfo", "emit-debug-info", "bool", "false",
+      "Preserve source debug scopes.">
+  ];
 }
 
 def ExtractInstances : Pass<"firrtl-extract-instances", "firrtl::CircuitOp"> {
@@ -582,9 +592,14 @@ def ExtractInstances : Pass<"firrtl-extract-instances", "firrtl::CircuitOp"> {
     - `ExtractClockGatesFileAnnotation`
   }];
   let dependentDialects = [
+    "debug::DebugDialect",
     "emit::EmitDialect",
     "circt::hw::HWDialect",
     "sv::SVDialect",
+  ];
+  let options = [
+    Option<"emitDebugInfo", "emit-debug-info", "bool", "false",
+      "Preserve source debug scopes.">
   ];
 }
 
@@ -772,7 +787,9 @@ def LowerLayers : Pass<"firrtl-lower-layers", "firrtl::CircuitOp"> {
   ];
   let options = [
     Option<"emitAllBindFiles", "emit-all-bind-files", "bool", "false",
-      "Emit bind files for private modules.">
+      "Emit bind files for private modules.">,
+    Option<"emitDebugInfo", "emit-debug-info", "bool", "false",
+      "Preserve source debug scopes.">
   ];
 }
 
