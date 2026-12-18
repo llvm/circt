@@ -102,30 +102,36 @@ circuit Foo:
 ; BAD-SOURCE: error: OM property assertion failed: B must refer to A
 ; BAD-FLAGS: error: ClockSpecJSONCustom fields 'isStatic' and 'isAsync' cannot both be true
 
-; StaticWrapper classifies A and leaves B synchronous.
+; StaticWrapper classifies B as static and leaves A synchronous.
 ; STATIC:      {
 ; STATIC-NEXT:   "clocks": [
 ; STATIC-NEXT:     {
-; STATIC-NEXT:       "name_pattern": "B",
-; STATIC-NEXT:       "define_period": "B_PERIOD",
-; STATIC-NEXT:       "clock_relationships": [
-; STATIC-NEXT:         {
-; STATIC-NEXT:           "name_pattern": "A",
-; STATIC-NEXT:           "relationship": "sync"
-; STATIC-NEXT:         }
-; STATIC-NEXT:       ]
+; STATIC-NEXT:       "name_pattern": "A",
+; STATIC-NEXT:       "define_period": "A_PERIOD",
+; STATIC-NEXT:       "clock_relationships": []
 ; STATIC-NEXT:     }
 ; STATIC-NEXT:   ],
-; STATIC-NEXT:   "clock_gates": [],
+; STATIC-NEXT:   "clock_gates": [
+; STATIC-NEXT:     {
+; STATIC-NEXT:       "path_pattern": "\\.gate$",
+; STATIC-NEXT:       "clock": "A",
+; STATIC-NEXT:       "enforce_numbering": false
+; STATIC-NEXT:     },
+; STATIC-NEXT:     {
+; STATIC-NEXT:       "path_pattern": "\\.child\\.gate$",
+; STATIC-NEXT:       "clock": "A",
+; STATIC-NEXT:       "enforce_numbering": false
+; STATIC-NEXT:     }
+; STATIC-NEXT:   ],
 ; STATIC-NEXT:   "static_ports": [
-; STATIC-NEXT:     "a"
+; STATIC-NEXT:     "b"
 ; STATIC-NEXT:   ],
 ; STATIC-NEXT:   "asynchronous_ports": [],
 ; STATIC-NEXT:   "synchronous_ports": [
 ; STATIC-NEXT:     {
-; STATIC-NEXT:       "name_pattern": "B",
+; STATIC-NEXT:       "name_pattern": "A",
 ; STATIC-NEXT:       "port_patterns": [
-; STATIC-NEXT:         "b"
+; STATIC-NEXT:         "a"
 ; STATIC-NEXT:       ],
 ; STATIC-NEXT:       "comment": null
 ; STATIC-NEXT:     }
@@ -236,8 +242,8 @@ circuit Wrapper:
     object custom of ClockSpecJSONCustom
     propassign custom.isStatic_in, Bool(true)
     propassign custom.isAsync_in, Bool(false)
-    propassign config.extraA, Option<AnyRef>(custom)
-    propassign config.extraB, Option<AnyRef>()
+    propassign config.extraA, Option<AnyRef>()
+    propassign config.extraB, Option<AnyRef>(custom)
     propassign A_out, config.A_out
     propassign B_out, config.B_out
 
