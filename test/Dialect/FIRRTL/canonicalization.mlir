@@ -2884,6 +2884,21 @@ firrtl.module @SingleConnectInWhen(in %p1: !firrtl.uint<8>, in %p2: !firrtl.uint
   firrtl.matchingconnect %out, %w : !firrtl.uint<8>
 }
 
+// A constant from an enclosing block can replace a wire declared in a when.
+// CHECK-LABEL: firrtl.module @SingleConnectWithOuterConstant
+firrtl.module @SingleConnectWithOuterConstant(in %cond: !firrtl.uint<1>, out %out: !firrtl.uint<1>) {
+  // CHECK: %[[C1:.+]] = firrtl.constant 1 : !firrtl.uint<1>
+  %c1 = firrtl.constant 1 : !firrtl.uint<1>
+  // CHECK-NEXT: firrtl.when %cond
+  // CHECK-NEXT:   firrtl.matchingconnect %out, %[[C1]]
+  // CHECK-NEXT: }
+  firrtl.when %cond : !firrtl.uint<1> {
+    %w = firrtl.wire : !firrtl.uint<1>
+    firrtl.matchingconnect %out, %w : !firrtl.uint<1>
+    firrtl.matchingconnect %w, %c1 : !firrtl.uint<1>
+  }
+}
+
 // A wire which only drives an output port is replaced with the port.
 // CHECK-LABEL: firrtl.module @WireDrivingOutputPort
 firrtl.module @WireDrivingOutputPort(in %a: !firrtl.uint<1>, out %out: !firrtl.uint<1>, out %out2: !firrtl.uint<1>) {
