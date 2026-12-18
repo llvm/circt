@@ -2898,83 +2898,42 @@ Value Context::materializeSVInt(const slang::SVInt &svint,
   return materializeConversion(type, result, astType.isSigned(), loc);
 }
 
+// NOLINTBEGIN(misc-no-recursion)
+/// Materialize a Slang fixed-size unpacked array constant by recursively
+/// materializing each element and combining them into an array.
 Value Context::materializeFixedSizeUnpackedArrayType(
     const slang::ConstantValue &constant,
     const slang::ast::FixedSizeUnpackedArrayType &astType, Location loc) {
-
-  auto type = convertType(astType);
-  if (!type)
+  if (!constant.isUnpacked())
     return {};
 
-  // Handle string array constants.
-  if (astType.elementType.isString()) {
-    auto arrayType = dyn_cast<moore::UnpackedArrayType>(type);
-    if (!arrayType)
+  auto arrayType =
+      dyn_cast_or_null<moore::UnpackedArrayType>(convertType(astType));
+  if (!arrayType)
+    return {};
+
+  std::span<const slang::ConstantValue> elements = constant.elements();
+  if (elements.size() != arrayType.getSize())
+    return {};
+
+  SmallVector<Value> elemVals;
+  elemVals.reserve(elements.size());
+
+  // Materialize each element recursively according to the element AST type and
+  // combine the resulting values into an unpacked array.
+  for (const slang::ConstantValue &elem : elements) {
+    Value value = materializeConstant(elem, astType.elementType, loc);
+    if (!value)
       return {};
-
-    SmallVector<Value> elemVals;
-    for (const auto &elem : constant.elements()) {
-      if (!elem.isString())
-        return {};
-      auto value = materializeString(elem, astType.elementType, loc);
-      if (!value)
-        return {};
-      elemVals.push_back(value);
-    }
-    if (elemVals.size() != arrayType.getSize())
-      return {};
-    return moore::ArrayCreateOp::create(builder, loc, arrayType, elemVals);
+    elemVals.push_back(value);
   }
-
-  // Check whether underlying type is an integer, if so, get bit width
-  unsigned bitWidth;
-  if (astType.elementType.isIntegral())
-    bitWidth = astType.elementType.getBitWidth();
-  else
-    return {};
-
-  bool typeIsFourValued = false;
-
-  // Check whether the underlying type is four-valued
-  if (auto unpackedType = dyn_cast<moore::UnpackedType>(type))
-    typeIsFourValued = unpackedType.getDomain() == moore::Domain::FourValued;
-  else
-    return {};
-
-  auto domain =
-      typeIsFourValued ? moore::Domain::FourValued : moore::Domain::TwoValued;
-
-  // Construct the integer type this is an unpacked array of; if possible keep
-  // it two-valued, unless any entry is four-valued or the underlying type is
-  // four-valued
-  auto intType = moore::IntType::get(getContext(), bitWidth, domain);
-  // Construct the full array type from intType
-  auto arrType = moore::UnpackedArrayType::get(
-      getContext(), constant.elements().size(), intType);
-
-  llvm::SmallVector<mlir::Value> elemVals;
-  moore::ConstantOp constOp;
-
-  mlir::OpBuilder::InsertionGuard guard(builder);
-
-  // Add one ConstantOp for every element in the array
-  for (auto elem : constant.elements()) {
-    FVInt fvInt = convertSVIntToFVInt(elem.integer());
-    constOp = moore::ConstantOp::create(builder, loc, intType, fvInt);
-    elemVals.push_back(constOp.getResult());
-  }
-
-  // Take the result of each ConstantOp and concatenate them into an array (of
-  // constant values).
-  auto arrayOp = moore::ArrayCreateOp::create(builder, loc, arrType, elemVals);
-
-  return arrayOp.getResult();
+  return moore::ArrayCreateOp::create(builder, loc, arrayType, elemVals);
 }
 
 Value Context::materializeConstant(const slang::ConstantValue &constant,
                                    const slang::ast::Type &type, Location loc) {
-
-  if (auto *arr = type.as_if<slang::ast::FixedSizeUnpackedArrayType>())
+  if (auto *arr = type.getCanonicalType()
+                      .as_if<slang::ast::FixedSizeUnpackedArrayType>())
     return materializeFixedSizeUnpackedArrayType(constant, *arr, loc);
   if (constant.isInteger())
     return materializeSVInt(constant.integer(), type, loc);
@@ -2985,6 +2944,7 @@ Value Context::materializeConstant(const slang::ConstantValue &constant,
 
   return {};
 }
+// NOLINTEND(misc-no-recursion)
 
 slang::ConstantValue
 Context::evaluateConstant(const slang::ast::Expression &expr) {

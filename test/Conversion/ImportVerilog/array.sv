@@ -222,3 +222,27 @@ module repro(
     wire [15:0] lut [0:3] = '{ 16'h0201, 16'h0274, 16'h02d6, 16'h0378 };
     assign out = lut[index];
 endmodule
+
+// CHECK-LABEL: moore.module @unpacked_typedef_param
+// CHECK-DAG: %[[C17:.*]] = moore.constant 17 : l8
+// CHECK-DAG: %[[C34:.*]] = moore.constant 34 : l8
+// CHECK-DAG: %[[C51:.*]] = moore.constant 51 : l8
+// CHECK-DAG: %[[C68:.*]] = moore.constant 68 : l8
+// CHECK-DAG: %[[C85:.*]] = moore.constant 85 : l8
+// CHECK-DAG: %[[C102:.*]] = moore.constant 102 : l8
+// CHECK: moore.array_create %[[C17]], %[[C34]] : !moore.l8, !moore.l8 -> uarray<2 x l8>
+// CHECK: %[[ROW0:.*]] = moore.array_create %[[C51]], %[[C68]] : !moore.l8, !moore.l8 -> uarray<2 x l8>
+// CHECK: %[[ROW1:.*]] = moore.array_create %[[C85]], %[[C102]] : !moore.l8, !moore.l8 -> uarray<2 x l8>
+// CHECK: moore.array_create %[[ROW0]], %[[ROW1]] : !moore.uarray<2 x l8>, !moore.uarray<2 x l8> -> uarray<2 x uarray<2 x l8>>
+module unpacked_typedef_param(
+    input  logic       idx,
+    output logic [7:0] tbl_out,
+    output logic [7:0] tbl2d_out
+);
+  typedef logic [7:0] uarr2_t [2];
+  typedef uarr2_t uarr2x2_t [2];
+  localparam uarr2_t kTbl = '{8'h11, 8'h22};
+  localparam uarr2x2_t kTbl2d = '{'{8'h33, 8'h44}, '{8'h55, 8'h66}};
+  assign tbl_out = kTbl[idx];
+  assign tbl2d_out = kTbl2d[idx][0];
+endmodule
