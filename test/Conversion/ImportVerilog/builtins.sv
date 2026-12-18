@@ -940,6 +940,35 @@ module SampleValueBuiltinsDefaultClockingNoProcedure #() (
   wire [7:0] wire_past = $past(data_i);
 endmodule
 
+// $past follows the assertion clock, while $past_gclk uses the global clock.
+// CHECK-LABEL: moore.module @PastWithGlobalClocking(
+module PastWithGlobalClocking(input bit fast, slow, a, b);
+  global clocking gc @(posedge slow); endclocking
+
+  // CHECK: [[FAST_WIRE:%.+]] = moore.net name "fast" wire : <i1>
+  // CHECK: [[SLOW_WIRE:%.+]] = moore.net name "slow" wire : <i1>
+  // CHECK: [[A_WIRE:%.+]] = moore.net name "a" wire : <i1>
+  // CHECK: [[B_WIRE:%.+]] = moore.net name "b" wire : <i1>
+
+  // CHECK: [[FAST:%.+]] = moore.read [[FAST_WIRE]] : net<i1>
+  // CHECK-NEXT: [[FAST_I1:%.+]] = moore.to_builtin_int [[FAST]] : i1
+  // CHECK-NEXT: [[A:%.+]] = moore.read [[A_WIRE]] : net<i1>
+  // CHECK-NEXT: [[A_I1:%.+]] = moore.to_builtin_int [[A]] : i1
+  // CHECK-NEXT: ltl.past [[A_I1]], 1 clk [[FAST_I1]] : i1
+
+  // CHECK: [[SLOW:%.+]] = moore.read [[SLOW_WIRE]] : net<i1>
+  // CHECK-NEXT: [[SLOW_I1:%.+]] = moore.to_builtin_int [[SLOW]] : i1
+  // CHECK-NEXT: [[B:%.+]] = moore.read [[B_WIRE]] : net<i1>
+  // CHECK-NEXT: [[B_I1:%.+]] = moore.to_builtin_int [[B]] : i1
+  // CHECK-NEXT: ltl.past [[B_I1]], 1 clk [[SLOW_I1]] : i1
+
+  // CHECK: [[CLK:%.+]] = moore.read [[FAST_WIRE]] : net<i1>
+  // CHECK-NEXT: [[CLK_I1:%.+]] = moore.to_builtin_int [[CLK]] : i1
+  // CHECK-NEXT: [[PROP:%.+]] = ltl.clock {{%.+}}, posedge [[CLK_I1]] : i1
+  // CHECK-NEXT: verif.assert [[PROP]] : !ltl.sequence
+  assert property (@(posedge fast) $past(a) == $past_gclk(b));
+endmodule
+
 // IEEE 1800-2023 § 16.9.3 "Sampled value functions": $past with an explicit
 // number of ticks.
 // CHECK-LABEL: moore.module @PastWithNumberOfTicks(

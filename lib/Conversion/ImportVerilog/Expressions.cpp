@@ -2175,6 +2175,7 @@ struct RvalueExprVisitor : public ExprVisitor {
     case ksn::Stable:
     case ksn::Changed:
     case ksn::Past:
+    case ksn::PastGclk:
     case ksn::Sampled:
       return context.convertSampledValueCallExpression(expr, info, loc);
     default:
