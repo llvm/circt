@@ -85,3 +85,26 @@ hw.module @instance_extern(in %arg0 : i32, in %arg1 : !Struct1, out out : !Struc
   %0:3 = hw.instance "l1" @level1_extern(arg0: %arg0 : i32, in: %arg1 : !Struct1, arg1: %arg0 : i32) -> (out0: i32, out: !Struct1, out1: i32)
   hw.output %0#1 : !Struct1
 }
+
+// Instances with nested struct inputs.
+
+!Struct3 = !hw.struct<x: !Struct1, y: i3>
+!Struct4 = !hw.struct<z: !Struct3, w: i4>
+
+// BASIC-LABEL: hw.module @nested2(in %in.x.a : i1, in %in.x.b : i2, in %in.y : i3)
+hw.module @nested2(in %in : !Struct3) {}
+
+// BASIC-LABEL: hw.module @instance_nested2(in %in.x.a : i1, in %in.x.b : i2, in %in.y : i3)
+// BASIC-NEXT:    hw.instance "u" @nested2(in.x.a: %in.x.a: i1, in.x.b: %in.x.b: i2, in.y: %in.y: i3) -> ()
+hw.module @instance_nested2(in %in : !Struct3) {
+  hw.instance "u" @nested2(in: %in : !Struct3) -> ()
+}
+
+// BASIC-LABEL: hw.module @nested3(in %in.z.x.a : i1, in %in.z.x.b : i2, in %in.z.y : i3, in %in.w : i4)
+hw.module @nested3(in %in : !Struct4) {}
+
+// BASIC-LABEL: hw.module @instance_nested3(in %in.z.x.a : i1, in %in.z.x.b : i2, in %in.z.y : i3, in %in.w : i4)
+// BASIC-NEXT:    hw.instance "u" @nested3(in.z.x.a: %in.z.x.a: i1, in.z.x.b: %in.z.x.b: i2, in.z.y: %in.z.y: i3, in.w: %in.w: i4) -> ()
+hw.module @instance_nested3(in %in : !Struct4) {
+  hw.instance "u" @nested3(in: %in : !Struct4) -> ()
+}
