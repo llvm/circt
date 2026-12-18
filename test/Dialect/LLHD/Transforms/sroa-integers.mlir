@@ -4,9 +4,9 @@
 hw.module @integers(in %in : i4, in %v2 : i2, out out : i4) {
 
   // CHECK-NOT: llhd.sig{{.*}} : i4
-  // CHECK: %[[SIG0:.*]] = llhd.sig {{.*}} : <i1>
-  // CHECK: %[[SIG1:.*]] = llhd.sig {{.*}} : <i2>
-  // CHECK: %[[SIG3:.*]] = llhd.sig {{.*}} : <i1>
+  // CHECK: %[[SIG0:.*]] = llhd.sig name "test_sig[0]" {{.*}} : <i1>
+  // CHECK: %[[SIG1:.*]] = llhd.sig name "test_sig[2:1]" {{.*}} : <i2>
+  // CHECK: %[[SIG3:.*]] = llhd.sig name "test_sig[3]" {{.*}} : <i1>
   %sig = llhd.sig name "test_sig" %in : <i4>
 
   // CHECK-NOT: llhd.prb %{{.*}} : i4
