@@ -513,7 +513,7 @@ void PrettifyVerilogPass::processPostOrder(Block &body) {
     // constant expressions and avoids ReadInOutOp from preventing motion.
     if (matchPattern(&op, mlir::m_Constant()) ||
         isa<sv::ReadInOutOp, sv::ArrayIndexInOutOp, sv::StructFieldInOutOp,
-            sv::IndexedPartSelectInOutOp, hw::ParamValueOp>(op)) {
+            sv::IndexedPartSelectRefOp, hw::ParamValueOp>(op)) {
       sinkOrCloneOpToUses(&op);
       continue;
     }

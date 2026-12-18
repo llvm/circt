@@ -1147,8 +1147,8 @@ static LogicalResult legalizeHWModule(Block &block,
     // Force array index expressions to be a simple name when the
     // `mitigateVivadoArrayIndexConstPropBug` option is set.
     if (options.mitigateVivadoArrayIndexConstPropBug &&
-        isa<ArraySliceOp, ArrayGetOp, ArrayIndexInOutOp,
-            IndexedPartSelectInOutOp, IndexedPartSelectOp>(&op)) {
+        isa<ArraySliceOp, ArrayGetOp, ArrayIndexInOutOp, IndexedPartSelectRefOp,
+            IndexedPartSelectOp>(&op)) {
 
       // Check if the index expression is already a wire.
       // Only nets are reused: the `keep` below must not land on a variable.

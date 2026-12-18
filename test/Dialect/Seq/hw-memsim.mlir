@@ -131,7 +131,7 @@ hw.module.generated @FIRRTLMem_1_1_1_16_10_0_1_0_0, @FIRRTLMem(in %ro_addr_0: i4
 //CHECK:               sv.for %j = %c0_i6 to %c-32_i6 step %c-32_i6_2 : i6 {
 //CHECK:                 %RANDOM = sv.macro.ref.expr.se @RANDOM
 //CHECK:                 %[[TRUNCATE_J:.+]] = comb.extract %j from 0 : (i6) -> i4
-//CHECK:                 %[[PART_SELECT:.+]] = sv.indexed_part_select_inout %_RANDOM_MEM[%[[TRUNCATE_J]] : 32] : !sv.var<i32>, i4
+//CHECK:                 %[[PART_SELECT:.+]] = sv.indexed_part_select_ref %_RANDOM_MEM[%[[TRUNCATE_J]] : 32] : !sv.var<i32>, i4
 //CHECK:                 sv.bpassign %[[PART_SELECT]], %RANDOM : !sv.var<i32>, i32
 //CHECK:               }
 //CHECK:               %[[MEM_INDEX:.+]] = sv.array_index_inout %Memory[%i] : !sv.var<!hw.uarray<10xi16>>, i4
@@ -233,7 +233,7 @@ hw.module.generated @FIRRTLMemTwoAlways, @FIRRTLMem( in %wo_addr_0: i4, in %wo_e
   // CHECK-NEXT:     sv.if %[[v22]]  {
   // CHECK-NEXT:       %[[v26:.+]] = sv.array_index_inout %[[Memory]][%W0_addr] : !sv.var<!hw.uarray<16xi32>>, i4
   // CHECK-NEXT:      %[[c0_i32:.+]] = hw.constant 0 : i32
-  // CHECK-NEXT:      %[[v220:.+]] = sv.indexed_part_select_inout %[[v26]][%[[c0_i32]] : 8] : !sv.var<i32>, i32
+  // CHECK-NEXT:      %[[v220:.+]] = sv.indexed_part_select_ref %[[v26]][%[[c0_i32]] : 8] : !sv.var<i32>, i32
   // CHECK-NEXT:      sv.passign %[[v220]], %[[v15]] : !sv.var<i8>, i8
 
   // IGNORE:      %[[Memory:.+]] = sv.var : !sv.var<!hw.uarray<16xi32>>
@@ -282,7 +282,7 @@ hw.module.generated @FIRRTLMemTwoAlways, @FIRRTLMem( in %wo_addr_0: i4, in %wo_e
   // CHECK:    sv.if %[[v34]]  {
   // CHECK:      %[[v36:.+]] = sv.array_index_inout %[[Memory0]][%[[v117:.+]]] :
   // CHECK:      %c0_i32 = hw.constant 0 : i32
-  // CHECK:      %[[v37:.+]] = sv.indexed_part_select_inout %[[v36]][%c0_i32 : 16] : !sv.var<i32>, i32
+  // CHECK:      %[[v37:.+]] = sv.indexed_part_select_ref %[[v36]][%c0_i32 : 16] : !sv.var<i32>, i32
   // CHECK:      sv.passign %[[v37]], %[[v31]] : !sv.var<i16>, i16
   // CHECK:    }
   // CHECK:  hw.output %[[v13]] : i32
@@ -322,13 +322,13 @@ numReadPorts = 1 : ui32, numReadWritePorts = 1 : ui32,maskGran = 8 :ui32, numWri
 // CHECK:      %[[v86:.+]] = comb.and %[[v69:.+]], %[[v82]] : i1
 // CHECK:      sv.if %[[v86]]  {
 // CHECK:        %[[v88:.+]] = sv.array_index_inout %[[Memory0]][%[[v63:.+]]] :
-// CHECK:        %[[vv83:.+]] = sv.indexed_part_select_inout %[[v88]][%[[c0_i32:.+]] : 8] : !sv.var<i16>, i32
+// CHECK:        %[[vv83:.+]] = sv.indexed_part_select_ref %[[v88]][%[[c0_i32:.+]] : 8] : !sv.var<i16>, i32
 // CHECK:        sv.passign %[[vv83]], %[[v83]] : !sv.var<i8>, i8
 // CHECK:      }
 // CHECK:      sv.if %[[v87:.+]]  {
 // CHECK:        %[[v88:.+]] = sv.array_index_inout %[[Memory0]][%[[v63]]] : !sv.var<!hw.uarray<10xi16>>, i4
 // CHECK:        %[[c8_i32:.+]] = hw.constant 8 : i32
-// CHECK:        %[[vv83:.+]] = sv.indexed_part_select_inout %[[v88]][%[[c8_i32]] : 8] : !sv.var<i16>, i32
+// CHECK:        %[[vv83:.+]] = sv.indexed_part_select_ref %[[v88]][%[[c8_i32]] : 8] : !sv.var<i16>, i32
 // CHECK:        sv.passign %[[vv83]], %[[v85]] : !sv.var<i8>, i8
 // CHECK:      }
 // CHECK:    }
@@ -512,5 +512,5 @@ hw.module.generated @TestFragment, @FIRRTLMem(
 // CHECK-NEXT:   sv.for %[[J:.+]] = %[[c0_i6]] to %[[c_32_i6]] step %[[c_32_i6_0]] : i6 {
 // CHECK-NEXT:     %[[RANDOM:.+]] = sv.macro.ref.expr.se @RANDOM() : () -> i32
 // CHECK-NEXT:     %false = hw.constant false
-// CHECK-NEXT:     %[[V7:.+]] = sv.indexed_part_select_inout %_RANDOM_MEM[%false : 32] : !sv.var<i32>, i1
+// CHECK-NEXT:     %[[V7:.+]] = sv.indexed_part_select_ref %_RANDOM_MEM[%false : 32] : !sv.var<i32>, i1
 // CHECK-NEXT:     sv.bpassign %[[V7]], %RANDOM : !sv.var<i32>, i32

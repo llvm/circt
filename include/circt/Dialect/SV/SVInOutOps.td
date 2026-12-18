@@ -222,7 +222,7 @@ def ArrayIndexInOutOp
     "$input`[`$index`]` attr-dict `:` qualified(type($input)) `,` qualified(type($index))";
 }
 
-def IndexedPartSelectInOutOp : SVOp<"indexed_part_select_inout",
+def IndexedPartSelectRefOp : SVOp<"indexed_part_select_ref",
                          [Pure, InferTypeOpInterface]> {
   let summary = "Address several contiguous bits of an inout type (e.g. a wire"
                 " or inout port). This is an indexed part-select operator."

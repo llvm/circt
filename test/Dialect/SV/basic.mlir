@@ -204,10 +204,10 @@ hw.module @test1(in %arg0: i1, in %arg1: i1, in %arg8: i8) {
     // CHECK-NEXT: sv.passign %combWire, %x_i1 : !sv.var<i1>, i1
     sv.passign %combWire, %tmpx : !sv.var<i1>, i1
     // CHECK-NEXT: %[[c2_i3:.+]] = hw.constant 2 : i3
-    // CHECK-NEXT: %[[v0:.+]] = sv.indexed_part_select_inout %selReg[%[[c2_i3]] : 1] : !sv.var<i10>, i3
+    // CHECK-NEXT: %[[v0:.+]] = sv.indexed_part_select_ref %selReg[%[[c2_i3]] : 1] : !sv.var<i10>, i3
     // CHECK-NEXT: sv.passign %[[v0]], %x_i1 : !sv.var<i1>, i1
     %c2 = hw.constant 2 : i3
-    %xx1 = sv.indexed_part_select_inout %selReg[%c2:1] :  !sv.var<i10>, i3
+    %xx1 = sv.indexed_part_select_ref %selReg[%c2:1] :  !sv.var<i10>, i3
     sv.passign %xx1, %tmpx : !sv.var<i1>, i1
     // CHECK-NEXT: sv.force %combWire2, %x_i1 : !sv.net<i1>, i1
     sv.force %combWire2, %tmpx : !sv.net<i1>, i1
@@ -352,11 +352,11 @@ hw.module @XMR_src(in %a : i23) {
 
     %myReg2 = sv.var : !sv.var<i18>
     %c2_i3 = hw.constant 7 : i4
-    // CHECK: = sv.indexed_part_select_inout %myReg2[%[[c7_i4:.+]] : 8] : !sv.var<i18>, i4
-    %a1 = sv.indexed_part_select_inout %myReg2 [%c2_i3:8] : !sv.var<i18>, i4
+    // CHECK: = sv.indexed_part_select_ref %myReg2[%[[c7_i4:.+]] : 8] : !sv.var<i18>, i4
+    %a1 = sv.indexed_part_select_ref %myReg2 [%c2_i3:8] : !sv.var<i18>, i4
     sv.var_assign %a1, %in8 : i8
-    // CHECK:  = sv.indexed_part_select_inout %myReg2[%[[c7_i4]] decrement : 8] : !sv.var<i18>, i4
-    %b1 = sv.indexed_part_select_inout %myReg2 [%c2_i3 decrement:8] : !sv.var<i18>, i4
+    // CHECK:  = sv.indexed_part_select_ref %myReg2[%[[c7_i4]] decrement : 8] : !sv.var<i18>, i4
+    %b1 = sv.indexed_part_select_ref %myReg2 [%c2_i3 decrement:8] : !sv.var<i18>, i4
     sv.var_assign %b1, %in8 : i8
     %c3_i3 = hw.constant 3 : i4
     %rc = sv.read_inout %myReg2 : !sv.var<i18>
