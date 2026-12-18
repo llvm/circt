@@ -123,6 +123,35 @@ void ArrayOp::print(OpAsmPrinter &printer) {
 #include "circt/Dialect/Debug/Debug.cpp.inc"
 
 //===----------------------------------------------------------------------===//
+// ModuleOp
+//===----------------------------------------------------------------------===//
+
+StringAttr ModuleOp::getNameAttr() { return getSymNameAttr(); }
+
+SymbolTable::Visibility ModuleOp::getVisibility() {
+  return SymbolTable::Visibility::Public;
+}
+
+void ModuleOp::setVisibility(SymbolTable::Visibility) {}
+
+LogicalResult ModuleOp::verify() {
+  if (getTypeName().empty())
+    return emitOpError("has an empty type name");
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// InstanceOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult InstanceOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  auto moduleRef = getModuleRefAttr();
+  if (!symbolTable.lookupNearestSymbolFrom<ModuleOp>(*this, moduleRef))
+    return emitOpError() << "references unknown debug module " << moduleRef;
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
 // ValueOp
 //===----------------------------------------------------------------------===//
 
