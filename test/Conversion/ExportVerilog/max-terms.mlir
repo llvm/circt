@@ -25,7 +25,7 @@ hw.module @large_use_in_procedural(in %clock: i1, in %a: i1) {
     }
   }
 
-  // CHECK: var logic [[REG:.+]];
+  // CHECK: logic [[REG:.+]];
   %reg = sv.var : !sv.var<i1>
 
   // CHECK: wire [[GEN_0:.+]] = reg_0 + reg_0 + reg_0 + reg_0 + reg_0;

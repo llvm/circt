@@ -14,7 +14,7 @@ hw.module @side_effect_expr(in %clock: i1, out a: i1, out a2: i1) {
   // DISALLOW: `ifdef FOO_MACRO
   sv.ifdef @FOO_MACRO {
     // DISALLOW: logic logicOp;
-    // DISALLOW: {{^    }}var logic [[SE_REG:[_A-Za-z0-9]+]];
+    // DISALLOW: {{^    }}logic [[SE_REG:[_A-Za-z0-9]+]];
 
     // CHECK:    always @(posedge clock)
     // DISALLOW: always @(posedge clock)
@@ -132,7 +132,7 @@ hw.module @EmittedDespiteDisallowed(in %clock: i1, in %reset: i1) {
   %counter_value = sv.var  : !sv.var<i1>
 
   // Temporary reg gets introduced.
-  // DISALLOW: var logic [1:0] [[TEMP:.+]];
+  // DISALLOW: logic [1:0] [[TEMP:.+]];
 
   // DISALLOW: initial begin
   sv.initial {
@@ -247,7 +247,7 @@ hw.module @hoist_reg(in %dummy : i32, out out : i17) {
   // CHECK: initial
   // CHECK: var logic [31:0] tmp;
   // CHECK end // initial
-  // DISALLOW: var logic [31:0] tmp;
+  // DISALLOW: logic [31:0] tmp;
   // DISALLOW: initial
   sv.initial {
     %tmp = sv.var {sv.no_automatic} : !sv.var<i32>
@@ -263,9 +263,9 @@ hw.module @hoist_reg(in %dummy : i32, out out : i17) {
 
 // DISALLOW-LABEL: module ArrayInjectProcedural(
 hw.module @ArrayInjectProcedural(in %a: !hw.array<4xi42>, in %b: i42, in %i: i2) {
-  // DISALLOW: var logic [3:0][41:0] z;
+  // DISALLOW: logic [3:0][41:0] z;
   %z = sv.var : !sv.var<!hw.array<4xi42>>
-  // DISALLOW-NEXT: var logic [3:0][41:0] [[TMP:.+]];
+  // DISALLOW-NEXT: logic [3:0][41:0] [[TMP:.+]];
   // DISALLOW-NEXT: always_comb begin
   // DISALLOW-NEXT:   [[TMP]] = a;
   // DISALLOW-NEXT:   [[TMP]][i] = b;

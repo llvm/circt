@@ -31,6 +31,8 @@ circuit Foo:
     ; ALL:        for (logic [2:0] i = 3'h0; i < 3'h4; i += 3'h1) begin
     ; ALL-NEXT:     _RANDOM[i[1:0]] = `RANDOM;
 
+    ; LOCAL:       logic [31:0] _RANDOM[0:3];
+    ; LOCAL-NEXT:  initial begin
     ; NAMED:        automatic logic [31:0] _RANDOM[0:3];
     ; NAMED:        for (logic [2:0] i = 3'h0; i < 3'h4; i += 3'h1) begin
     ; NAMED-NEXT:     _RANDOM[i[1:0]] = `RANDOM;
