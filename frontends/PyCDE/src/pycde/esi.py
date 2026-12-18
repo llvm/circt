@@ -1977,8 +1977,8 @@ def ListWindowToSerial(parallel_window_type: Window,
       par_last = par_struct["last"]
       par_item = par_struct[list_field_name]
 
-      data_fifo = (None if data_is_zero else SeqFIFO(data_elem_type, fifo_depth,
-                                                     ports.clk, ports.rst))
+      data_fifo = (None if data_is_zero else SeqFIFO(
+          data_elem_type, fifo_depth, ports.clk, ports.rst, rd_latency=1))
       meta_fifo = SeqFIFO(meta_entry_type, meta_fifo_depth, ports.clk,
                           ports.rst)
 
@@ -2151,15 +2151,32 @@ def ListWindowToSerial(parallel_window_type: Window,
       # Data FIFO pop. With no data FIFO (zero-width elements), there is
       # nothing to pop or wait on: data_value is a constant zero-width
       # struct, and data_valid is unconditionally true.
+      #
+      # The FIFO reads with one cycle of latency (`rd_latency=1`), so its RAM
+      # output is registered. Read combinationally, the RAM's clock-to-output
+      # and the read address logic in front of it (which the reset feeds)
+      # would sit on one path with whatever consumes `serial_out`.
+      #
+      # The FIFO's read register holds the last item read until the next read
+      # completes, so it serves as a one-item head slot: an item is read ahead
+      # as soon as the slot will be free in the next cycle, and `data_valid`
+      # says whether the slot holds an item not yet sent.
       if data_is_zero:
-        data_pop_rden = None
+        data_pop = None
         data_struct_value = Bits(0)(0).bitcast(data_struct_type)
         data_valid = Bits(1)(1)
       else:
-        data_pop_rden = Wire(Bits(1))
-        data_value = data_fifo.pop(data_pop_rden)
+        data_pop = Wire(Bits(1))
+        data_fifo_rden = Wire(Bits(1))
+        data_value = data_fifo.pop(data_fifo_rden)
+        data_valid = Wire(Bits(1))
+        data_fifo_rden.assign(~data_fifo.empty & (~data_valid | data_pop))
+        data_valid.assign(
+            (data_fifo_rden | (data_valid & ~data_pop)).reg(ports.clk,
+                                                            ports.rst,
+                                                            rst_value=0,
+                                                            name="data_valid"))
         data_struct_value = data_struct_type({list_field_name: [data_value]})
-        data_valid = ~data_fifo.empty
 
       # Output union variants.
       header_union = serial_lowered(("header", cur_hdr))
@@ -2175,7 +2192,7 @@ def ListWindowToSerial(parallel_window_type: Window,
 
       # out_valid:
       #   - S_HDR / S_FOOTER: always (driven from registers).
-      #   - S_DATA:           when the next item is queued in data_fifo.
+      #   - S_DATA:           when the next item has been read from data_fifo.
       out_valid = in_hdr | in_footer | (in_data & data_valid)
       out_chan, out_ready = Channel(serial_window_type).wrap(
           out_window, out_valid)
@@ -2187,7 +2204,7 @@ def ListWindowToSerial(parallel_window_type: Window,
       burst_done = data_xact & last_item_in_burst
       footer_xact = in_footer & out_ready
       if not data_is_zero:
-        data_pop_rden.assign(data_xact)
+        data_pop.assign(data_xact)
 
       # Remaining-counter: load the burst's item count when the burst is armed
       # (from the same combinational value `cur_meta` latches, so the load and
