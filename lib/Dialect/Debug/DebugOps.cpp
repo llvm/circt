@@ -9,6 +9,7 @@
 #include "circt/Dialect/Debug/DebugOps.h"
 #include "mlir/IR/OpImplementation.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/TypeSwitch.h"
 
 using namespace circt;
 using namespace debug;
@@ -27,6 +28,16 @@ ParseResult debug::parseOptionalScope(OpAsmParser &parser,
   auto *context = parser.getContext();
   context->getOrLoadDialect<DebugDialect>();
   return parser.resolveOperand(scope, ScopeType::get(context), operands);
+}
+
+bool debug::setImplicitScope(Operation *op, Value scope) {
+  return llvm::TypeSwitch<Operation *, bool>(op)
+      .Case<VariableOp, ScopeOp, InstanceOp>([&](auto decl) {
+        if (scope && !decl.getScope())
+          decl.getScopeMutable().assign(scope);
+        return true;
+      })
+      .Default(false);
 }
 
 //===----------------------------------------------------------------------===//

@@ -29,6 +29,9 @@ mlir::ParseResult
 parseOptionalScope(mlir::OpAsmParser &parser,
                    llvm::SmallVectorImpl<mlir::Value> &operands);
 
+/// Set an implicit scope and return whether the op has a scope operand.
+bool setImplicitScope(mlir::Operation *op, mlir::Value scope);
+
 } // namespace circt::debug
 
 #endif // CIRCT_DIALECT_DEBUG_DEBUGOPS_H

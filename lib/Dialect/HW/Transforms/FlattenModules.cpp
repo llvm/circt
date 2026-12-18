@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "circt/Dialect/Debug/DebugOps.h"
 #include "circt/Dialect/HW/HWInstanceGraph.h"
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/HWPasses.h"
@@ -19,6 +20,7 @@
 #include "mlir/Transforms/Inliner.h"
 #include "mlir/Transforms/InliningUtils.h"
 #include "llvm/ADT/PostOrderIterator.h"
+#include "llvm/ADT/STLExtras.h"
 
 #define DEBUG_TYPE "hw-flatten-modules"
 
@@ -50,8 +52,7 @@ struct FlattenModulesPass
 
 private:
   /// Determine if a module should be inlined based on various heuristics.
-  bool shouldInline(HWModuleOp module, igraph::InstanceGraphNode *instanceNode,
-                    size_t bodySize);
+  bool shouldInline(HWModuleOp module, igraph::InstanceGraphNode *instanceNode);
 };
 
 /// A simple implementation of the `InlinerInterface` that marks all inlining as
@@ -66,17 +67,19 @@ struct PrefixingInliner : public InlinerInterface {
   mlir::AttrTypeReplacer *replacer;
   HierPathTable *pathsTable;
   hw::InnerRefAttr instanceRef;
+  /// Scope of the inlined instance.
+  Value debugScope;
 
   PrefixingInliner(MLIRContext *context, StringRef prefix,
                    InnerSymbolNamespace *ns, HWModuleOp parentModule,
                    HWModuleOp sourceModule,
                    DenseMap<StringAttr, StringAttr> *symMapping,
                    mlir::AttrTypeReplacer *replacer, HierPathTable *pathsTable,
-                   hw::InnerRefAttr instanceRef)
+                   hw::InnerRefAttr instanceRef, Value debugScope)
       : InlinerInterface(context), prefix(prefix), ns(ns),
         parentModule(parentModule), sourceModule(sourceModule),
         symMapping(symMapping), replacer(replacer), pathsTable(pathsTable),
-        instanceRef(instanceRef) {}
+        instanceRef(instanceRef), debugScope(debugScope) {}
 
   bool isLegalToInline(Region *dest, Region *src, bool wouldBeCloned,
                        IRMapping &valueMapping) const override {
@@ -97,12 +100,36 @@ struct PrefixingInliner : public InlinerInterface {
       iterator_range<Region::iterator> inlinedBlocks) override {
     for (Block &block : inlinedBlocks)
       block.walk([&](Operation *op) {
+        if (auto current = dyn_cast<debug::CurrentScopeOp>(op)) {
+          if (debugScope) {
+            current.replaceAllUsesWith(debugScope);
+            current.erase();
+            return;
+          }
+        }
+        if (updateDebugScope(op))
+          return;
         updateNames(op);
         updateInnerSymbols(op);
       });
 
     // Update hierarchical paths that reference the inlined instance
     updateHierPaths();
+  }
+
+  /// Reparent implicit scopes. Return true to keep the operation's name.
+  bool updateDebugScope(Operation *op) {
+    if (debug::setImplicitScope(op, debugScope))
+      return true;
+    if (auto inst = dyn_cast<InstanceOp>(op);
+        debugScope && inst && !inst.getScope()) {
+      OpBuilder builder(inst);
+      auto scope = debug::ScopeOp::create(
+          builder, inst.getLoc(), inst.getInstanceNameAttr(),
+          inst.getModuleNameAttr().getAttr(), debugScope);
+      inst.getScopeMutable().assign(scope);
+    }
+    return isa_and_nonnull<debug::DebugDialect>(op->getDialect());
   }
 
   void updateHierPaths() const {
@@ -169,13 +196,15 @@ struct PrefixingInliner : public InlinerInterface {
 } // namespace
 
 bool FlattenModulesPass::shouldInline(HWModuleOp module,
-                                      igraph::InstanceGraphNode *instanceNode,
-                                      size_t bodySize) {
+                                      igraph::InstanceGraphNode *instanceNode) {
   // If inlineAll is enabled, inline everything (default behavior)
   if (this->inlineAll)
     return true;
 
   // Check whether the module should be inlined based on heuristics.
+  size_t bodySize = llvm::count_if(*module.getBodyBlock(), [](Operation &op) {
+    return !isa_and_nonnull<debug::DebugDialect>(op.getDialect());
+  });
   bool isEmpty = bodySize == 1;
   bool hasNoOutputs = module.getNumOutputPorts() == 0;
   bool hasOneUse = instanceNode->getNumUses() == 1;
@@ -203,6 +232,47 @@ bool FlattenModulesPass::shouldInline(HWModuleOp module,
 
 void FlattenModulesPass::runOnOperation() {
   auto &instanceGraph = getAnalysis<hw::InstanceGraph>();
+  // Preserve ancestry through modules that have no debug declarations.
+  DenseSet<InstanceGraphNode *> hasDebugInfo;
+  SmallVector<InstanceGraphNode *> debugWorklist;
+  for (auto *node : instanceGraph)
+    if (auto module =
+            dyn_cast_or_null<HWModuleOp>(node->getModule().getOperation()))
+      if (module
+              .walk([](Operation *op) {
+                return isa_and_nonnull<debug::DebugDialect>(op->getDialect())
+                           ? WalkResult::interrupt()
+                           : WalkResult::advance();
+              })
+              .wasInterrupted() &&
+          hasDebugInfo.insert(node).second)
+        debugWorklist.push_back(node);
+  // Propagate in both directions. A child inlined before its parent
+  // needs the parent's scope. A shared child can in turn introduce debug
+  // declarations into each of its parents, even on an unscoped path.
+  while (!debugWorklist.empty()) {
+    auto *node = debugWorklist.pop_back_val();
+    bool instantiated = false;
+    for (auto *use : node->uses()) {
+      // Ignore the virtual instance of a public module.
+      if (!use->getInstance())
+        continue;
+      instantiated = true;
+      if (hasDebugInfo.insert(use->getParent()).second)
+        debugWorklist.push_back(use->getParent());
+    }
+
+    for (auto *edge : *node) {
+      auto inst = edge->getInstance<InstanceOp>();
+      if (!inst || (!instantiated && !inst.getScope()))
+        continue;
+      auto *child = edge->getTarget();
+      // A leaf without debug declarations has no child scopes to preserve.
+      if (child->begin() != child->end() && hasDebugInfo.insert(child).second)
+        debugWorklist.push_back(child);
+    }
+  }
+
   DenseSet<Operation *> handled;
 
   InlinerConfig config;
@@ -254,9 +324,7 @@ void FlattenModulesPass::runOnOperation() {
         continue;
 
       // Check if module should be inlined based on heuristics
-      auto *body = module.getBodyBlock();
-      size_t bodySize = std::distance(body->begin(), body->end());
-      if (!shouldInline(module, node, bodySize))
+      if (!shouldInline(module, node))
         continue;
 
       // Build symbol mapping for the module before inlining any instances
@@ -316,10 +384,21 @@ void FlattenModulesPass::runOnOperation() {
         if (auto sym = inst.getInnerSymAttr())
           instanceRef = inst.getInnerRef();
 
+        // Reuse an explicit scope. Drop any unused scope we create.
+        Value debugScope = inst.getScope();
+        debug::ScopeOp createdScope;
+        if (!debugScope && hasDebugInfo.contains(node)) {
+          OpBuilder builder(inst);
+          createdScope = debug::ScopeOp::create(
+              builder, inst.getLoc(), inst.getInstanceNameAttr(),
+              module.getModuleNameAttr(), Value());
+          debugScope = createdScope;
+        }
+
         PrefixingInliner inliner(&getContext(), inst.getInstanceName(),
                                  nsPtr.get(), parentModule, module,
                                  &oldToNewInnerSyms, &instanceReplacer,
-                                 &pathsTable, instanceRef);
+                                 &pathsTable, instanceRef, debugScope);
 
         if (failed(mlir::inlineRegion(inliner, config.getCloneCallback(),
                                       &module.getBody(), inst, inst.getInputs(),
@@ -332,6 +411,8 @@ void FlattenModulesPass::runOnOperation() {
         }
 
         inst.erase();
+        if (createdScope && createdScope->use_empty())
+          createdScope.erase();
         if (isLastModuleUse)
           module->erase();
       }
