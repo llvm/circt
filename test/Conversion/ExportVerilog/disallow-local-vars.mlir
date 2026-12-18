@@ -106,7 +106,7 @@ hw.module @hoist_expressions(in %clock: i1, in %x: i8, in %y: i8, in %z: i8) {
 // https://github.com/llvm/circt/issues/1705
 hw.module @always_inline_expr(in %ro_clock_0: i1, in %ro_en_0: i1, in %ro_addr_0: i1, in %wo_clock_0: i1, in %wo_en_0: i1, in %wo_addr_0: i1, in %wo_mask_0: i1, in %wo_data_0: i5, out ro_data_0: i5) {
   %Memory = sv.var  : !sv.var<!hw.uarray<2xi5>>
-  %0 = sv.array_index_inout %Memory[%ro_addr_0] : !sv.var<!hw.uarray<2xi5>>, i1
+  %0 = sv.array_index_ref %Memory[%ro_addr_0] : !sv.var<!hw.uarray<2xi5>>, i1
   %1 = sv.read_inout %0 : !sv.var<i5>
   %x_i5 = sv.constantX : i5
   %2 = comb.mux %ro_en_0, %1, %x_i5 : i5
@@ -117,7 +117,7 @@ hw.module @always_inline_expr(in %ro_clock_0: i1, in %ro_en_0: i1, in %ro_addr_0
     sv.if %3  {
       // CHECK: Memory[wo_addr_0] <= wo_data_0;
       // DISALLOW: Memory[wo_addr_0] <= wo_data_0;
-      %4 = sv.array_index_inout %Memory[%wo_addr_0] : !sv.var<!hw.uarray<2xi5>>, i1
+      %4 = sv.array_index_ref %Memory[%wo_addr_0] : !sv.var<!hw.uarray<2xi5>>, i1
       sv.passign %4, %wo_data_0 : !sv.var<i5>, i5
     }
   }
@@ -159,7 +159,7 @@ hw.module @ReadInoutAggregate(in %clock: i1) {
   sv.always posedge %clock  {
     %c0_i16 = hw.constant 0 : i16
     %false = hw.constant false
-    %0 = sv.array_index_inout %register[%false] : !sv.var<!hw.array<1xstruct<a: i32>>>, i1
+    %0 = sv.array_index_ref %register[%false] : !sv.var<!hw.array<1xstruct<a: i32>>>, i1
     %1 = sv.struct_field_inout %0["a"] : !sv.var<!hw.struct<a: i32>>
     %2 = sv.read_inout %1 : !sv.var<i32>
     %3 = comb.extract %2 from 0 : (i32) -> i16

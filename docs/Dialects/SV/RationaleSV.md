@@ -72,7 +72,7 @@ TODO: Describe `sv.wire`, `sv.var`, `sv.reg`,
 
 ## Expressions
 
-TODO: Describe `sv.read_inout` and `sv.array_index_inout`.
+TODO: Describe `sv.read_inout` and `sv.array_index_ref`.
 ### Indexed Part Select
 Unlike Bit-selects which extract a particular bit from integer types,
  part-select can extract several contiguous bits in a vector net, vector reg,
