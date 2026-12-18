@@ -331,6 +331,42 @@ hw.module @CompRegResetWithInitial(in %clk : !seq.clock, in %d : i8, in %rv : i8
   hw.output %reg : i8
 }
 
+// Neither clock has a rising edge. The initial value survives even if the
+// synchronous reset is asserted or the clock enable changes.
+// CHECK-LABEL: @CompRegConstClock(
+hw.module @CompRegConstClock(in %d : i8, in %en : i1, in %rv : i8,
+                             in %initA : !seq.immutable<i8>, in %initB : !seq.immutable<i8>,
+                             out a : i8, out b : i8) {
+  %low = seq.const_clock low
+  %high = seq.const_clock high
+  %true = hw.constant true
+  // CHECK: [[A:%.+]] = seq.from_immutable %initA : (!seq.immutable<i8>) -> i8
+  // CHECK: [[B:%.+]] = seq.from_immutable %initB : (!seq.immutable<i8>) -> i8
+  // CHECK: hw.output [[A]], [[B]] : i8, i8
+  %a = seq.compreg %d, %low reset %true, %rv initial %initA : i8
+  %b = seq.compreg.ce %d, %high, %en initial %initB : i8
+  hw.output %a, %b : i8, i8
+}
+
+// CHECK-LABEL: @CompRegKeepClock(
+hw.module @CompRegKeepClock(in %clk : !seq.clock, in %d : i8, in %en : i1,
+                            in %rst : i1, in %rv : i8, in %init : !seq.immutable<i8>,
+                            out a : i8, out b : i8, out c : i8) {
+  // CHECK: [[LOW:%.+]] = seq.const_clock low
+  %low = seq.const_clock low
+
+  // A reset value cannot substitute for a missing initial value.
+  // CHECK: %noInit = seq.compreg %d, [[LOW]] reset %rst, %rv : i8
+  %noInit = seq.compreg %d, %low reset %rst, %rv : i8
+
+  // CHECK: %named = seq.compreg.ce sym @named %d, [[LOW]], %en initial %init : i8
+  %named = seq.compreg.ce sym @named %d, %low, %en initial %init : i8
+  // CHECK: %live = seq.compreg %d, %clk initial %init : i8
+  %live = seq.compreg %d, %clk initial %init : i8
+  // CHECK: hw.output %noInit, %named, %live
+  hw.output %noInit, %named, %live : i8, i8, i8
+}
+
 // CHECK-LABEL: @CompRegClockEnabled(
 hw.module @CompRegClockEnabled(in %clock: !seq.clock, in %d: i42, in %x: i42, in %en: i1, out q0: i42, out q1: i42, out q2 : i42) {
   // CHECK-NEXT: seq.compreg.ce %d, %clock, %en
