@@ -209,15 +209,18 @@ TEST(ArcRuntimeTest, TraceBufferExceededCapacity) {
 //===----------------------------------------------------------------------===//
 //
 // The following tests use a fake model whose initial, eval, and final
-// functions count how often they run in the model state. They request
-// termination of the simulation by setting the termination flag when instructed
-// to by a control byte in the model state, like `arc.terminate` does.
+// functions count how often they run in the model state, and terminate the
+// simulation from a nested call when instructed to by a control byte in the
+// model state. Code after a termination sets a marker byte, which must never
+// happen since termination does not return. The runtime treats non-zero
+// termination statuses as opaque, so the tests use arbitrary values.
 
 namespace {
 enum FakeModelByte : unsigned {
   kNumInitial = circt::arc::kStateOffset,
   kNumEval,
   kNumFinal,
+  kPastTermination,
   kTerminateInInitial,
   kTerminateInEvalAt,
   kTerminateInFinal,
@@ -225,14 +228,18 @@ enum FakeModelByte : unsigned {
   kFakeModelStateBytes,
 };
 
-/// Arbitrary termination statuses.
-constexpr uint8_t kEvalStatus = 2;
+/// Arbitrary termination statuses. Eval terminates with a status that uses
+/// the full 64 bits.
+constexpr uint64_t kEvalStatus = 0x8000'0000'0000'002A;
 constexpr uint8_t kStatusA = 7;
 constexpr uint8_t kStatusB = 42;
 } // namespace
 
-static void fakeTerminate(uint8_t *modelState, uint8_t status) {
-  modelState[circt::arc::kTerminateFlagOffset] = status;
+[[gnu::noinline]] static void fakeTerminate(uint8_t *modelState,
+                                            uint64_t status) {
+  circt::arc::runtime::getArcRuntimeAPICallbacks().fnTerminate(modelState,
+                                                               status);
+  modelState[kPastTermination] = 1;
 }
 
 static void fakeInitial(uint8_t *modelState) {
@@ -262,10 +269,13 @@ static void fakeTickingEval(uint8_t *modelState) {
   fakeEval(modelState);
 }
 
+// Behaves like a model with two final procedures, the first of which may
+// terminate the simulation.
 static void fakeFinal(uint8_t *modelState) {
   ++modelState[kNumFinal];
   if (auto status = modelState[kTerminateInFinal])
     fakeTerminate(modelState, status);
+  ++modelState[kNumFinal];
 }
 
 static ArcRuntimeModelInfo getFakeModel() {
@@ -302,7 +312,7 @@ TEST(ArcRuntimeTest, ModelFunctions) {
   EXPECT_EQ(arcRuntimeFinalize(state), 0u);
   EXPECT_EQ(s[kNumInitial], 1);
   EXPECT_EQ(s[kNumEval], 5);
-  EXPECT_EQ(s[kNumFinal], 1);
+  EXPECT_EQ(s[kNumFinal], 2);
 
   arcRuntimeDeleteInstance(state);
 }
@@ -318,7 +328,7 @@ TEST(ArcRuntimeTest, ModelFunctionsIR) {
   EXPECT_EQ(api.fnFinalize(s), 0u);
   EXPECT_EQ(s[kNumInitial], 1);
   EXPECT_EQ(s[kNumEval], 2);
-  EXPECT_EQ(s[kNumFinal], 1);
+  EXPECT_EQ(s[kNumFinal], 2);
 
   api.fnDeleteInstance(s);
 }
@@ -336,6 +346,7 @@ TEST(ArcRuntimeTest, TerminateInEval) {
   EXPECT_EQ(arcRuntimeEval(state), 0u);
   EXPECT_EQ(arcRuntimeEval(state), kEvalStatus);
   EXPECT_EQ(s[kNumEval], 3);
+  EXPECT_EQ(s[kPastTermination], 0);
 
   // A terminated instance no longer evaluates.
   EXPECT_EQ(arcRuntimeEval(state), kEvalStatus);
@@ -348,8 +359,9 @@ TEST(ArcRuntimeTest, TerminateInEval) {
 
   // Final procedures still run, exactly once.
   EXPECT_EQ(arcRuntimeFinalize(state), kEvalStatus);
+  EXPECT_EQ(s[kNumFinal], 2);
   EXPECT_EQ(arcRuntimeFinalize(state), kEvalStatus);
-  EXPECT_EQ(s[kNumFinal], 1);
+  EXPECT_EQ(s[kNumFinal], 2);
   EXPECT_EQ(arcRuntimeFinalize(other), 0u);
 
   arcRuntimeDeleteInstance(state);
@@ -375,10 +387,11 @@ TEST(ArcRuntimeTest, RunUntilQuiescent) {
   EXPECT_EQ(s[kNumEval], 5);
 
   EXPECT_EQ(arcRuntimeFinalize(state), 0u);
+  EXPECT_EQ(s[kNumFinal], 2);
   arcRuntimeDeleteInstance(state);
 }
 
-// A termination ends the run after the current evaluation.
+// A termination ends the run immediately.
 TEST(ArcRuntimeTest, TerminateInRun) {
   auto model = getFakeModel();
   model.evalFn = fakeTickingEval;
@@ -390,6 +403,7 @@ TEST(ArcRuntimeTest, TerminateInRun) {
   EXPECT_EQ(arcRuntimeRun(state), kEvalStatus);
   EXPECT_EQ(s[kNumEval], 3);
   EXPECT_EQ(s[kLastEvalTime], 20);
+  EXPECT_EQ(s[kPastTermination], 0);
 
   // A terminated instance no longer evaluates.
   EXPECT_EQ(arcRuntimeRun(state), kEvalStatus);
@@ -397,6 +411,7 @@ TEST(ArcRuntimeTest, TerminateInRun) {
   EXPECT_EQ(s[kNumEval], 3);
 
   EXPECT_EQ(arcRuntimeFinalize(state), kEvalStatus);
+  EXPECT_EQ(s[kNumFinal], 2);
   arcRuntimeDeleteInstance(state);
 }
 
@@ -409,11 +424,12 @@ TEST(ArcRuntimeTest, TerminateInInitial) {
   EXPECT_EQ(arcRuntimeInitialize(state), kStatusA);
   EXPECT_EQ(arcRuntimeInitialize(state), kStatusA);
   EXPECT_EQ(s[kNumInitial], 1);
+  EXPECT_EQ(s[kPastTermination], 0);
   EXPECT_EQ(arcRuntimeEval(state), kStatusA);
   EXPECT_EQ(arcRuntimeRun(state), kStatusA);
   EXPECT_EQ(s[kNumEval], 0);
   EXPECT_EQ(arcRuntimeFinalize(state), kStatusA);
-  EXPECT_EQ(s[kNumFinal], 1);
+  EXPECT_EQ(s[kNumFinal], 2);
 
   arcRuntimeDeleteInstance(state);
 }
@@ -426,7 +442,11 @@ TEST(ArcRuntimeTest, TerminateInFinal) {
 
   EXPECT_EQ(arcRuntimeInitialize(state), 0u);
   EXPECT_EQ(arcRuntimeEval(state), 0u);
+
+  // Termination skips the remaining final procedures.
   EXPECT_EQ(arcRuntimeFinalize(state), kStatusB);
+  EXPECT_EQ(s[kNumFinal], 1);
+  EXPECT_EQ(s[kPastTermination], 0);
   EXPECT_EQ(arcRuntimeFinalize(state), kStatusB);
   EXPECT_EQ(s[kNumFinal], 1);
 
@@ -446,6 +466,7 @@ TEST(ArcRuntimeTest, FirstTerminationStatusIsKept) {
 
     EXPECT_EQ(arcRuntimeInitialize(state), first);
     EXPECT_EQ(arcRuntimeFinalize(state), first);
+    EXPECT_EQ(s[kNumFinal], 1);
 
     arcRuntimeDeleteInstance(state);
   }
@@ -463,7 +484,8 @@ TEST(ArcRuntimeTest, TerminateInIRLifecycle) {
   EXPECT_EQ(api.fnEval(s), kEvalStatus);
   EXPECT_EQ(api.fnFinalize(s), kEvalStatus);
   EXPECT_EQ(s[kNumEval], 2);
-  EXPECT_EQ(s[kNumFinal], 1);
+  EXPECT_EQ(s[kNumFinal], 2);
+  EXPECT_EQ(s[kPastTermination], 0);
 
   api.fnDeleteInstance(s);
 }
@@ -480,7 +502,8 @@ TEST(ArcRuntimeTest, TerminateInIRRun) {
   EXPECT_EQ(api.fnRun(s), kEvalStatus);
   EXPECT_EQ(api.fnFinalize(s), kEvalStatus);
   EXPECT_EQ(s[kNumEval], 2);
-  EXPECT_EQ(s[kNumFinal], 1);
+  EXPECT_EQ(s[kNumFinal], 2);
+  EXPECT_EQ(s[kPastTermination], 0);
 
   api.fnDeleteInstance(s);
 }
@@ -496,6 +519,24 @@ TEST(ArcRuntimeTest, NoModelFunctions) {
   arcRuntimeEval(state);
   arcRuntimeRun(state);
   arcRuntimeFinalize(state);
+  arcRuntimeDeleteInstance(state);
+}
+
+TEST(ArcRuntimeTest, DieOnTerminateOutsideModelFunction) {
+  auto &api = circt::arc::runtime::getArcRuntimeAPICallbacks();
+  auto model = getFakeModel();
+  uint8_t *s = api.fnAllocInstance(&model, nullptr);
+  EXPECT_DEATH(api.fnTerminate(s, kStatusA), "");
+  api.fnDeleteInstance(s);
+}
+
+// Zero means "not terminated", so it is not a valid termination status.
+TEST(ArcRuntimeTest, DieOnTerminateWithZeroStatus) {
+  auto model = getFakeModel();
+  model.evalFn = [](uint8_t *modelState) { fakeTerminate(modelState, 0); };
+  ArcState *state = arcRuntimeAllocateInstance(&model, nullptr);
+  arcRuntimeInitialize(state);
+  EXPECT_DEATH(arcRuntimeEval(state), "");
   arcRuntimeDeleteInstance(state);
 }
 

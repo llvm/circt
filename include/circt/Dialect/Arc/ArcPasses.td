@@ -205,10 +205,9 @@ def ExtractModelFunctions
 def LowerContextOpsPass : Pass<"arc-lower-context-ops"> {
   let summary = "Lower core dialect ops that operate on the model context";
   let description = [{
-    Convert the ops of other dialects that require the model context, such as
-    `llhd.current_time`, into their Arc counterparts. This pass produces
-    `arc.inferred_context` ops that are expected to be resolved later by
-    `arc-infer-context`.
+    Convert the LLHD/Sim dialect ops that require the model context into their
+    Arc counterparts. This pass produces `arc.inferred_context` ops that are
+    expected to be resolved later by `arc-infer-context`.
   }];
   let dependentDialects = ["arc::ArcDialect", "llhd::LLHDDialect"];
 }

@@ -34,6 +34,7 @@ struct APICallbacks {
   uint64_t (*fnEval)(uint8_t *simState);
   uint64_t (*fnRun)(uint8_t *simState);
   uint64_t (*fnFinalize)(uint8_t *simState);
+  void (*fnTerminate)(uint8_t *simState, uint64_t status);
   void (*fnFormat)(const FmtDescriptor *fmt, ...);
   void (*fnFormatToStream)(uint8_t *stream, const FmtDescriptor *fmt, ...);
   uint8_t *(*fnGetStdoutStream)();
@@ -46,6 +47,7 @@ struct APICallbacks {
   static constexpr char symNameEval[] = "arcRuntimeIR_eval";
   static constexpr char symNameRun[] = "arcRuntimeIR_run";
   static constexpr char symNameFinalize[] = "arcRuntimeIR_finalize";
+  static constexpr char symNameTerminate[] = "arcRuntimeIR_terminate";
   static constexpr char symNameFormat[] = "arcRuntimeIR_format";
   static constexpr char symNameFormatToStream[] = "arcRuntimeIR_formatToStream";
   static constexpr char symNameGetStdoutStream[] =

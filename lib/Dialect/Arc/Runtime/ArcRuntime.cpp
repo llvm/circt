@@ -120,6 +120,11 @@ uint64_t arcRuntimeIR_finalize(uint8_t *modelState) {
   return arcRuntimeFinalize(arcRuntimeGetStateFromModelState(modelState, 0));
 }
 
+void arcRuntimeIR_terminate(uint8_t *modelState, uint64_t status) {
+  getModelInstance(arcRuntimeGetStateFromModelState(modelState, 0))
+      ->terminate(status);
+}
+
 void arcRuntimeIR_deleteInstance(uint8_t *modelState) {
   arcRuntimeDeleteInstance(arcRuntimeGetStateFromModelState(modelState, 0));
 }
@@ -209,6 +214,7 @@ static const APICallbacks apiCallbacksGlobal{&arcRuntimeIR_allocInstance,
                                              &arcRuntimeIR_eval,
                                              &arcRuntimeIR_run,
                                              &arcRuntimeIR_finalize,
+                                             &arcRuntimeIR_terminate,
                                              &arcRuntimeIR_format,
                                              &arcRuntimeIR_formatToStream,
                                              &arcRuntimeIR_getStdoutStream,
