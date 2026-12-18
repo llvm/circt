@@ -361,11 +361,10 @@ FailureOr<Value> Context::convertSampledValueCallArity1(
   }
 
   case ksn::Past:
-    return castToMoore(builder, loc, originalType,
-                       ltl::PastOp::create(builder, loc, value, 1, clockVal));
   case ksn::PastGclk:
     return castToMoore(builder, loc, originalType,
                        ltl::PastOp::create(builder, loc, value, 1, clockVal));
+
   default:
     return Value{};
   }
@@ -402,9 +401,9 @@ Value Context::convertSampledValueCallExpression(
   const auto &subroutine = *info.subroutine;
   const slang::ast::TimingControl *clock = nullptr;
   if (subroutine.knownNameId == ksn::PastGclk) {
-    auto global_clock =
+    const auto *globalClk =
         info.scope->getCompilation().getGlobalClockingAndNoteUse(*info.scope);
-    clock = &global_clock->as<slang::ast::ClockingBlockSymbol>().getEvent();
+    clock = &globalClk->as<slang::ast::ClockingBlockSymbol>().getEvent();
   } else {
     auto clockIt = sampledValueCallClocks.find(&expr);
     if (clockIt != sampledValueCallClocks.end())
@@ -413,7 +412,7 @@ Value Context::convertSampledValueCallExpression(
     // Non-procedural expressions don't have a clock registered in
     // sampledValueCallClocks but we can get it from their scope's default clock
     if (!clock && !info.scope->isProceduralContext())
-      if (auto defClk =
+      if (const auto *defClk =
               info.scope->getCompilation().getDefaultClocking(*info.scope))
         clock = &defClk->as<slang::ast::ClockingBlockSymbol>().getEvent();
   }
