@@ -125,6 +125,14 @@ ArrayAttr DynamicInstanceOp::getPath() {
   return ArrayAttr::get(getContext(), path);
 }
 
+LogicalResult DynamicInstanceOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
+  auto ref = getInstanceRefAttr();
+  if (!ns.lookup(ref))
+    return emitError() << "inner symbol reference " << ref
+                       << " could not be found";
+  return success();
+}
+
 //===----------------------------------------------------------------------===//
 // OutputOp
 //===----------------------------------------------------------------------===//
