@@ -1299,7 +1299,8 @@ public:
   /// Initialize the inliner to run on this circuit.
   Inliner(CircuitOp circuit, SymbolTable &symbolTable,
           CircuitNamespace &circuitNamespace,
-          const InliningFacts &inliningFacts, NLAPlanner &nlaPlanner);
+          const InliningFacts &inliningFacts, NLAPlanner &nlaPlanner,
+          bool emitDebugInfo);
 
   /// Run the inliner.
   LogicalResult run();
@@ -1344,6 +1345,7 @@ private:
     SmallVector<Value> wires;                ///< Wires created for ports.
     FModuleOp childModule;                   ///< The module being inlined.
     Value debugScope;                        ///< Debug scope of the instance.
+    bool reuseDebugScope = false;            ///< Instance provided its scope.
     /// VNLAs active at this level, id-sorted (I6; see setActiveNLAsForChild).
     SmallVector<VirtualNLA *> activeNLAs;
 
@@ -1572,6 +1574,9 @@ private:
   /// The debug scopes created for inlined instances.
   /// Scopes that are unused after inlining will be deleted again.
   SmallVector<debug::ScopeOp> debugScopes;
+
+  /// Whether to create debug scopes for inlined instances.
+  bool emitDebugInfo;
 };
 } // namespace
 
@@ -1579,10 +1584,11 @@ private:
 
 Inliner::Inliner(CircuitOp circuit, SymbolTable &symbolTable,
                  CircuitNamespace &circuitNamespace,
-                 const InliningFacts &inliningFacts, NLAPlanner &nlaPlanner)
+                 const InliningFacts &inliningFacts, NLAPlanner &nlaPlanner,
+                 bool emitDebugInfo)
     : circuit(circuit), context(circuit.getContext()), symbolTable(symbolTable),
       circuitNamespace(circuitNamespace), inliningFacts(inliningFacts),
-      nlaPlanner(nlaPlanner) {}
+      nlaPlanner(nlaPlanner), emitDebugInfo(emitDebugInfo) {}
 
 LogicalResult Inliner::run() {
   if (failed(inlineModules()))
@@ -1604,13 +1610,15 @@ bool Inliner::rename(StringRef prefix, Operation *op, InliningLevel &il) {
   // Debug operations with implicit module scope now need an explicit scope,
   // since inlining has destroyed the module whose scope they implicitly used.
   auto updateDebugScope = [&](auto op) {
-    if (!op.getScope())
+    if (!op.getScope() && il.debugScope)
       op.getScopeMutable().assign(il.debugScope);
   };
   if (auto varOp = dyn_cast<debug::VariableOp>(op))
     return updateDebugScope(varOp), false;
   if (auto scopeOp = dyn_cast<debug::ScopeOp>(op))
     return updateDebugScope(scopeOp), false;
+  if (auto infoOp = dyn_cast<debug::ModuleInfoOp>(op))
+    return updateDebugScope(infoOp), false;
 
   // Prefix the "name" attribute, when present.
   if (auto nameAttr = op->getAttrOfType<StringAttr>("name"))
@@ -1637,14 +1645,38 @@ bool Inliner::rename(StringRef prefix, Operation *op, InliningLevel &il) {
   return newSymAttr != oldSymAttr;
 }
 
+static debug::ModuleInfoOp getModuleInfo(FModuleOp module) {
+  for (auto info : module.getBodyBlock()->getOps<debug::ModuleInfoOp>())
+    if (!info.getScope())
+      return info;
+  return {};
+}
+
 bool Inliner::renameInstance(StringRef prefix, InliningLevel &il,
                              Operation *oldInst, Operation *newInst) {
-  // TODO: No way yet to annotate an explicit parent scope on instances.
-  // Just emit a note in debug runs until this is resolved.
-  LLVM_DEBUG({
-    if (il.debugScope)
-      llvm::dbgs() << "Discarding parent debug scope for " << *oldInst << "\n";
-  });
+  // A normal instance retains its own scope inside the inlined parent.
+  // Instance choices have no scope operand and stay in the enclosing module.
+  if (auto inst = dyn_cast<InstanceOp>(newInst);
+      il.debugScope && inst && !inst.getScope()) {
+    OpBuilder builder(inst);
+    auto moduleName = inst.getModuleNameAttr().getAttr();
+    auto *target = symbolTable.lookup(inst.getModuleName());
+    debug::ModuleInfoOp info;
+    if (auto module = dyn_cast_or_null<FModuleOp>(target))
+      info = getModuleInfo(module);
+    if (info)
+      moduleName = info.getTypeNameAttr();
+    else if (auto ext = dyn_cast_or_null<FExtModuleOp>(target))
+      if (auto sourceName = ext.getSourceNameAttr())
+        moduleName = sourceName;
+    auto scope = debug::ScopeOp::create(builder, inst.getLoc(),
+                                        inst.getInstanceNameAttr(), moduleName,
+                                        il.debugScope);
+    inst.getScopeMutable().assign(scope);
+    if (info)
+      debug::ModuleInfoOp::create(builder, info.getLoc(), moduleName,
+                                  info.getParamsAttr(), scope);
+  }
 
   auto oldInstSym = getInnerSymName(oldInst);
   auto symbolChanged = rename(prefix, newInst, il);
@@ -1839,6 +1871,18 @@ void Inliner::mapPortsToWires(StringRef prefix, InliningLevel &il,
 /// annotation contexts, and add it to the level.
 void Inliner::cloneAndRename(StringRef prefix, InliningLevel &il,
                              IRMapping &mapper, Operation &op) {
+  if (auto current = dyn_cast<debug::CurrentScopeOp>(op)) {
+    if (il.debugScope) {
+      mapper.map(current.getResult(), il.debugScope);
+      return;
+    }
+  }
+
+  // Reusing an explicit scope must not overwrite its module metadata.
+  if (auto info = dyn_cast<debug::ModuleInfoOp>(op))
+    if (il.reuseDebugScope && !info.getScope())
+      return;
+
   // Clone and rename.
   //
   // Annotations are copied verbatim: the walk only records which contexts own
@@ -1999,7 +2043,11 @@ LogicalResult Inliner::processInto(StringRef prefix, InliningLevel &il,
 
     InliningLevel childIL(il.mic, childModule);
     setActiveNLAsForChild(il.activeNLAs, childIL, instance);
-    createDebugScope(childIL, instance, il.debugScope);
+    // An instance moved here by an earlier inliner run keeps its scope.
+    Value parentScope = il.debugScope;
+    if (auto scope = instance.getScope())
+      parentScope = mapper.lookupOrDefault(scope);
+    createDebugScope(childIL, instance, parentScope);
 
     // Create the wire mapping for results + ports.
     auto nestedPrefix = (prefix + instance.getName() + "_").str();
@@ -2052,7 +2100,7 @@ LogicalResult Inliner::processInstances(FModuleOp module, bool flatten) {
     InliningLevel childIL(mic, target);
     setActiveNLAsForChild(/* Activate all through this instance */ std::nullopt,
                           childIL, instance);
-    createDebugScope(childIL, instance);
+    createDebugScope(childIL, instance, instance.getScope());
 
     auto nestedPrefix = (instance.getName() + "_").str();
     mapPortsToWires(nestedPrefix, childIL, mapper);
@@ -2076,9 +2124,18 @@ LogicalResult Inliner::processInstances(FModuleOp module, bool flatten) {
 
 void Inliner::createDebugScope(InliningLevel &il, InstanceOp instance,
                                Value parentScope) {
+  if (instance.getScope()) {
+    il.debugScope = parentScope;
+    il.reuseDebugScope = true;
+    return;
+  }
+  if (!emitDebugInfo)
+    return;
+  auto info = getModuleInfo(il.childModule);
   auto op = debug::ScopeOp::create(
       il.mic.b, instance.getLoc(), instance.getInstanceNameAttr(),
-      instance.getModuleNameAttr().getAttr(), parentScope);
+      info ? info.getTypeNameAttr() : instance.getModuleNameAttr().getAttr(),
+      parentScope);
   debugScopes.push_back(op);
   il.debugScope = op;
 }
@@ -2476,7 +2533,8 @@ class InlinerPass : public circt::firrtl::impl::InlinerBase<InlinerPass> {
 
     // Run Inlining: Clone (P3), and writeback (P4).
     CircuitNamespace circuitNamespace(circuit);
-    Inliner inliner(circuit, symbolTable, circuitNamespace, *facts, nlaPlanner);
+    Inliner inliner(circuit, symbolTable, circuitNamespace, *facts, nlaPlanner,
+                    emitDebugInfo);
     if (failed(inliner.run()))
       signalPassFailure();
 

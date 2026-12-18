@@ -977,7 +977,10 @@ static LogicalResult legalizeHWModule(Block &block,
 
     // Move debug operations to the end of the block.
     if (isa<debug::DebugDialect>(op.getDialect())) {
-      debugOpsToMoveToEnd.push_back(&op);
+      // Scope producers can have hardware-instance users earlier in the block.
+      if (!llvm::any_of(op.getResultTypes(),
+                        [](Type t) { return isa<debug::ScopeType>(t); }))
+        debugOpsToMoveToEnd.push_back(&op);
       continue;
     }
 

@@ -13,6 +13,7 @@
 #ifndef CIRCT_DIALECT_HW_HWSTRUCTURE_TD
 #define CIRCT_DIALECT_HW_HWSTRUCTURE_TD
 
+include "circt/Dialect/Debug/DebugScopeType.td"
 include "circt/Dialect/HW/HWAttributes.td"
 include "circt/Dialect/HW/HWDialect.td"
 include "circt/Dialect/HW/HWOpInterfaces.td"
@@ -239,6 +240,9 @@ def HWModuleExternOp : HWModuleOpBase<"module.extern"> {
     module name in Verilog we can use.  TODO: This is a hack because we don't
     have proper parameterization in the hw.dialect.  We need a way to represent
     parameterized types instead of just concrete types.
+
+    The optional 'sourceName' attribute is the source-language class of the
+    module, for debug info.
   }];
   let arguments = (ins SymbolNameAttr:$sym_name,
                        OptionalAttr<StrAttr>:$sym_visibility,
@@ -246,7 +250,8 @@ def HWModuleExternOp : HWModuleOpBase<"module.extern"> {
                        OptionalAttr<DictArrayAttr>:$per_port_attrs,
                        OptionalAttr<LocationArrayAttr>:$port_locs,
                        ParamDeclArrayAttr:$parameters,
-                       OptionalAttr<StrAttr>:$verilogName);
+                       OptionalAttr<StrAttr>:$verilogName,
+                       OptionalAttr<StrAttr>:$sourceName);
   let results = (outs);
   let regions = (region AnyRegion:$body);
 
@@ -443,7 +448,8 @@ class HWInstanceOpBase<string mnemonic, list<Trait> traits = []> :
   }];
 }
 
-def InstanceOp : HWInstanceOpBase<"instance", [HWInstanceLike]> {
+def InstanceOp : HWInstanceOpBase<"instance", [HWInstanceLike,
+                                                AttrSizedOperandSegments]> {
   let summary = "Create an instance of a module";
   let description = [{
     This represents an instance of a module. The inputs and outputs are
@@ -452,11 +458,16 @@ def InstanceOp : HWInstanceOpBase<"instance", [HWInstanceLike]> {
 
     Any parameters in the "old" format (slated to be removed) are stored in the
     `oldParameters` dictionary.
+
+    The optional `scope` operand places the instance in a `dbg.scope` for
+    debug info, e.g. an instance that came from an inlined module. It is not
+    a port and does not change the emitted Verilog.
   }];
 
   let arguments = (ins StrAttr:$instanceName,
                        FlatSymbolRefAttr:$moduleName,
                        Variadic<AnyType>:$inputs,
+                       Optional<DebugScopeType>:$scope,
                        StrArrayAttr:$argNames, StrArrayAttr:$resultNames,
                        ParamDeclArrayAttr:$parameters,
                        OptionalAttr<InnerSymAttr>:$inner_sym,
@@ -464,6 +475,31 @@ def InstanceOp : HWInstanceOpBase<"instance", [HWInstanceLike]> {
   let results = (outs Variadic<AnyType>:$results);
 
   let builders = [
+    /// Create an instance without a debug scope.
+    OpBuilder<(ins "::mlir::TypeRange":$results,
+                   "::mlir::StringAttr":$instanceName,
+                   "::mlir::FlatSymbolRefAttr":$moduleName,
+                   "::mlir::ValueRange":$inputs, "::mlir::ArrayAttr":$argNames,
+                   "::mlir::ArrayAttr":$resultNames,
+                   "::mlir::ArrayAttr":$parameters,
+                   "InnerSymAttr":$innerSym,
+                   CArg<"::mlir::UnitAttr", "{}">:$doNotPrint), [{
+      build($_builder, $_state, results, instanceName, moduleName, inputs,
+            /*scope=*/::mlir::Value(), argNames, resultNames, parameters,
+            innerSym, doNotPrint);
+    }]>,
+    OpBuilder<(ins "::mlir::TypeRange":$results,
+                   "::llvm::StringRef":$instanceName,
+                   "::llvm::StringRef":$moduleName,
+                   "::mlir::ValueRange":$inputs, "::mlir::ArrayAttr":$argNames,
+                   "::mlir::ArrayAttr":$resultNames,
+                   "::mlir::ArrayAttr":$parameters,
+                   "InnerSymAttr":$innerSym,
+                   CArg<"bool", "false">:$doNotPrint), [{
+      build($_builder, $_state, results, instanceName, moduleName, inputs,
+            /*scope=*/::mlir::Value(), argNames, resultNames, parameters,
+            innerSym, doNotPrint);
+    }]>,
     /// Create a instance that refers to a known module.
     OpBuilder<(ins "Operation*":$module, "StringAttr":$name,
                    "ArrayRef<Value>":$inputs,

@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "circt/Dialect/Debug/DebugOps.h"
 #include "circt/Dialect/HW/HWInstanceGraph.h"
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/HWPasses.h"
@@ -37,6 +38,13 @@ using mlir::InlinerInterface;
 
 using HierPathTable = DenseMap<hw::InnerRefAttr, SmallVector<hw::HierPathOp>>;
 
+static debug::ModuleInfoOp getModuleInfo(HWModuleOp module) {
+  for (auto info : module.getBodyBlock()->getOps<debug::ModuleInfoOp>())
+    if (!info.getScope())
+      return info;
+  return {};
+}
+
 namespace {
 
 // Cache the inner symbol attribute name to avoid repeated lookups
@@ -65,18 +73,25 @@ struct PrefixingInliner : public InlinerInterface {
   DenseMap<StringAttr, StringAttr> *symMapping;
   mlir::AttrTypeReplacer *replacer;
   HierPathTable *pathsTable;
+  hw::InstanceGraph &instanceGraph;
   hw::InnerRefAttr instanceRef;
+  /// Debug scope of the inlined instance, or null if none was created.
+  Value debugScope;
+  bool ownsDebugScope;
 
   PrefixingInliner(MLIRContext *context, StringRef prefix,
                    InnerSymbolNamespace *ns, HWModuleOp parentModule,
                    HWModuleOp sourceModule,
                    DenseMap<StringAttr, StringAttr> *symMapping,
                    mlir::AttrTypeReplacer *replacer, HierPathTable *pathsTable,
-                   hw::InnerRefAttr instanceRef)
+                   hw::InstanceGraph &instanceGraph,
+                   hw::InnerRefAttr instanceRef, Value debugScope,
+                   bool ownsDebugScope)
       : InlinerInterface(context), prefix(prefix), ns(ns),
         parentModule(parentModule), sourceModule(sourceModule),
         symMapping(symMapping), replacer(replacer), pathsTable(pathsTable),
-        instanceRef(instanceRef) {}
+        instanceGraph(instanceGraph), instanceRef(instanceRef),
+        debugScope(debugScope), ownsDebugScope(ownsDebugScope) {}
 
   bool isLegalToInline(Region *dest, Region *src, bool wouldBeCloned,
                        IRMapping &valueMapping) const override {
@@ -97,12 +112,83 @@ struct PrefixingInliner : public InlinerInterface {
       iterator_range<Region::iterator> inlinedBlocks) override {
     for (Block &block : inlinedBlocks)
       block.walk([&](Operation *op) {
+        if (auto info = dyn_cast<debug::ModuleInfoOp>(op)) {
+          if (debugScope && !ownsDebugScope && !info.getScope()) {
+            info.erase();
+            return;
+          }
+        }
+        if (auto current = dyn_cast<debug::CurrentScopeOp>(op)) {
+          if (debugScope) {
+            current.replaceAllUsesWith(debugScope);
+            current.erase();
+            return;
+          }
+        }
+        // Debug operations are placed in the instance's scope instead of
+        // being renamed.
+        if (updateDebugScope(op))
+          return;
         updateNames(op);
         updateInnerSymbols(op);
       });
 
     // Update hierarchical paths that reference the inlined instance
     updateHierPaths();
+  }
+
+  /// Give debug operations and instances that used the inlined module's
+  /// implicit scope the scope of the inlined instance. Returns true for debug
+  /// operations, whose names are not prefixed.
+  bool updateDebugScope(Operation *op) {
+    auto update = [&](auto op) {
+      if (debugScope && !op.getScope())
+        op.getScopeMutable().assign(debugScope);
+    };
+    if (auto varOp = dyn_cast<debug::VariableOp>(op)) {
+      update(varOp);
+      return true;
+    }
+    if (auto scopeOp = dyn_cast<debug::ScopeOp>(op)) {
+      update(scopeOp);
+      return true;
+    }
+    if (auto infoOp = dyn_cast<debug::ModuleInfoOp>(op)) {
+      update(infoOp);
+      return true;
+    }
+    if (auto instOp = dyn_cast<debug::InstanceOp>(op)) {
+      update(instOp);
+      return true;
+    }
+    if (auto inst = dyn_cast<InstanceOp>(op);
+        debugScope && inst && !inst.getScope()) {
+      OpBuilder builder(inst);
+      auto moduleName = inst.getModuleNameAttr().getAttr();
+      auto *target =
+          instanceGraph.lookup(moduleName)->getModule().getOperation();
+      debug::ModuleInfoOp info;
+      if (auto module = dyn_cast_or_null<HWModuleOp>(target))
+        info = getModuleInfo(module);
+      if (info)
+        moduleName = info.getTypeNameAttr();
+      else if (auto ext = dyn_cast_or_null<HWModuleExternOp>(target))
+        if (auto sourceName = ext.getSourceNameAttr())
+          moduleName = sourceName;
+      auto scope = debug::ScopeOp::create(builder, inst.getLoc(),
+                                          inst.getInstanceNameAttr(),
+                                          moduleName, debugScope);
+      inst.getScopeMutable().assign(scope);
+      if (info)
+        debug::ModuleInfoOp::create(builder, info.getLoc(), moduleName,
+                                    info.getParamsAttr(), scope);
+    }
+    return isa_and_nonnull<debug::DebugDialect>(op->getDialect());
+  }
+
+  void finalizeDebugScope() {
+    if (ownsDebugScope && debugScope.use_empty())
+      debugScope.getDefiningOp()->erase();
   }
 
   void updateHierPaths() const {
@@ -203,6 +289,29 @@ bool FlattenModulesPass::shouldInline(HWModuleOp module,
 
 void FlattenModulesPass::runOnOperation() {
   auto &instanceGraph = getAnalysis<hw::InstanceGraph>();
+  // Preserve scopes above debug declarations even when the intervening
+  // modules have no declarations themselves.
+  DenseSet<InstanceGraphNode *> hasDebugInfo;
+  SmallVector<InstanceGraphNode *> debugAncestors;
+  for (auto *node : instanceGraph)
+    if (auto module =
+            dyn_cast_or_null<HWModuleOp>(node->getModule().getOperation()))
+      if (module
+              .walk([](Operation *op) {
+                return isa_and_nonnull<debug::DebugDialect>(op->getDialect())
+                           ? WalkResult::interrupt()
+                           : WalkResult::advance();
+              })
+              .wasInterrupted() &&
+          hasDebugInfo.insert(node).second)
+        debugAncestors.push_back(node);
+  while (!debugAncestors.empty()) {
+    auto *node = debugAncestors.pop_back_val();
+    for (auto *use : node->uses())
+      if (hasDebugInfo.insert(use->getParent()).second)
+        debugAncestors.push_back(use->getParent());
+  }
+
   DenseSet<Operation *> handled;
 
   InlinerConfig config;
@@ -316,10 +425,25 @@ void FlattenModulesPass::runOnOperation() {
         if (auto sym = inst.getInnerSymAttr())
           instanceRef = inst.getInnerRef();
 
-        PrefixingInliner inliner(&getContext(), inst.getInstanceName(),
-                                 nsPtr.get(), parentModule, module,
-                                 &oldToNewInnerSyms, &instanceReplacer,
-                                 &pathsTable, instanceRef);
+        // Scope for the debug info of the inlined body. It is erased below
+        // if nothing ended up in it. An explicit scope on the instance is
+        // used as-is instead of creating a new one.
+        OpBuilder builder(inst);
+        Value debugScope = inst.getScope();
+        bool ownsDebugScope = false;
+        if (!debugScope && hasDebugInfo.contains(node)) {
+          auto info = getModuleInfo(module);
+          debugScope = debug::ScopeOp::create(
+              builder, inst.getLoc(), inst.getInstanceNameAttr(),
+              info ? info.getTypeNameAttr() : module.getModuleNameAttr(),
+              Value());
+          ownsDebugScope = true;
+        }
+
+        PrefixingInliner inliner(
+            &getContext(), inst.getInstanceName(), nsPtr.get(), parentModule,
+            module, &oldToNewInnerSyms, &instanceReplacer, &pathsTable,
+            instanceGraph, instanceRef, debugScope, ownsDebugScope);
 
         if (failed(mlir::inlineRegion(inliner, config.getCloneCallback(),
                                       &module.getBody(), inst, inst.getInputs(),
@@ -332,6 +456,7 @@ void FlattenModulesPass::runOnOperation() {
         }
 
         inst.erase();
+        inliner.finalizeDebugScope();
         if (isLastModuleUse)
           module->erase();
       }

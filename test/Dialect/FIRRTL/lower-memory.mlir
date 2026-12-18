@@ -1,4 +1,5 @@
 // RUN: circt-opt -firrtl-lower-memory %s | FileCheck %s
+// RUN: circt-opt -firrtl-lower-memory=emit-debug-info %s | FileCheck %s --check-prefix=DEBUG
 
 // Test basic lowering of the three port types.
 // CHECK-LABEL: firrtl.circuit "ReadWrite" {
@@ -8,8 +9,11 @@ firrtl.circuit "ReadWrite" {
 // CHECK:   firrtl.matchingconnect %MReadWrite_ext_RW0_addr, %RW0_addr
 // CHECK:   firrtl.matchingconnect %RW0_rdata, %MReadWrite_ext_RW0_rdata
 // CHECK: }
+// DEBUG-LABEL: firrtl.module @ReadWrite() {
 firrtl.module @ReadWrite() {
   %MReadWrite_readwrite = firrtl.mem Undefined {depth = 12 : i64, name = "MReadWrite", portNames = ["readwrite"], readLatency = 1 : i32, writeLatency = 1 : i32} : !firrtl.bundle<addr: uint<4>, en: uint<1>, clk: clock, rdata flip: uint<42>, wmode: uint<1>, wdata: uint<42>, wmask: uint<1>>
+  // DEBUG: %[[SCOPE:.+]] = dbg.current_scope
+  // DEBUG-NEXT: {{.*}}firrtl.instance MReadWrite @MReadWrite({{.*}}) scope %[[SCOPE]]
   // CHECK: firrtl.instance MReadWrite  @MReadWrite(in RW0_addr: !firrtl.uint<4>, in RW0_en: !firrtl.uint<1>, in RW0_clk: !firrtl.clock, in RW0_wmode: !firrtl.uint<1>, in RW0_wdata: !firrtl.uint<42>, out RW0_rdata: !firrtl.uint<42>)
 }
 }

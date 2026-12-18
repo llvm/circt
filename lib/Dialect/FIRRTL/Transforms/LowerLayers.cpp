@@ -1139,6 +1139,13 @@ LogicalResult LowerLayersPass::runOnModuleBody(FModuleOp moduleOp,
 
     return WalkResult::advance();
   });
+  if (!result.wasInterrupted() && emitDebugInfo) {
+    for (auto *op : llvm::make_first_range(createdInstances)) {
+      OpBuilder builder(op);
+      auto scope = debug::CurrentScopeOp::create(builder, op->getLoc());
+      cast<InstanceOp>(op).getScopeMutable().assign(scope.getResult());
+    }
+  }
   return success(!result.wasInterrupted());
 }
 

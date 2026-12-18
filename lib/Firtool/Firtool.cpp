@@ -43,12 +43,21 @@ addPreprocessCircuitPasses(mlir::OpPassManager &cpm,
        /*ignoreAnnotationUnknown=*/opt.shouldDisableUnknownAnnotations(),
        /*noRefTypePorts=*/opt.shouldLowerNoRefTypePortAnnotations()}));
 
-  if (opt.shouldEnableDebugInfo())
-    cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createMaterializeDebugInfo());
-
   cpm.addPass(firrtl::createLowerIntmodules(
       {/*fixupEICGWrapper=*/opt.shouldFixupEICGWrapper()}));
-  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createLowerIntrinsics());
+  cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createLowerIntrinsics(
+      {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
+  // `firrtl.class` is not an FModuleOp, so it needs its own nest. Debug
+  // intrinsics in class bodies are only erased, with a warning under -g.
+  cpm.nest<firrtl::ClassOp>().addPass(firrtl::createLowerIntrinsics(
+      {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
+  // Without -g, the source class names of extmodules are dropped before Dedup.
+  if (!opt.shouldEnableDebugInfo())
+    cpm.nest<firrtl::FExtModuleOp>().addPass(
+        firrtl::createLowerIntrinsics({/*emitDebugInfo=*/false}));
+
+  if (opt.shouldEnableDebugInfo())
+    cpm.addNestedPass<firrtl::FModuleOp>(firrtl::createMaterializeDebugInfo());
 
   return success();
 }
@@ -75,7 +84,8 @@ static void addDesignMetadataPasses(mlir::OpPassManager &cpm,
   // This pass must be run after InjectDUTHierarchy.
   //
   // TODO: This pass should be deleted along with InjectDUTHierarchy.
-  cpm.addPass(firrtl::createExtractInstances());
+  cpm.addPass(firrtl::createExtractInstances(
+      {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
 }
 
 static LogicalResult
@@ -87,7 +97,8 @@ addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
   // use by ExtractInstances.  This pass should be run before ExtractInstances.
   //
   // TODO: This pass should be deleted.
-  cpm.addPass(firrtl::createInjectDUTHierarchy());
+  cpm.addPass(firrtl::createInjectDUTHierarchy(
+      {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
 
   if (!opt.shouldDisableOptimization()) {
     if (opt.shouldDisableCSEinClasses())
@@ -176,7 +187,8 @@ addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
   if (opt.shouldConvertProbesToSignals())
     cpm.addPass(firrtl::createProbesToSignals());
 
-  cpm.addPass(firrtl::createInliner());
+  cpm.addPass(
+      firrtl::createInliner({/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
 
   cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createLayerMerge());
 
@@ -198,7 +210,8 @@ addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
     cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createInferReadWrite());
 
   if (opt.shouldReplaceSequentialMemories())
-    cpm.addPass(firrtl::createLowerMemory());
+    cpm.addPass(firrtl::createLowerMemory(
+        {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
 
   if (!opt.shouldDisableOptimization())
     cpm.addPass(firrtl::createIMConstProp());
@@ -232,7 +245,8 @@ addCHIRRTLToLowFIRRTLCircuitPasses(mlir::OpPassManager &cpm,
     cpm.addPass(firrtl::createIMDeadCodeElim());
     if (opt.shouldInlineInputOnlyModules()) {
       cpm.addPass(firrtl::createAnnotateInputOnlyModules());
-      cpm.addPass(firrtl::createInliner());
+      cpm.addPass(firrtl::createInliner(
+          {/*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
       cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
     }
   }
@@ -324,7 +338,9 @@ addLowFIRRTLToHWCircuitPasses(mlir::OpPassManager &cpm,
   // TODO: Improve LowerLayers to avoid the need for canonicalization. See:
   //   https://github.com/llvm/circt/issues/7896
 
-  cpm.addPass(firrtl::createLowerLayers({opt.getEmitAllBindFiles()}));
+  cpm.addPass(firrtl::createLowerLayers(
+      {/*emitAllBindFiles=*/opt.getEmitAllBindFiles(),
+       /*emitDebugInfo=*/opt.shouldEnableDebugInfo()}));
   if (!opt.shouldDisableOptimization())
     cpm.nest<firrtl::FModuleOp>().addPass(createSimpleCanonicalizerPass());
 

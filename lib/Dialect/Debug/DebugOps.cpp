@@ -9,10 +9,32 @@
 #include "circt/Dialect/Debug/DebugOps.h"
 #include "mlir/IR/OpImplementation.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/StringExtras.h"
 
 using namespace circt;
 using namespace debug;
 using namespace mlir;
+
+static bool isExtLanguage(StringRef lang) {
+  return !lang.empty() && llvm::isLower(lang.front()) &&
+         llvm::all_of(lang, [](char c) {
+           return llvm::isLower(c) || llvm::isDigit(c) || c == '_';
+         });
+}
+
+static LogicalResult verifyExt(Operation *op, DictionaryAttr ext) {
+  if (!ext)
+    return success();
+  for (auto entry : ext) {
+    auto lang = entry.getName().getValue();
+    if (!isExtLanguage(lang))
+      return op->emitOpError("ext key '")
+             << lang << "' is not a lowercase language name";
+    if (!isa<StringAttr>(entry.getValue()))
+      return op->emitOpError("ext value of '") << lang << "' must be a string";
+  }
+  return success();
+}
 
 //===----------------------------------------------------------------------===//
 // StructOp
@@ -79,6 +101,14 @@ void StructOp::print(OpAsmPrinter &printer) {
   }
 }
 
+LogicalResult StructOp::verify() {
+  if (auto flips = getFlips(); flips && flips->size() != getFields().size())
+    return emitOpError("number of flips (")
+           << flips->size() << ") and fields (" << getFields().size()
+           << ") must match";
+  return success();
+}
+
 //===----------------------------------------------------------------------===//
 // ArrayOp
 //===----------------------------------------------------------------------===//
@@ -119,8 +149,35 @@ void ArrayOp::print(OpAsmPrinter &printer) {
 //===----------------------------------------------------------------------===//
 // Generated operation code
 //===----------------------------------------------------------------------===//
+#include "circt/Dialect/Debug/DebugEnums.cpp.inc"
+
 #define GET_OP_CLASSES
 #include "circt/Dialect/Debug/Debug.cpp.inc"
+
+//===----------------------------------------------------------------------===//
+// InstanceOp
+//===----------------------------------------------------------------------===//
+
+StringAttr ModuleOp::getNameAttr() { return getSymNameAttr(); }
+
+SymbolTable::Visibility ModuleOp::getVisibility() {
+  return SymbolTable::Visibility::Public;
+}
+
+void ModuleOp::setVisibility(SymbolTable::Visibility) {}
+
+LogicalResult ModuleOp::verify() {
+  if (getTypeName().empty())
+    return emitOpError("has an empty type name");
+  return verifyExt(*this, getExtAttr());
+}
+
+LogicalResult InstanceOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  auto moduleRef = getModuleRefAttr();
+  if (!symbolTable.lookupNearestSymbolFrom<ModuleOp>(*this, moduleRef))
+    return emitOpError() << "references unknown debug module " << moduleRef;
+  return success();
+}
 
 //===----------------------------------------------------------------------===//
 // ValueOp

@@ -11,11 +11,15 @@
 
 #include "mlir/Bytecode/BytecodeOpInterface.h"
 #include "mlir/IR/OpImplementation.h"
+#include "mlir/IR/SymbolTable.h"
 #include "mlir/Interfaces/InferTypeOpInterface.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 
 #include "circt/Dialect/Debug/DebugDialect.h"
 #include "circt/Dialect/Debug/DebugTypes.h"
+
+// Enum definitions generated from `DebugOps.td`
+#include "circt/Dialect/Debug/DebugEnums.h.inc"
 
 // Operation definitions generated from `Debug.td`
 #define GET_OP_CLASSES
