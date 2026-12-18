@@ -12,7 +12,6 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/ADT/EquivalenceClasses.h"
-#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/Regex.h"
 #include "llvm/Support/raw_ostream.h"
@@ -20,26 +19,6 @@
 #include "Handler.h"
 
 using namespace llvm;
-
-namespace {
-namespace options {
-
-cl::OptionCategory cat{"SiFive Clock Spec JSON Options"};
-cl::list<std::string> sifiveClockDomainAsync{
-    "sifive-clock-domain-async",
-    cl::desc("indicate that a specific clock domain should be treated as "
-             "'async' indicating that any of its associations should be "
-             "put under the 'asynchronous_ports' grouping"),
-    cl::Prefix, cl::cat(cat)};
-cl::list<std::string> sifiveClockDomainStatic{
-    "sifive-clock-domain-static",
-    cl::desc("indicate that a specific clock domain should be treated as "
-             "'static' indicating that any of its associations should be "
-             "put under the 'static_ports' grouping"),
-    cl::Prefix, cl::cat(cat)};
-
-} // namespace options
-} // namespace
 
 namespace circt {
 namespace handlers {
@@ -76,6 +55,19 @@ struct SynchronousData {
 
 namespace {
 
+class CustomFlags {
+public:
+  bool isStatic = false;
+  bool isAsync = false;
+
+  /// Read the optional Clock Spec JSON flags from a domain's custom payload.
+  static FailureOr<CustomFlags> get(om::evaluator::ObjectValue *domain);
+
+private:
+  static FailureOr<bool> getBool(om::evaluator::ObjectValue *custom,
+                                 StringRef fieldName);
+};
+
 /// The fields of a ClockDomain object.
 class ClockDomain {
 public:
@@ -84,6 +76,7 @@ public:
   om::evaluator::ObjectValue *source = nullptr;
   StringAttr sourceName;
   StringAttr relationship;
+  CustomFlags extra;
 
   /// Read `object`.  Fail after emitting errors if it is unknown, does not
   /// match the schema, or has unknown or invalid fields.
@@ -101,6 +94,67 @@ private:
 };
 
 } // namespace
+
+FailureOr<CustomFlags> CustomFlags::get(om::evaluator::ObjectValue *domain) {
+  auto field = domain->getField("extra_out");
+  if (mlir::failed(field))
+    return failure();
+
+  auto *option = dyn_cast<om::evaluator::OptionValue>(field->get());
+  if (!option)
+    return emitError(domain->getLoc())
+           << "field 'extra_out' is not an option value";
+  if (option->isUnknown())
+    return emitError(domain->getLoc())
+           << "domain of class '" << domain->getClassOp().getSymName()
+           << "' has no known option value for field 'extra_out'";
+  if (!option->hasValue())
+    return CustomFlags{};
+
+  auto *custom = dyn_cast<om::evaluator::ObjectValue>(option->getValue().get());
+  if (!custom || custom->isUnknown() ||
+      custom->getClassOp().getSymName() != "ClockSpecJSONCustom")
+    return emitError(domain->getLoc())
+           << "field 'extra_out' must reference a known "
+              "'ClockSpecJSONCustom' object";
+
+  auto isStatic = getBool(custom, "isStatic");
+  if (mlir::failed(isStatic))
+    return failure();
+  auto isAsync = getBool(custom, "isAsync");
+  if (mlir::failed(isAsync))
+    return failure();
+  if (*isStatic && *isAsync)
+    return emitError(custom->getLoc())
+           << "ClockSpecJSONCustom fields 'isStatic' and 'isAsync' "
+              "cannot both be true";
+  return CustomFlags{*isStatic, *isAsync};
+}
+
+/// Read a known i1 value from a ClockSpecJSONCustom object.
+FailureOr<bool> CustomFlags::getBool(om::evaluator::ObjectValue *custom,
+                                     StringRef fieldName) {
+  auto field = custom->getField(fieldName);
+  if (mlir::failed(field))
+    return failure();
+
+  // An Any field can evaluate to a BoolAttr too; require a declared i1.
+  auto fieldType = custom->getClassOp().getFieldType(
+      StringAttr::get(custom->getContext(), fieldName));
+  if (!fieldType || !fieldType->isSignlessInteger(1))
+    return emitError(custom->getLoc()) << "ClockSpecJSONCustom field '"
+                                       << fieldName << "' must have type i1";
+
+  BoolAttr attr;
+  if (auto *value = dyn_cast<om::evaluator::AttributeValue>(field->get());
+      value && !value->isUnknown())
+    attr = value->getAs<BoolAttr>();
+  if (!attr)
+    return emitError(custom->getLoc())
+           << "ClockSpecJSONCustom field '" << fieldName
+           << "' has no known Boolean value";
+  return attr.getValue();
+}
 
 FailureOr<ClockDomain> ClockDomain::get(om::evaluator::ObjectValue *object) {
   auto cls = object->getClassOp();
@@ -141,6 +195,13 @@ FailureOr<ClockDomain> ClockDomain::get(om::evaluator::ObjectValue *object) {
   result.relationship = getString(object, "relationship_out");
   failed |= !result.relationship;
 
+  auto customFlags = CustomFlags::get(object);
+  if (mlir::failed(customFlags)) {
+    failed = true;
+  } else {
+    result.extra = *customFlags;
+  }
+
   if (failed)
     return failure();
   return result;
@@ -156,7 +217,8 @@ LogicalResult ClockDomain::verifySchema(om::ClassLike cls) {
       {"source_out", om::OptionType::get(om::AnyType::get(context))},
       {"relationship_out", stringType},
       {"clockGates_out",
-       om::RegistryType::get(context, om::FrozenPathType::get(context))}};
+       om::RegistryType::get(context, om::FrozenPathType::get(context))},
+      {"extra_out", om::OptionType::get(om::AnyType::get(context))}};
   bool failed = false;
   for (auto [fieldName, type] : schema) {
     auto fieldType = cls.getFieldType(StringAttr::get(context, fieldName));
@@ -309,12 +371,8 @@ public:
         domainRelationships[name] = {source, kind};
       }
 
-      // Add to async ports if the name matches a provided option.
-      bool isAsync =
-          llvm::any_of(options::sifiveClockDomainAsync, [&](auto asyncName) {
-            return asyncName == name.getValue();
-          });
-      if (isAsync) {
+      // Add to async ports when the custom payload marks this domain async.
+      if (domain->extra.isAsync) {
         for (auto &association : associations) {
           if (auto ref = getAssociationRef(association.get()))
             asyncPorts.push_back(ref);
@@ -324,12 +382,8 @@ public:
         continue;
       }
 
-      // Add to static ports if the name matches a provided option.
-      bool isStatic =
-          llvm::any_of(options::sifiveClockDomainStatic, [&](auto staticName) {
-            return staticName == name.getValue();
-          });
-      if (isStatic) {
+      // Add to static ports when the custom payload marks this domain static.
+      if (domain->extra.isStatic) {
         for (auto &association : associations) {
           if (auto ref = getAssociationRef(association.get()))
             staticPorts.push_back(ref);
