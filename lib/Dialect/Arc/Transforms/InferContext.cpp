@@ -77,8 +77,8 @@ private:
   /// Walk the region and wire-in the inferred context.
   void updateRegion(Region *region, SymbolTableCollection &symbolTable);
 
-  /// Initial, eval, and final functions of models, which provide context
-  /// derived from their storage argument.
+  /// Initial, eval, and final functions of models, which take the context as
+  /// their argument.
   llvm::SmallDenseSet<FunctionOpInterface> modelFunctionSet;
   /// Functions providing context.
   llvm::SmallDenseSet<FunctionOpInterface> hasContextSet;
@@ -100,10 +100,8 @@ void InferContextPass::updateRegion(Region *region,
   // Obtain the inferred context value.
   Value inferredContextVal = {};
   if (auto modelOp = llvm::dyn_cast<ModelOp>(region->getParentOp())) {
-    // Arc model op body: Context derived from the storage argument.
-    auto storageArg = region->getArgument(0);
-    inferredContextVal =
-        AsContextOp::create(rewriter, modelOp->getLoc(), storageArg);
+    // Arc model op body: The context is the body's argument.
+    inferredContextVal = region->getArgument(0);
     LLVM_DEBUG(auto fnName = modelOp.getSymName();
                llvm::dbgs()
                << "Updating body of model \"" << fnName << "\"\n";);
@@ -115,10 +113,9 @@ void InferContextPass::updateRegion(Region *region,
         AsContextOp::create(rewriter, instantiateOp->getLoc(), instanceArg);
     LLVM_DEBUG(llvm::dbgs() << "Updating body of instance\n";);
   } else if (containingFn && modelFunctionSet.contains(containingFn)) {
-    // Model initial, eval, or final function: Context derived from the storage
+    // Model initial, eval, or final function: The context is the function's
     // argument.
-    inferredContextVal = AsContextOp::create(rewriter, containingFn->getLoc(),
-                                             region->getArgument(0));
+    inferredContextVal = region->getArgument(0);
     LLVM_DEBUG(llvm::dbgs()
                    << "Updating body of model function \""
                    << containingFn.getNameAttr().getValue() << "\"\n";);

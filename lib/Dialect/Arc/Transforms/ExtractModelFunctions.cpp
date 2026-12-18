@@ -95,9 +95,9 @@ LogicalResult ExtractModelFunctionsPass::extractFromModel(ModelOp modelOp) {
     return failure();
 
   // State allocation replaces all uses of the layout operations with
-  // `arc.storage.get` ops that access the storage argument directly. The
-  // extracted functions rely on this, since the layout operations remain in the
-  // model.
+  // `arc.context.state_offset` ops that access the state through the context
+  // argument directly. The extracted functions rely on this, since the layout
+  // operations remain in the model.
   for (auto &op : modelOp.getBodyBlock())
     if (isLayoutOp(&op) && !op.use_empty())
       return op.emitOpError("has uses; run state allocation before extracting "
