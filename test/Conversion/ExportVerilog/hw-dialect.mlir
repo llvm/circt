@@ -1099,7 +1099,7 @@ hw.module @useRenamedStruct(in %a: !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>
   // CHECK-NEXT:   .r1 (r4)
   // CHECK-NEXT: )
 
-  %0 = sv.struct_field_inout %a["repeat"] : !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>
+  %0 = sv.struct_field_ref %a["repeat"] : !sv.net<!hw.struct<repeat: i1, repeat_0: i1>>
   %1 = sv.read_inout %0 : !sv.net<i1>
   // CHECK: assign r1 = a.repeat_0;
   %2 = hw.struct_extract %read["repeat_0"] : !hw.struct<repeat: i1, repeat_0: i1>
