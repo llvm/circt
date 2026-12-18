@@ -763,7 +763,8 @@ std::optional<int64_t> hw::ArrayType::getBitWidth() const {
 LogicalResult
 UnpackedArrayType::verify(function_ref<InFlightDiagnostic()> emitError,
                           Type innerType, Attribute size) {
-  if (!isHWValueType(innerType))
+  if (!isHWValueType(innerType) &&
+      !getCanonicalType(innerType).hasTrait<UnpackedArrayElementTypeTrait>())
     return emitError() << "invalid element for uarray type";
   return success();
 }

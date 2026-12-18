@@ -84,6 +84,11 @@ hw.module private @invalidInout(in %arg0: !hw.inout<tensor<*xf32>>) { }
 
 // -----
 
+// expected-error @+1 {{invalid element for uarray type}}
+hw.module private @invalidUArray(in %arg0: !hw.uarray<4xf32>) { }
+
+// -----
+
 hw.module @inout(in %a: i42) {
   // expected-error @+1 {{'input' must be InOutType, but got 'i42'}}
   %aget = sv.read_inout %a: i42

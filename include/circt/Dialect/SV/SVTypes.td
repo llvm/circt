@@ -17,7 +17,8 @@ include "circt/Dialect/HW/HWTypes.td"
 include "circt/Dialect/SV/SVDialect.td"
 include "mlir/IR/AttrTypeBase.td"
 
-class SVType<string name> : TypeDef<SVDialect, name> { }
+class SVType<string name, list<Trait> traits = []>
+    : TypeDef<SVDialect, name, traits> { }
 
 //===----------------------------------------------------------------------===//
 // InOut type and related helpers.
@@ -151,7 +152,7 @@ class SVHandleElementConstraint<string value, string handleElement>
 // String type
 //===----------------------------------------------------------------------===//
 
-def SVStringType : SVType<"String"> {
+def SVStringType : SVType<"String", [UnpackedArrayElementTypeTrait]> {
   let summary = "SystemVerilog string data type";
   let description = [{
     The string data type is an ordered collection of characters. Variables of

@@ -49,6 +49,13 @@ struct HWModulePortTypeInterface
   }
 };
 
+/// Marks a type from another dialect as a valid `!hw.uarray` element even
+/// though it is not an HW value type, e.g. `!sv.string`.
+template <typename ConcreteType>
+class UnpackedArrayElementTypeTrait
+    : public mlir::TypeTrait::TraitBase<ConcreteType,
+                                        UnpackedArrayElementTypeTrait> {};
+
 /// Interface for dialects to classify their types as valid probe payloads.
 struct ProbeTypeDialectInterface
     : public mlir::DialectInterface::Base<ProbeTypeDialectInterface> {
