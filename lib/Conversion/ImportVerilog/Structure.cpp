@@ -3513,11 +3513,13 @@ static Value createConditional(ImplicitLocOpBuilder &builder, Type type,
 }
 
 /// Compute the next-state value expression (`syncVal`) to assign to the state
-/// variable on each active clock edge.
+/// variable on each active clock edge. `holdVar` is the register read when
+/// falling back to held state (`qVar` for single-edge UDPs, or the opposite
+/// edge's register for dual-edge UDPs).
 static Value computeSyncNextState(ImplicitLocOpBuilder &builder,
                                   ArrayRef<SyncRow> syncRows,
                                   const SequentialLoweringState &state,
-                                  Value qVar) {
+                                  Value holdVar) {
   // Fast-path for simple D or ~D pass-through when behavior is symmetric
   // across active edges and there is a single data input:
   // 1. No synchronous row depends on the current state (`DontCare`).
@@ -3582,7 +3584,7 @@ static Value computeSyncNextState(ImplicitLocOpBuilder &builder,
   Value qVal = state.qVal;
   std::function<Value()> getQVal = [&]() {
     if (!qVal)
-      qVal = moore::ReadOp::create(builder, qVar);
+      qVal = moore::ReadOp::create(builder, holdVar);
     return qVal;
   };
 
@@ -3625,21 +3627,23 @@ static Value computeSyncNextState(ImplicitLocOpBuilder &builder,
 /// Emit an edge-sensitive `moore.procedure always` for a sequential UDP.
 static void emitSequentialEdgeSensitiveProcedure(
     ImplicitLocOpBuilder &builder, size_t clkIdx, moore::Edge clkEdge,
-    const SequentialTableInfo &table, ArrayRef<Value> seqInputVals,
-    const AsyncConditions &asyncConditions, Value qVal, Value qVar) {
+    ArrayRef<SyncRow> syncRows,
+    const llvm::SmallDenseSet<size_t, 4> &asyncPortIndices,
+    ArrayRef<Value> seqInputVals, const AsyncConditions &asyncConditions,
+    Value qVal, Value qVar, Value holdVar) {
   auto i1RefTy = cast<moore::RefType>(qVar.getType());
   auto i1Ty = cast<moore::IntType>(i1RefTy.getNestedType());
 
   // Collect non-clock and non-async input port indices.
   SmallVector<size_t> syncInputIndices;
   for (auto [i, _] : llvm::enumerate(seqInputVals)) {
-    if (i != clkIdx && !table.asyncPortIndices.contains(i))
+    if (i != clkIdx && !asyncPortIndices.contains(i))
       syncInputIndices.push_back(i);
   }
 
   // Compute synchronous enable terms and identify data inputs.
   SmallVector<size_t, 4> dataInputIndices;
-  Value syncEn = computeSyncEnable(builder, table.syncRows, seqInputVals,
+  Value syncEn = computeSyncEnable(builder, syncRows, seqInputVals,
                                    syncInputIndices, dataInputIndices);
 
   // Construct synchronous next-state value expression.
@@ -3649,7 +3653,7 @@ static void emitSequentialEdgeSensitiveProcedure(
       .i1Ty = i1Ty,
       .qVal = qVal,
   };
-  Value syncVal = computeSyncNextState(builder, table.syncRows, state, qVar);
+  Value syncVal = computeSyncNextState(builder, syncRows, state, holdVar);
 
   // Emit clock net (and async condition net, if present) and
   // `moore.procedure always`.
@@ -3691,12 +3695,25 @@ static void emitSequentialEdgeSensitiveProcedure(
     }
     Value syncEnI1 = moore::ToBuiltinIntOp::create(builder, syncEn);
     Block &syncTrueBlock = procOp.getBody().emplaceBlock();
+    // In dual-edge UDPs, the hold value must be copied from the opposite edge's
+    // register when enable is false so the module-level clock multiplexer
+    // `(clk & q_pos) | (~clk & q_neg)` reflects the current state rather than
+    // a stale half-cycle value.
+    Block *syncFalseBlock =
+        qVar != holdVar ? &procOp.getBody().emplaceBlock() : nullptr;
     Block &syncExitBlock = procOp.getBody().emplaceBlock();
     mlir::cf::CondBranchOp::create(builder, syncEnI1, &syncTrueBlock,
-                                   &syncExitBlock);
+                                   syncFalseBlock ? syncFalseBlock
+                                                  : &syncExitBlock);
     builder.setInsertionPointToEnd(&syncTrueBlock);
     moore::NonBlockingAssignOp::create(builder, qVar, syncVal);
     mlir::cf::BranchOp::create(builder, &syncExitBlock);
+    if (syncFalseBlock) {
+      builder.setInsertionPointToEnd(syncFalseBlock);
+      Value holdVal = moore::ReadOp::create(builder, holdVar);
+      moore::NonBlockingAssignOp::create(builder, qVar, holdVal);
+      mlir::cf::BranchOp::create(builder, &syncExitBlock);
+    }
     builder.setInsertionPointToEnd(&syncExitBlock);
   };
 
@@ -3812,12 +3829,24 @@ FailureOr<moore::SVModuleOp> Context::convertSequentialUserDefinedPrimitiveDef(
     }
   }
 
-  if (clkEdge.has_value() && *clkEdge == moore::Edge::BothEdges) {
-    return mlir::emitError(loc) << "dual-edge sequential UDP `"
-                                << primitive.name << "` is not supported yet";
+  bool usesState = llvm::any_of(table.syncRows,
+                                [](const SyncRow &r) {
+                                  return r.state != UdpLevel::DontCare;
+                                }) ||
+                   llvm::any_of(table.asyncRows, [](const AsyncRow &r) {
+                     return r.state != UdpLevel::DontCare;
+                   });
+
+  // Dual-edge UDPs model state by splitting into posedge and negedge
+  // registers; state feedback across opposite edges is not supported.
+  bool isDualEdge = clkEdge.has_value() && *clkEdge == moore::Edge::BothEdges;
+  if (isDualEdge && usesState) {
+    return mlir::emitError(loc)
+           << "dual-edge sequential UDP `" << primitive.name
+           << "` depending on internal state is not supported";
   }
 
-  // Instantiate the state variable.
+  // Instantiate the state variable(s).
   auto i1Ty = moore::IntType::getInt(getContext(), 1);
   auto i1RefTy = moore::RefType::get(i1Ty);
   Value initVal;
@@ -3827,8 +3856,18 @@ FailureOr<moore::SVModuleOp> Context::convertSequentialUserDefinedPrimitiveDef(
       initVal = moore::ConstantOp::create(locBuilder, i1Ty, svInt == 1 ? 1 : 0,
                                           false);
   }
-  StringAttr qName = locBuilder.getStringAttr(primitive.ports[0]->name);
-  auto qVar = moore::VariableOp::create(locBuilder, i1RefTy, qName, initVal);
+  moore::VariableOp qVar, qPosVar, qNegVar;
+  if (isDualEdge) {
+    StringAttr qPosName =
+        locBuilder.getStringAttr(Twine(primitive.ports[0]->name) + "_pos");
+    StringAttr qNegName =
+        locBuilder.getStringAttr(Twine(primitive.ports[0]->name) + "_neg");
+    qPosVar = moore::VariableOp::create(locBuilder, i1RefTy, qPosName, initVal);
+    qNegVar = moore::VariableOp::create(locBuilder, i1RefTy, qNegName, initVal);
+  } else {
+    StringAttr qName = locBuilder.getStringAttr(primitive.ports[0]->name);
+    qVar = moore::VariableOp::create(locBuilder, i1RefTy, qName, initVal);
+  }
 
   // Convert all input arguments to 2-state boolean values.
   SmallVector<Value> seqInputVals;
@@ -3841,13 +3880,6 @@ FailureOr<moore::SVModuleOp> Context::convertSequentialUserDefinedPrimitiveDef(
   }
 
   // Read internal state q only if any active row depends on it.
-  bool usesState = llvm::any_of(table.syncRows,
-                                [](const SyncRow &r) {
-                                  return r.state != UdpLevel::DontCare;
-                                }) ||
-                   llvm::any_of(table.asyncRows, [](const AsyncRow &r) {
-                     return r.state != UdpLevel::DontCare;
-                   });
   Value qVal;
   if (usesState)
     qVal = moore::ReadOp::create(locBuilder, qVar);
@@ -3856,20 +3888,53 @@ FailureOr<moore::SVModuleOp> Context::convertSequentialUserDefinedPrimitiveDef(
   AsyncConditions asyncConditions = buildAsyncConditions(
       locBuilder, table.asyncRows, seqInputVals, qVal, i1Ty);
 
+  Value qOut;
   if (clkIdx.has_value()) {
-    emitSequentialEdgeSensitiveProcedure(locBuilder, *clkIdx, *clkEdge, table,
-                                         seqInputVals, asyncConditions, qVal,
-                                         qVar);
+    if (isDualEdge) {
+      SmallVector<SyncRow> posRows;
+      SmallVector<SyncRow> negRows;
+      auto appendEdgeRow = [&](const SyncRow &srow, moore::Edge edge,
+                               SmallVectorImpl<SyncRow> &rows) {
+        if (srow.edgeKind == edge || srow.edgeKind == moore::Edge::BothEdges)
+          rows.push_back(SyncRow{srow.edgeIdx, edge, srow.inputs, srow.state,
+                                 srow.output});
+      };
+      for (const SyncRow &srow : table.syncRows) {
+        appendEdgeRow(srow, moore::Edge::PosEdge, posRows);
+        appendEdgeRow(srow, moore::Edge::NegEdge, negRows);
+      }
+
+      emitSequentialEdgeSensitiveProcedure(
+          locBuilder, *clkIdx, moore::Edge::PosEdge, posRows,
+          table.asyncPortIndices, seqInputVals, asyncConditions, qVal, qPosVar,
+          qNegVar);
+      emitSequentialEdgeSensitiveProcedure(
+          locBuilder, *clkIdx, moore::Edge::NegEdge, negRows,
+          table.asyncPortIndices, seqInputVals, asyncConditions, qVal, qNegVar,
+          qPosVar);
+
+      Value qPos = moore::ReadOp::create(locBuilder, qPosVar);
+      Value qNeg = moore::ReadOp::create(locBuilder, qNegVar);
+      Value clkVal = seqInputVals[*clkIdx];
+      Value termPos = moore::AndOp::create(locBuilder, clkVal, qPos);
+      Value notClk = moore::NotOp::create(locBuilder, clkVal);
+      Value termNeg = moore::AndOp::create(locBuilder, notClk, qNeg);
+      qOut = moore::OrOp::create(locBuilder, termPos, termNeg);
+    } else {
+      emitSequentialEdgeSensitiveProcedure(
+          locBuilder, *clkIdx, *clkEdge, table.syncRows, table.asyncPortIndices,
+          seqInputVals, asyncConditions, qVal, qVar, qVar);
+      qOut = moore::ReadOp::create(locBuilder, qVar);
+    }
   } else if (asyncConditions.asyncCond) {
     emitSequentialLevelSensitiveProcedure(locBuilder, asyncConditions.asyncCond,
                                           asyncConditions.asyncVal, qVar);
+    qOut = moore::ReadOp::create(locBuilder, qVar);
   } else {
     return mlir::emitError(loc)
            << "unsupported sequential UDP `" << primitive.name
            << "` without active transitions";
   }
-
-  Value qOut = moore::ReadOp::create(locBuilder, qVar);
 
   auto l1Ty = moore::IntType::getLogic(getContext(), 1);
   Value converted = materializeConversion(l1Ty, qOut, false, loc);
