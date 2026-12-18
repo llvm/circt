@@ -303,7 +303,9 @@ def FIFOOp : SeqOp<"fifo", [
     The fifo operation is configurable with the following parameters:
     1. Depth (cycles)
     2. Read latency (cycles) is the number of cycles it takes for a read to
-       return data after the read enable signal is asserted.
+       return data after the read enable signal is asserted. With a read
+       latency of one or more, `output` then holds that data until the next
+       read's data arrives.
     3. Almost full/empty thresholds (optional). If not provided, these will
        be asserted when the FIFO is full/empty.
 
@@ -382,6 +384,16 @@ def ReadPortOp : SeqOp<"read", [
     AttrSizedOperandSegments
   ]> {
   let summary = "Structural read access to a seq.hlmem, with an optional read enable signal.";
+  let description = [{
+    Reads the element of `memory` at `addresses`. The data is returned
+    `latency` cycles after the read; with a latency of 0, `readData` is a
+    combinational read of the memory.
+
+    With a latency of one or more, a read happens only in the cycles in which
+    `rdEn` is asserted, and `readData` holds the last read's data until the
+    next read's data arrives. Without `rdEn`, a read happens every cycle. With
+    a latency of 0, `rdEn` has no effect.
+  }];
   let arguments = (ins
     HLMemType:$memory,
     Variadic<HWIntegerType>:$addresses,

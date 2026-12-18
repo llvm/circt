@@ -14,6 +14,7 @@
 #include "circt/Dialect/SV/SVOps.h"
 #include "circt/Dialect/Seq/SeqOps.h"
 #include "circt/Dialect/Seq/SeqPasses.h"
+#include "mlir/IR/Matchers.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "llvm/ADT/TypeSwitch.h"
@@ -116,7 +117,9 @@ public:
 
     // Create read ports. When latency > 1, we perform the read 1 cycle before
     // the latency deadline, and register the read output. By doing so, we avoid
-    // start a critical path right after the combinational read.
+    // start a critical path right after the combinational read. The read enable
+    // is delayed with the address and enables the read data register, so the
+    // read data holds between reads.
     // TODO: When latency > 2, and assuming that the exact read time is flexible
     // within the latency window, we could decide on whether to buffer the read
     // data or the read address more, based on which is narrower (saving area).
@@ -125,15 +128,23 @@ public:
       auto loc = readOp.getLoc();
 
       auto readAddress = readOp.getAddresses()[0];
+      Value readEn = readOp.getRdEn();
+      if (readEn && matchPattern(readEn, mlir::m_One()))
+        readEn = {};
       unsigned latency = readOp.getLatency();
       unsigned addressDelayCycles = latency - 1;
       if (latency > 0) {
-        // Materialize any delays on the read address.
+        // Materialize any delays on the read address and enable.
         for (unsigned i = 0; i < addressDelayCycles; ++i) {
           readAddress = seq::CompRegOp::create(
               rewriter, loc, readAddress, clk,
               rewriter.getStringAttr(memName + "_rdaddr" + std::to_string(ri) +
                                      "_dly" + std::to_string(i)));
+          if (readEn)
+            readEn = seq::CompRegOp::create(
+                rewriter, loc, readEn, clk,
+                rewriter.getStringAttr(memName + "_rden" + std::to_string(ri) +
+                                       "_dly" + std::to_string(i)));
         }
       }
 
@@ -143,10 +154,13 @@ public:
       Value readData = sv::ReadInOutOp::create(rewriter, loc, memLoc);
       if (latency > 0) {
         // Register the read data.
-        readData = seq::CompRegOp::create(
-            rewriter, loc, readData, clk,
-            rewriter.getStringAttr(memName + "_rd" + std::to_string(ri) +
-                                   "_reg"));
+        std::string regName = (memName + "_rd" + Twine(ri) + "_reg").str();
+        if (readEn)
+          readData = seq::CompRegClockEnabledOp::create(rewriter, loc, readData,
+                                                        clk, readEn, regName);
+        else
+          readData = seq::CompRegOp::create(rewriter, loc, readData, clk,
+                                            rewriter.getStringAttr(regName));
       }
       rewriter.replaceOp(readOp, {readData});
     }

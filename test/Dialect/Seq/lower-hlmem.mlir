@@ -35,3 +35,22 @@ hw.module @d1(in %clk : !seq.clock, in %rst : i1) {
   %myMemory_rdata2 = seq.read %myMemory[%c0_i2] rden %c1_i1 { latency = 2} : !seq.hlmem<4xi32>
   hw.output
 }
+
+// With a read enable, only a read loads the read data register, so the read
+// data holds between reads. Beyond a latency of one, the enable is delayed with
+// the address.
+// CHECK-LABEL: hw.module @rden(
+// CHECK:         [[RD1:%.+]] = sv.read_inout %{{.+}} : !sv.var<i32>
+// CHECK-NEXT:    %mem_rd1_reg = seq.compreg.ce sym @mem_rd1_reg [[RD1]], %clk, %en : i32
+// CHECK-NEXT:    %mem_rdaddr0_dly0 = seq.compreg sym @mem_rdaddr0_dly0 %addr, %clk : i2
+// CHECK-NEXT:    %mem_rden0_dly0 = seq.compreg sym @mem_rden0_dly0 %en, %clk : i1
+// CHECK-NEXT:    [[IDX2:%.+]] = sv.array_index_inout %mem[%mem_rdaddr0_dly0]
+// CHECK-NEXT:    [[RD2:%.+]] = sv.read_inout [[IDX2]] : !sv.var<i32>
+// CHECK-NEXT:    %mem_rd0_reg = seq.compreg.ce sym @mem_rd0_reg [[RD2]], %clk, %mem_rden0_dly0 : i32
+// CHECK-NEXT:    hw.output %mem_rd1_reg, %mem_rd0_reg : i32, i32
+hw.module @rden(in %clk : !seq.clock, in %rst : i1, in %addr : i2, in %en : i1, out rd1 : i32, out rd2 : i32) {
+  %mem = seq.hlmem @mem %clk, %rst : <4xi32>
+  %rd1 = seq.read %mem[%addr] rden %en { latency = 1 } : !seq.hlmem<4xi32>
+  %rd2 = seq.read %mem[%addr] rden %en { latency = 2 } : !seq.hlmem<4xi32>
+  hw.output %rd1, %rd2 : i32, i32
+}
