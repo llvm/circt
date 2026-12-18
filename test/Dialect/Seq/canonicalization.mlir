@@ -298,6 +298,39 @@ hw.module @clock_inv(in %clock : !seq.clock, out clock_true : !seq.clock, out cl
 
 }
 
+// CHECK-LABEL: @CompRegReset(
+hw.module @CompRegReset(in %clk : !seq.clock, in %d : i8, in %rst : i1, in %rv : i8,
+                        out q0 : i8, out q1 : i8, out q2 : i8, out q3 : i8) {
+  %false = hw.constant false
+  %true = hw.constant true
+
+  // A constant-zero reset drops both the reset and its value.
+  // CHECK: %off = seq.compreg %d, %clk : i8
+  %off = seq.compreg %d, %clk reset %false, %rv : i8
+
+  // Keep dynamic and asserted resets intact.
+  // CHECK: %dynamic = seq.compreg %d, %clk reset %rst, %rv : i8
+  // CHECK: %on = seq.compreg %d, %clk reset %true, %rv : i8
+  %dynamic = seq.compreg %d, %clk reset %rst, %rv : i8
+  %on = seq.compreg %d, %clk reset %true, %rv : i8
+
+  // CHECK: %plain = seq.compreg %d, %clk : i8
+  %plain = seq.compreg %d, %clk : i8
+  // CHECK: hw.output %off, %dynamic, %on, %plain
+  hw.output %off, %dynamic, %on, %plain : i8, i8, i8, i8
+}
+
+// Removing the reset must preserve the initial value and inner symbol.
+// CHECK-LABEL: @CompRegResetWithInitial(
+hw.module @CompRegResetWithInitial(in %clk : !seq.clock, in %d : i8, in %rv : i8,
+                                   in %init : !seq.immutable<i8>, out q : i8) {
+  %false = hw.constant false
+  // CHECK: %reg = seq.compreg sym @reg %d, %clk initial %init : i8
+  %reg = seq.compreg sym @reg %d, %clk reset %false, %rv initial %init : i8
+  // CHECK: hw.output %reg : i8
+  hw.output %reg : i8
+}
+
 // CHECK-LABEL: @CompRegClockEnabled(
 hw.module @CompRegClockEnabled(in %clock: !seq.clock, in %d: i42, in %x: i42, in %en: i1, out q0: i42, out q1: i42, out q2 : i42) {
   // CHECK-NEXT: seq.compreg.ce %d, %clock, %en
@@ -310,6 +343,26 @@ hw.module @CompRegClockEnabled(in %clock: !seq.clock, in %d: i42, in %x: i42, in
   %true = hw.constant true
   %4 = seq.compreg.ce %x, %clock, %true : i42
   hw.output %1, %3, %4 : i42, i42, i42
+}
+
+// CHECK-LABEL: @CompRegClockEnabledReset(
+hw.module @CompRegClockEnabledReset(in %clk : !seq.clock, in %d : i8, in %en : i1,
+                                    in %rst : i1, in %rv : i8, in %init : !seq.immutable<i8>,
+                                    out q0 : i8, out q1 : i8, out q2 : i8) {
+  %false = hw.constant false
+  %true = hw.constant true
+
+  // Dropping a disabled reset must preserve the enable and initial value.
+  // CHECK: %off = seq.compreg.ce sym @off %d, %clk, %en initial %init : i8
+  %off = seq.compreg.ce sym @off %d, %clk, %en reset %false, %rv initial %init : i8
+
+  // CHECK: %dynamic = seq.compreg.ce %d, %clk, %en reset %rst, %rv : i8
+  // CHECK: %on = seq.compreg.ce %d, %clk, %en reset %true, %rv : i8
+  %dynamic = seq.compreg.ce %d, %clk, %en reset %rst, %rv : i8
+  %on = seq.compreg.ce %d, %clk, %en reset %true, %rv : i8
+
+  // CHECK: hw.output %off, %dynamic, %on
+  hw.output %off, %dynamic, %on : i8, i8, i8
 }
 
 // CHECK-LABEL: @FirMemCanonicalization

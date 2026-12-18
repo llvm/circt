@@ -325,21 +325,22 @@ LogicalResult verifyResets(TOp op) {
   return success();
 }
 
-LogicalResult CompRegOp::canonicalize(CompRegOp op, PatternRewriter &rewriter) {
-
-  bool hasReset = op.getReset() != nullptr;
-
-  if (!(hasReset))
-    return failure();
-  if (!mlir::matchPattern(op.getReset(), mlir::m_Zero()))
+template <typename TOp>
+static LogicalResult removeConstantZeroReset(TOp op,
+                                             PatternRewriter &rewriter) {
+  Value reset = op.getReset();
+  if (!reset || !mlir::matchPattern(reset, mlir::m_Zero()))
     return failure();
 
   rewriter.modifyOpInPlace(op, [&]() {
     op.getResetMutable().clear();
     op.getResetValueMutable().clear();
   });
-
   return success();
+}
+
+LogicalResult CompRegOp::canonicalize(CompRegOp op, PatternRewriter &rewriter) {
+  return removeConstantZeroReset(op, rewriter);
 }
 
 std::optional<size_t> CompRegOp::getTargetResultIndex() { return 0; }
@@ -386,7 +387,7 @@ LogicalResult CompRegClockEnabledOp::canonicalize(CompRegClockEnabledOp op,
     }
   }
 
-  return failure();
+  return removeConstantZeroReset(op, rewriter);
 }
 
 //===----------------------------------------------------------------------===//
