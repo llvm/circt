@@ -14,6 +14,21 @@ using namespace circt;
 using namespace debug;
 using namespace mlir;
 
+ParseResult debug::parseOptionalScope(OpAsmParser &parser,
+                                      SmallVectorImpl<Value> &operands) {
+  if (failed(parser.parseOptionalKeyword("scope")))
+    return success();
+
+  OpAsmParser::UnresolvedOperand scope;
+  if (parser.parseOperand(scope))
+    return failure();
+
+  // A forward reference can precede the first Debug op in the file.
+  auto *context = parser.getContext();
+  context->getOrLoadDialect<DebugDialect>();
+  return parser.resolveOperand(scope, ScopeType::get(context), operands);
+}
+
 //===----------------------------------------------------------------------===//
 // StructOp
 //===----------------------------------------------------------------------===//

@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "circt/Dialect/HW/HWOps.h"
+#include "circt/Dialect/Debug/DebugOps.h"
 #include "circt/Dialect/HW/CustomDirectiveImpl.h"
 #include "circt/Dialect/HW/HWAttributes.h"
 #include "circt/Dialect/HW/HWInstanceImplementation.h"
@@ -1607,13 +1608,16 @@ ParseResult InstanceOp::parse(OpAsmParser &parser, OperationState &result) {
                              result.operands) ||
       parser.parseArrow() ||
       parseOutputPortList(parser, allResultTypes, resultNames) ||
-      parser.parseOptionalAttrDict(result.attributes)) {
+      debug::parseOptionalScope(parser, result.operands) ||
+      parser.parseOptionalAttrDict(result.attributes))
     return failure();
-  }
 
   result.addAttribute("argNames", argNames);
   result.addAttribute("resultNames", resultNames);
   result.addAttribute("parameters", parameters);
+  result.getOrAddProperties<Properties>().operandSegmentSizes = {
+      static_cast<int32_t>(inputsTypes.size()),
+      static_cast<int32_t>(result.operands.size() - inputsTypes.size())};
   result.addTypes(allResultTypes);
   return success();
 }
@@ -1632,12 +1636,15 @@ void InstanceOp::print(OpAsmPrinter &p) {
                      getArgNames());
   p << " -> ";
   printOutputPortList(p, *this, getResultTypes(), getResultNames());
+  if (auto scope = getScope())
+    p << " scope " << scope;
 
   p.printOptionalAttrDict(
       (*this)->getAttrs(),
       /*elidedAttrs=*/{"instanceName",
                        InnerSymbolTable::getInnerSymbolAttrName(), "moduleName",
-                       "argNames", "resultNames", "parameters"});
+                       "argNames", "resultNames", "parameters",
+                       getOperandSegmentSizesAttrName()});
 }
 
 //===----------------------------------------------------------------------===//
