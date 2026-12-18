@@ -193,8 +193,8 @@ private:
   // Checks if a constant of a given size has been declared.
   // If so, its lid will be returned.
   // Otherwise -1 will be returned.
-  size_t getConstLID(int64_t val, size_t w) {
-    if (auto it = constToLIDMap.find(APInt(w, val)); it != constToLIDMap.end())
+  size_t getConstLID(const APInt &val) {
+    if (auto it = constToLIDMap.find(val); it != constToLIDMap.end())
       return it->second;
 
     // if no lid was found return -1
@@ -202,10 +202,10 @@ private:
   }
 
   // Associates a constant declaration to a new lid
-  size_t setConstLID(int64_t val, size_t w) {
+  size_t setConstLID(const APInt &val) {
     size_t constlid = lid;
     // Keep track of this value in a constant declaration tracker
-    constToLIDMap[APInt(w, val)] = lid++;
+    constToLIDMap[val] = lid++;
     return constlid;
   }
 
@@ -252,10 +252,30 @@ private:
        << " " << sid << " " << value << "\n";
   }
 
+  // Generates a constant declaration for a value that isn't tied to an MLIR op
+  // (e.g. a register preset) and returns the LID associated to it
+  size_t genConst(const APInt &value) {
+    // Check if the constant has been created yet
+    size_t constlid = getConstLID(value);
+    if (constlid != noLID)
+      return constlid;
+
+    // Retrieve the lid associated with the sort (sid)
+    size_t sid = sortToLIDMap.at(value.getBitWidth());
+
+    // Associate an lid to the new constant
+    constlid = setConstLID(value);
+
+    os << constlid << " "
+       << "constd"
+       << " " << sid << " " << value << "\n";
+    return constlid;
+  }
+
   // Generates a zero constant expression
   size_t genZero(size_t width) {
     // Check if the constant has been created yet
-    size_t zlid = getConstLID(0, width);
+    size_t zlid = getConstLID(APInt::getZero(width));
     if (zlid != noLID)
       return zlid;
 
@@ -263,7 +283,7 @@ private:
     size_t sid = sortToLIDMap.at(width);
 
     // Associate an lid to the new constant
-    size_t constlid = setConstLID(0, width);
+    size_t constlid = setConstLID(APInt::getZero(width));
 
     // Build and return the zero btor instruction
     os << constlid << " "
@@ -275,10 +295,14 @@ private:
   // Generates an init statement, which allows for the use of initial values
   // operands in compreg registers
   void genInit(Operation *reg, Value initVal, int64_t width) {
+    genInit(reg, getOpLID(initVal), width);
+  }
+
+  // Generates an init statement given the lid of the initial value
+  void genInit(Operation *reg, size_t initValLID, int64_t width) {
     // Retrieve the various identifiers we require for this
     size_t regLID = getOpLID(reg);
     size_t sid = sortToLIDMap.at(width);
-    size_t initValLID = getOpLID(initVal);
 
     // Build and emit the string (the lid here doesn't need to be associated
     // to an op as it won't be used)
@@ -1100,8 +1124,50 @@ public:
     }
     int64_t w = requireSort(type);
 
-    // Generate state instruction (represents the register declaration)
-    genState(reg, w, regName);
+    // Check for initial values which must be emitted before the state in
+    // btor2
+    auto preset = reg.getPresetAttr();
+    auto resetVal = reg.getResetValue();
+
+    // If there's an initial value, we need to generate a constant for the
+    // initial value, then declare the state, then generate the init statement
+    // (BTOR2 parsers are picky about it being in this order)
+    auto shouldInitReset = assumeInitReset && resetVal;
+    // We should create an init statement either if we have a preset or if we
+    // assume an initial reset
+    if (preset || shouldInitReset) {
+      size_t initLID;
+      // Assuming an initial reset takes priority over the preset if both are
+      // present
+      if (shouldInitReset) {
+        auto initialConstant = resetVal.getDefiningOp<hw::ConstantOp>();
+        if (!initialConstant) {
+          reg->emitError(
+              "Reset value must be emitted directly by a hw.constant "
+              "op when --assume-init-reset is in use.");
+          return;
+        }
+
+        // Visit the initial Value to generate the constant
+        dispatchTypeOpVisitor(initialConstant);
+
+        // Add it to the list of visited operations
+        handledOps.insert(initialConstant);
+        initLID = getOpLID(initialConstant.getOperation());
+      } else {
+        // The preset isn't backed by an op, so emit a standalone constant
+        initLID = genConst(preset.getValue());
+      }
+
+      // Now we can declare the state
+      genState(reg, w, regName);
+
+      // Finally generate the init statement
+      genInit(reg, initLID, w);
+    } else {
+      // Just generate state instruction (represents the register declaration)
+      genState(reg, w, regName);
+    }
 
     // Record the operation for future `next` instruction generation
     // This is required to model transitions between states (i.e. how a
