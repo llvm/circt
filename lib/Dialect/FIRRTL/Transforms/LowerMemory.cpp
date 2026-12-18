@@ -9,6 +9,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "circt/Dialect/Debug/DebugOps.h"
 #include "circt/Dialect/FIRRTL/AnnotationDetails.h"
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
 #include "circt/Dialect/FIRRTL/FIRRTLUtils.h"
@@ -101,6 +102,7 @@ FirMemory getSummary(MemOp op) {
 namespace {
 struct LowerMemoryPass
     : public circt::firrtl::impl::LowerMemoryBase<LowerMemoryPass> {
+  using Base::Base;
 
   /// Get the cached namespace for a module.
   hw::InnerSymbolNamespace &getModuleNamespace(FModuleLike moduleOp) {
@@ -266,6 +268,11 @@ void LowerMemoryPass::lowerMemory(MemOp mem, const FirMemory &summary) {
   // Create an instance of the wrapper memory module, which will replace the
   // original mem op.
   auto inst = emitMemoryInstance(mem, wrapper, summary);
+  if (emitDebugInfo) {
+    OpBuilder builder(inst);
+    auto scope = debug::CurrentScopeOp::create(builder, inst.getLoc());
+    inst.getScopeMutable().assign(scope.getResult());
+  }
 
   // We fixup the annotations here. We will be copying all annotations on to the
   // module op, so we have to fix up the NLA to have the module as the leaf

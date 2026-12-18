@@ -182,6 +182,10 @@ def Inliner : Pass<"firrtl-inliner", "firrtl::CircuitOp"> {
     ```
   }];
   let dependentDialects = ["debug::DebugDialect"];
+  let options = [
+    Option<"emitDebugInfo", "emit-debug-info", "bool", "false",
+           "Create debug scopes for inlined instances">
+  ];
   let statistics = [
     Statistic<"numInstancesInlined", "num-instances-inlined",
       "Number of instances inlined into their parent">,
@@ -264,6 +268,11 @@ def LowerMemory : Pass<"firrtl-lower-memory", "firrtl::CircuitOp"> {
       "Number of modules created">,
     Statistic<"numLoweredMems", "num-lowered-mems",
       "Number of memories lowered">,
+  ];
+  let dependentDialects = ["debug::DebugDialect"];
+  let options = [
+    Option<"emitDebugInfo", "emit-debug-info", "bool", "false",
+      "Preserve source debug scopes.">
   ];
 }
 
@@ -563,6 +572,11 @@ def InjectDUTHierarchy : Pass<"firrtl-inject-dut-hier", "firrtl::CircuitOp"> {
     DUT, e.g., SRAM extraction, to give the extracted modules a new home that is
     still inside the original DUT.
   }];
+  let dependentDialects = ["debug::DebugDialect"];
+  let options = [
+    Option<"emitDebugInfo", "emit-debug-info", "bool", "false",
+      "Preserve source debug scopes.">
+  ];
 }
 
 def ExtractInstances : Pass<"firrtl-extract-instances", "firrtl::CircuitOp"> {
@@ -578,9 +592,14 @@ def ExtractInstances : Pass<"firrtl-extract-instances", "firrtl::CircuitOp"> {
     - `ExtractClockGatesFileAnnotation`
   }];
   let dependentDialects = [
+    "debug::DebugDialect",
     "emit::EmitDialect",
     "circt::hw::HWDialect",
     "sv::SVDialect",
+  ];
+  let options = [
+    Option<"emitDebugInfo", "emit-debug-info", "bool", "false",
+      "Preserve source debug scopes.">
   ];
 }
 
@@ -768,7 +787,9 @@ def LowerLayers : Pass<"firrtl-lower-layers", "firrtl::CircuitOp"> {
   ];
   let options = [
     Option<"emitAllBindFiles", "emit-all-bind-files", "bool", "false",
-      "Emit bind files for private modules.">
+      "Emit bind files for private modules.">,
+    Option<"emitDebugInfo", "emit-debug-info", "bool", "false",
+      "Preserve source debug scopes.">
   ];
 }
 

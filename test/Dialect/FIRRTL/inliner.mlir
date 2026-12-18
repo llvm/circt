@@ -1,5 +1,9 @@
-// RUN: circt-opt --split-input-file --pass-pipeline='builtin.module(firrtl.circuit(firrtl-inliner))' -allow-unregistered-dialect --verify-diagnostics %s | FileCheck %s
+// RUN: split-file %s %t
+// RUN: circt-opt --split-input-file --pass-pipeline='builtin.module(firrtl.circuit(firrtl-inliner))' -allow-unregistered-dialect --verify-diagnostics %t/inliner.mlir | FileCheck %t/inliner.mlir
+// RUN: circt-opt --split-input-file --pass-pipeline='builtin.module(firrtl.circuit(firrtl-inliner{emit-debug-info=true}))' -allow-unregistered-dialect --verify-diagnostics %t/debug.mlir | FileCheck %t/debug.mlir
+// RUN: circt-opt --split-input-file --pass-pipeline='builtin.module(firrtl.circuit(firrtl-inliner))' -allow-unregistered-dialect --verify-diagnostics %t/inliner-more.mlir | FileCheck %t/inliner-more.mlir
 
+//--- inliner.mlir
 // Test that an external module as the main module works.
 firrtl.circuit "main_extmodule" {
   firrtl.extmodule @main_extmodule()
@@ -839,6 +843,7 @@ firrtl.circuit "CollidingSymbolsMultiInline" {
   }
 }
 
+//--- debug.mlir
 // CHECK-LABEL: firrtl.circuit "TrackInliningInDebugInfo"
 firrtl.circuit "TrackInliningInDebugInfo" {
   // CHECK: firrtl.module @TrackInliningInDebugInfo
@@ -891,8 +896,99 @@ firrtl.circuit "TrackFlatteningInDebugInfo" {
   }
 }
 
-// -----
+// Inlining nests existing scopes under the instance scope.
+// CHECK-LABEL: firrtl.circuit "InlineNestedScopes"
+firrtl.circuit "InlineNestedScopes" {
+  // CHECK: firrtl.module @InlineNestedScopes
+  firrtl.module @InlineNestedScopes() {
+    // CHECK-NEXT: [[SCOPE_B:%.+]] = dbg.scope "b", "B"
+    // CHECK-NEXT: [[SCOPE_C:%.+]] = dbg.scope "c", "C" scope [[SCOPE_B]]
+    // CHECK: dbg.variable "vC", {{%.*}} scope [[SCOPE_C]]
+    // CHECK-NEXT: [[SCOPE_D:%.+]] = dbg.scope "d", "D" scope [[SCOPE_B]]
+    // CHECK: dbg.variable "vD", {{%.*}} scope [[SCOPE_D]]
+    firrtl.instance b @B()
+  }
+  // CHECK-NOT: @B
+  firrtl.module private @B() attributes {annotations = [{class = "firrtl.passes.InlineAnnotation"}]} {
+    %0 = dbg.scope "c", "C"
+    %x = firrtl.constant 1 : !firrtl.uint<1>
+    dbg.variable "vC", %x scope %0 : !firrtl.uint<1>
+    firrtl.instance d @D()
+  }
+  // CHECK-NOT: @D
+  firrtl.module private @D() attributes {annotations = [{class = "firrtl.passes.InlineAnnotation"}]} {
+    %x = firrtl.constant 1 : !firrtl.uint<1>
+    dbg.variable "vD", %x : !firrtl.uint<1>
+  }
+}
 
+// CHECK-LABEL: firrtl.circuit "FlattenNestedScopes"
+firrtl.circuit "FlattenNestedScopes" {
+  // CHECK: firrtl.module @FlattenNestedScopes
+  firrtl.module @FlattenNestedScopes() attributes {annotations = [{class = "firrtl.transforms.FlattenAnnotation"}]} {
+    // CHECK-NEXT: [[SCOPE_FOO:%.+]] = dbg.scope "foo", "Foo"
+    // CHECK-NEXT: [[SCOPE_BAR:%.+]] = dbg.scope "bar", "Bar" scope [[SCOPE_FOO]]
+    // CHECK: dbg.variable "vBar", {{%.*}} scope [[SCOPE_BAR]]
+    firrtl.instance foo @Foo()
+  }
+  // CHECK-NOT: @Foo
+  firrtl.module private @Foo() {
+    firrtl.instance bar @Bar()
+  }
+  // CHECK-NOT: @Bar
+  firrtl.module private @Bar() {
+    %x = firrtl.constant 1 : !firrtl.uint<1>
+    dbg.variable "vBar", %x : !firrtl.uint<1>
+  }
+}
+
+// Instances retain their own scopes inside the inlined module's scope.
+// CHECK-LABEL: firrtl.circuit "InlineInstanceScope"
+firrtl.circuit "InlineInstanceScope" {
+  // CHECK: firrtl.module @InlineInstanceScope
+  firrtl.module @InlineInstanceScope() {
+    // CHECK-NEXT: [[SCOPE_C:%.+]] = dbg.scope "c", "Child"
+    // CHECK-NEXT: [[SCOPE_LEAF:%.+]] = dbg.scope "leaf", "Leaf" scope [[SCOPE_C]]
+    // CHECK-NEXT: firrtl.instance c_leaf @Leaf() scope [[SCOPE_LEAF]]
+    // CHECK-NEXT: [[SCOPE_EXT:%.+]] = dbg.scope "ext", "Ext" scope [[SCOPE_C]]
+    // CHECK-NEXT: firrtl.instance c_ext @Ext() scope [[SCOPE_EXT]]
+    firrtl.instance c @Child()
+  }
+  // CHECK-NOT: @Child
+  firrtl.module private @Child() attributes {annotations = [{class = "firrtl.passes.InlineAnnotation"}]} {
+    firrtl.instance leaf @Leaf()
+    firrtl.instance ext @Ext()
+  }
+  firrtl.module private @Leaf() {}
+  firrtl.extmodule private @Ext()
+}
+
+// Inlining reuses the instance's explicit scope.
+// CHECK-LABEL: firrtl.circuit "InlineScopedInstance"
+firrtl.circuit "InlineScopedInstance" {
+  // CHECK: firrtl.module @InlineScopedInstance
+  firrtl.module @InlineScopedInstance() {
+    // CHECK-NEXT: [[SCOPE_M:%.+]] = dbg.scope "m", "Mid"
+    // CHECK-NEXT: [[SCOPE_C:%.+]] = dbg.scope "c", "C" scope [[SCOPE_M]]
+    // CHECK-NEXT: firrtl.instance m_k @Leaf() scope [[SCOPE_C]]
+    // CHECK-NEXT: [[SCOPE_LEAF:%.+]] = dbg.scope "leaf", "Leaf" scope [[SCOPE_C]]
+    // CHECK-NEXT: firrtl.instance m_d_leaf @Leaf() scope [[SCOPE_LEAF]]
+    firrtl.instance m @Mid()
+  }
+  // CHECK-NOT: @Mid
+  firrtl.module private @Mid() attributes {annotations = [{class = "firrtl.passes.InlineAnnotation"}]} {
+    %0 = dbg.scope "c", "C"
+    firrtl.instance k @Leaf() scope %0
+    firrtl.instance d @D() scope %0
+  }
+  // CHECK-NOT: @D
+  firrtl.module private @D() attributes {annotations = [{class = "firrtl.passes.InlineAnnotation"}]} {
+    firrtl.instance leaf @Leaf()
+  }
+  firrtl.module private @Leaf() {}
+}
+
+//--- inliner-more.mlir
 // Test proper hierarchical inlining of RefType
 // CHECK-LABEL: firrtl.circuit "HierarchicalRefType" {
 firrtl.circuit "HierarchicalRefType" {

@@ -14,6 +14,7 @@ include "circt/Dialect/Debug/DebugTypes.td"
 include "mlir/Interfaces/InferTypeOpInterface.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
 include "mlir/IR/OpBase.td"
+include "mlir/IR/SymbolInterfaces.td"
 
 class DebugOp<string mnemonic, list<Trait> traits = []> :
   Op<DebugDialect, mnemonic, traits>;
@@ -34,9 +35,8 @@ def ScopeOp : DebugOp<"scope"> {
     hierarchy. They can also be used to model things like control flow scopes,
     call stacks, and other source-language concepts.
 
-    The `scope` operand of any debug dialect operation must be defined locally
-    by a `dbg.scope` operation. It cannot be a block argument. (This is intended
-    as a temporary restriction, to be lifted in the future.)
+    Pass this result to a debug declaration or to a hardware instance to place
+    its declarations in this scope.
   }];
   let arguments = (ins
     StrAttr:$instanceName,
@@ -46,6 +46,44 @@ def ScopeOp : DebugOp<"scope"> {
   let results = (outs ScopeType:$result);
   let assemblyFormat = [{
     $instanceName `,` $moduleName (`scope` $scope^)? attr-dict
+  }];
+}
+
+
+def CurrentScopeOp : DebugOp<"current_scope"> {
+  let summary = "Return the implicit debug scope at this site";
+  let results = (outs ScopeType:$result);
+  let assemblyFormat = "attr-dict";
+}
+
+def ModuleOp : DebugOp<"module", [
+  Symbol, DeclareOpInterfaceMethods<Symbol>
+]> {
+  let summary = "Describe a source-level module";
+  let arguments = (ins SymbolNameAttr:$sym_name, StrAttr:$typeName);
+  let assemblyFormat = "$sym_name `typeName` $typeName attr-dict";
+  let hasVerifier = 1;
+}
+
+def InstanceOp : DebugOp<"instance", [SymbolUserOpInterface]> {
+  let summary = "Describe an instance for debug info";
+  let description = [{
+    Describes an instance in the enclosing module. Its result is the source
+    scope to pass to a FIRRTL or hardware instance. `instanceName` is the source
+    name. `moduleRef` identifies the source-level `dbg.module` metadata, whose
+    lifetime is independent of any hardware module.
+  }];
+  let arguments = (ins
+    StrAttr:$instanceName,
+    FlatSymbolRefAttr:$moduleRef,
+    Optional<ScopeType>:$scope
+  );
+  let results = (outs ScopeType:$result);
+  let assemblyFormat = [{
+    $instanceName $moduleRef (`scope` $scope^)? attr-dict
+  }];
+  let extraClassDeclaration = [{
+    mlir::LogicalResult verifySymbolUses(mlir::SymbolTableCollection &symbolTable);
   }];
 }
 

@@ -9,10 +9,73 @@
 #include "circt/Dialect/Debug/DebugOps.h"
 #include "mlir/IR/OpImplementation.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/TypeSwitch.h"
 
 using namespace circt;
 using namespace debug;
 using namespace mlir;
+
+ParseResult debug::parseOptionalScope(OpAsmParser &parser,
+                                      SmallVectorImpl<Value> &operands) {
+  if (failed(parser.parseOptionalKeyword("scope")))
+    return success();
+
+  OpAsmParser::UnresolvedOperand scope;
+  if (parser.parseOperand(scope))
+    return failure();
+
+  // A forward reference can precede the first Debug op in the file.
+  auto *context = parser.getContext();
+  context->getOrLoadDialect<DebugDialect>();
+  return parser.resolveOperand(scope, ScopeType::get(context), operands);
+}
+
+bool debug::setImplicitScope(Operation *op, Value scope) {
+  return llvm::TypeSwitch<Operation *, bool>(op)
+      .Case<VariableOp, ScopeOp, InstanceOp>([&](auto decl) {
+        if (scope && !decl.getScope())
+          decl.getScopeMutable().assign(scope);
+        return true;
+      })
+      .Default(false);
+}
+
+void debug::mergeScopeCopies(Block &block) {
+  // HW permits forward references. Merge parents first so a child's key
+  // always uses the surviving parent, regardless of textual order.
+  auto getParent = [](Operation *op) {
+    return op->getNumOperands() ? op->getOperand(0) : Value{};
+  };
+  DenseSet<Operation *> seen;
+  SmallVector<Operation *> ordered;
+  for (auto &op : block) {
+    size_t start = ordered.size();
+    auto *scope = &op;
+    while (scope && scope->getBlock() == &block &&
+           isa<ScopeOp, InstanceOp>(scope) &&
+           scope->getAttrOfType<DistinctAttr>(scopeIdAttrName) &&
+           seen.insert(scope).second) {
+      ordered.push_back(scope);
+      auto parent = getParent(scope);
+      scope = parent ? parent.getDefiningOp() : nullptr;
+    }
+    std::reverse(ordered.begin() + start, ordered.end());
+  }
+
+  DenseMap<std::pair<Attribute, Value>, Value> scopes;
+  for (auto *op : ordered) {
+    auto id = op->getAttr(scopeIdAttrName);
+    Value parent = getParent(op);
+    if (parent && parent.getDefiningOp<CurrentScopeOp>())
+      parent = {};
+    auto [it, inserted] =
+        scopes.try_emplace(std::make_pair(id, parent), op->getResult(0));
+    if (!inserted) {
+      op->getResult(0).replaceAllUsesWith(it->second);
+      op->erase();
+    }
+  }
+}
 
 //===----------------------------------------------------------------------===//
 // StructOp
@@ -121,6 +184,35 @@ void ArrayOp::print(OpAsmPrinter &printer) {
 //===----------------------------------------------------------------------===//
 #define GET_OP_CLASSES
 #include "circt/Dialect/Debug/Debug.cpp.inc"
+
+//===----------------------------------------------------------------------===//
+// ModuleOp
+//===----------------------------------------------------------------------===//
+
+StringAttr ModuleOp::getNameAttr() { return getSymNameAttr(); }
+
+SymbolTable::Visibility ModuleOp::getVisibility() {
+  return SymbolTable::Visibility::Public;
+}
+
+void ModuleOp::setVisibility(SymbolTable::Visibility) {}
+
+LogicalResult ModuleOp::verify() {
+  if (getTypeName().empty())
+    return emitOpError("has an empty type name");
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// InstanceOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult InstanceOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  auto moduleRef = getModuleRefAttr();
+  if (!symbolTable.lookupNearestSymbolFrom<ModuleOp>(*this, moduleRef))
+    return emitOpError() << "references unknown debug module " << moduleRef;
+  return success();
+}
 
 //===----------------------------------------------------------------------===//
 // ValueOp

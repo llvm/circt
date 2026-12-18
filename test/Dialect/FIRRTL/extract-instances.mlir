@@ -916,3 +916,57 @@ firrtl.circuit "ExtractSeqMemsWrapperInstanceName" attributes {
     firrtl.instance dut @DUTModule()
   }
 }
+
+// Extraction rebuilds direct and nested scope chains in the wrapper.
+// CHECK-LABEL: firrtl.circuit "ExtractScopedInstance"
+firrtl.circuit "ExtractScopedInstance" {
+  firrtl.extmodule @ScopedBBox() attributes {
+    annotations = [
+      {
+        class = "sifive.enterprise.firrtl.ExtractBlackBoxAnnotation",
+        filename = "BlackBoxes.txt",
+        prefix = "",
+        dest = "Extracted"
+      }
+    ],
+    defname = "blackbox"
+  }
+  // CHECK:       firrtl.module private @Sub()
+  // CHECK-NEXT:  }
+  firrtl.module private @Sub() {
+    %0 = dbg.scope "c", "C"
+    firrtl.instance a @ScopedBBox() scope %0
+    firrtl.instance b @ScopedBBox() scope %0
+  }
+  // CHECK:       firrtl.module private @Extracted()
+  // CHECK-NEXT:    [[EXT_D:%.+]] = dbg.scope "d", "D"{{$}}
+  // CHECK-NEXT:    firrtl.instance b @ScopedBBox() scope [[EXT_D]]
+  // CHECK-NEXT:    firrtl.instance a @ScopedBBox() scope [[EXT_D]]
+  // CHECK-NEXT:    [[EXT_CUR:%.+]] = dbg.current_scope
+  // CHECK-NEXT:    firrtl.instance outlined @ScopedBBox() scope [[EXT_CUR]]
+  // CHECK-NEXT:    [[EXT_SUB:%.+]] = dbg.scope "sub", "Sub" {dbg.scopeId = [[ID:distinct.*]]}
+  // CHECK-NEXT:    [[EXT_C:%.+]] = dbg.scope "c", "C" scope [[EXT_SUB]]
+  // CHECK-NEXT:    firrtl.instance b {{.*}}@ScopedBBox() scope [[EXT_C]]
+  // CHECK-NEXT:    firrtl.instance a {{.*}}@ScopedBBox() scope [[EXT_C]]
+  // CHECK-NEXT:  }
+  // CHECK:       firrtl.module private @DUTModule()
+  // CHECK-NEXT:    [[DUT_CUR:%.+]] = dbg.current_scope
+  // CHECK-NEXT:    firrtl.instance Extracted {{.*}} scope [[DUT_CUR]]
+  // CHECK-NEXT:    [[DUT_SUB:%.+]] = dbg.scope "sub", "Sub" {dbg.scopeId = [[ID]]}
+  // CHECK-NEXT:    firrtl.instance sub {{.*}}@Sub() scope [[DUT_SUB]]
+  // CHECK-NEXT:    dbg.current_scope
+  // CHECK-NEXT:  }
+  firrtl.module private @DUTModule() attributes {
+    annotations = [{class = "sifive.enterprise.firrtl.MarkDUTAnnotation"}]
+  } {
+    firrtl.instance sub @Sub()
+    %here = dbg.current_scope
+    firrtl.instance outlined @ScopedBBox() scope %here
+    %0 = dbg.scope "d", "D"
+    firrtl.instance a @ScopedBBox() scope %0
+    firrtl.instance b @ScopedBBox() scope %0
+  }
+  firrtl.module @ExtractScopedInstance() {
+    firrtl.instance dut @DUTModule()
+  }
+}

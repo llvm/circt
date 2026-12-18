@@ -103,8 +103,15 @@ void DebugAnalysisBuilder::addDebugOp(Operation *op) {
 
 void DebugAnalysisBuilder::addDebugValue(Value value) {
   if (debugValues.insert(value).second) {
-    for (auto *user : value.getUsers())
+    for (auto &use : value.getUses()) {
+      auto *user = use.getOwner();
+      if (auto inst = dyn_cast<hw::InstanceOp>(user);
+          inst && inst.getScope() == value) {
+        debugOperands.insert(&use);
+        continue;
+      }
       maybeDebugOp(user);
+    }
   }
 }
 

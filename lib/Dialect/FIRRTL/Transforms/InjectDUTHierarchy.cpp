@@ -53,6 +53,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "circt/Analysis/FIRRTLInstanceInfo.h"
+#include "circt/Dialect/Debug/DebugOps.h"
 #include "circt/Dialect/FIRRTL/AnnotationDetails.h"
 #include "circt/Dialect/FIRRTL/FIRRTLInstanceGraph.h"
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
@@ -65,6 +66,8 @@
 #include "circt/Dialect/HW/InnerSymbolNamespace.h"
 #include "circt/Support/Debug.h"
 #include "mlir/Pass/Pass.h"
+#include "llvm/ADT/DepthFirstIterator.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Debug.h"
 
 #define DEBUG_TYPE "firrtl-inject-dut-hier"
@@ -82,6 +85,8 @@ using namespace firrtl;
 namespace {
 struct InjectDUTHierarchy
     : public circt::firrtl::impl::InjectDUTHierarchyBase<InjectDUTHierarchy> {
+  using Base::Base;
+
   void runOnOperation() override;
 };
 } // namespace
@@ -205,6 +210,17 @@ void InjectDUTHierarchy::runOnOperation() {
   /// DUT changes due to internal logic.
   FModuleOp dut = cast<FModuleOp>(instanceInfo.getDut());
 
+  auto *dutNode = getAnalysis<InstanceGraph>().lookup(dut.getNameAttr());
+  // An explicit scope can reach the DUT through unscoped instances.
+  bool needsScope =
+      emitDebugInfo ||
+      llvm::any_of(llvm::inverse_depth_first(dutNode), [](auto *node) {
+        return llvm::any_of(node->uses(), [](InstanceRecord *use) {
+          auto inst = use->getInstance<InstanceOp>();
+          return inst && inst.getScope();
+        });
+      });
+
   // Create a module that will become the new DUT.  The original DUT is renamed
   // to become the wrapper.  This is done to save copying into the wrapper.
   // While the logical movement is "copy the body of the DUT into a wrapper", it
@@ -254,17 +270,22 @@ void InjectDUTHierarchy::runOnOperation() {
     } else {
       dut.setPrivate();
     }
-    // The DUT name has changed.  Rewrite instances to use the new DUT name.
-    InstanceGraph &instanceGraph = getAnalysis<InstanceGraph>();
-    for (auto *use : instanceGraph.lookup(wrapper.getNameAttr())->uses()) {
-      auto instanceOp = use->getInstance<InstanceOp>();
-      if (!instanceOp) {
+    for (auto *use : dutNode->uses()) {
+      auto instance = use->getInstance<InstanceOp>();
+      if (!instance) {
         use->getInstance().emitOpError()
             << "instantiates the design-under-test, but "
                "is not a 'firrtl.instance'";
         return signalPassFailure();
       }
-      instanceOp.setModuleNameAttr(FlatSymbolRefAttr::get(dut.getNameAttr()));
+      instance.setModuleNameAttr(FlatSymbolRefAttr::get(dut.getNameAttr()));
+      if (needsScope && !instance.getScope()) {
+        OpBuilder builder(instance);
+        auto scope = debug::ScopeOp::create(builder, instance.getLoc(),
+                                            instance.getInstanceNameAttr(),
+                                            oldDutNameAttr, Value{});
+        instance.getScopeMutable().assign(scope);
+      }
     }
   } else {
     dut.setVisibility(wrapper.getVisibility());
@@ -285,6 +306,11 @@ void InjectDUTHierarchy::runOnOperation() {
       b, b.getUnknownLoc(), wrapper, instanceName, NameKindEnum::DroppableName,
       ArrayRef<Attribute>{}, ArrayRef<Attribute>{}, false, false,
       hw::InnerSymAttr::get(b.getStringAttr(dutNS.newName(instanceName))));
+  if (needsScope) {
+    OpBuilder builder(wrapperInst);
+    auto scope = debug::CurrentScopeOp::create(builder, wrapperInst.getLoc());
+    wrapperInst.getScopeMutable().assign(scope.getResult());
+  }
   for (const auto &pair : llvm::enumerate(wrapperInst.getResults())) {
     Value lhs = dut.getArgument(pair.index());
     Value rhs = pair.value();
