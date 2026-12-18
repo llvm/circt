@@ -4,8 +4,11 @@
 ; Let domaintool evaluate the property assertions for the selected wrapper.
 ; RUN: om-linker --disable-elaboration %t/design.mlir %t/wrapper.mlir -o %t/linked.mlir
 ; RUN: domaintool %t/linked.mlir --module Wrapper | FileCheck %s
+; RUN: domaintool %t/linked.mlir --module StaticWrapper | FileCheck %s --check-prefix=STATIC
+; RUN: domaintool %t/linked.mlir --module AsyncWrapper | FileCheck %s --check-prefix=ASYNC
 ; RUN: not domaintool %t/linked.mlir --module BadWrapper 2>&1 | FileCheck %s --check-prefix=ERROR
 ; RUN: not domaintool %t/linked.mlir --module BadSourceWrapper 2>&1 | FileCheck %s --check-prefix=BAD-SOURCE
+; RUN: not domaintool %t/linked.mlir --module BadFlagsWrapper 2>&1 | FileCheck %s --check-prefix=BAD-FLAGS
 
 ;--- design.fir
 FIRRTL version 7.0.0
@@ -15,6 +18,7 @@ circuit Foo:
     source: Option<AnyRef>
     clockGates: Registry<Path>
     relationship: String
+    extra: Option<AnyRef>
 
   module ClockGate:
     input A: Domain of ClockDomain
@@ -96,6 +100,57 @@ circuit Foo:
 
 ; ERROR: error: OM property assertion failed: B must be synchronous with A
 ; BAD-SOURCE: error: OM property assertion failed: B must refer to A
+; BAD-FLAGS: error: ClockSpecJSONCustom fields 'isStatic' and 'isAsync' cannot both be true
+
+; StaticWrapper classifies B as static and leaves A synchronous.
+; STATIC:      {
+; STATIC-NEXT:   "clocks": [
+; STATIC-NEXT:     {
+; STATIC-NEXT:       "name_pattern": "A",
+; STATIC-NEXT:       "define_period": "A_PERIOD",
+; STATIC-NEXT:       "clock_relationships": []
+; STATIC-NEXT:     }
+; STATIC-NEXT:   ],
+; STATIC-NEXT:   "clock_gates": [
+; STATIC-NEXT:     {
+; STATIC-NEXT:       "path_pattern": "\\.gate$",
+; STATIC-NEXT:       "clock": "A",
+; STATIC-NEXT:       "enforce_numbering": false
+; STATIC-NEXT:     },
+; STATIC-NEXT:     {
+; STATIC-NEXT:       "path_pattern": "\\.child\\.gate$",
+; STATIC-NEXT:       "clock": "A",
+; STATIC-NEXT:       "enforce_numbering": false
+; STATIC-NEXT:     }
+; STATIC-NEXT:   ],
+; STATIC-NEXT:   "static_ports": [
+; STATIC-NEXT:     "b"
+; STATIC-NEXT:   ],
+; STATIC-NEXT:   "asynchronous_ports": [],
+; STATIC-NEXT:   "synchronous_ports": [
+; STATIC-NEXT:     {
+; STATIC-NEXT:       "name_pattern": "A",
+; STATIC-NEXT:       "port_patterns": [
+; STATIC-NEXT:         "a"
+; STATIC-NEXT:       ],
+; STATIC-NEXT:       "comment": null
+; STATIC-NEXT:     }
+; STATIC-NEXT:   ]
+; STATIC-NEXT: }
+; STATIC-NOT: {{.}}
+
+; AsyncWrapper marks both A and B async.
+; ASYNC:      {
+; ASYNC-NEXT:   "clocks": [],
+; ASYNC-NEXT:   "clock_gates": [],
+; ASYNC-NEXT:   "static_ports": [],
+; ASYNC-NEXT:   "asynchronous_ports": [
+; ASYNC-NEXT:     "a",
+; ASYNC-NEXT:     "b"
+; ASYNC-NEXT:   ],
+; ASYNC-NEXT:   "synchronous_ports": []
+; ASYNC-NEXT: }
+; ASYNC-NOT: {{.}}
 
 ;--- wrapper.fir
 FIRRTL version 7.0.0
@@ -106,10 +161,20 @@ circuit Wrapper:
     input source_in: Option<AnyRef>
     input clockGates_in: Registry<Path>
     input relationship_in: String
+    input extra_in: Option<AnyRef>
     output name_out: String
     output source_out: Option<AnyRef>
     output clockGates_out: Registry<Path>
     output relationship_out: String
+    output extra_out: Option<AnyRef>
+
+  class ClockSpecJSONCustom:
+    input isStatic_in: Bool
+    input isAsync_in: Bool
+    output isStatic: Bool
+    output isAsync: Bool
+    propassign isStatic, isStatic_in
+    propassign isAsync, isAsync_in
 
   extclass ClockDomain_out:
     input domainInfo_in: Inst<ClockDomain>
@@ -126,22 +191,27 @@ circuit Wrapper:
   class ConfigureFoo:
     input relationship: String
     input alternate_source: Option<AnyRef>
+    input extraA: Option<AnyRef>
+    input extraB: Option<AnyRef>
     output A_out: Inst<ClockDomain_out>
     output B_out: Inst<ClockDomain_out>
 
     registry gatesA: Registry<Path>
     registry gatesB: Registry<Path>
+
     object a of ClockDomain
     propassign a.name_in, String("A")
     propassign a.source_in, Option<AnyRef>()
     propassign a.clockGates_in, gatesA
     propassign a.relationship_in, String("synchronous")
+    propassign a.extra_in, extraA
 
     object b of ClockDomain
     propassign b.name_in, String("B")
     propassign b.source_in, Option<AnyRef>(option_get_or_else(alternate_source, a))
     propassign b.clockGates_in, gatesB
     propassign b.relationship_in, relationship
+    propassign b.extra_in, extraB
 
     object foo of Foo_Class
     propassign foo.A, a
@@ -155,6 +225,53 @@ circuit Wrapper:
     object config of ConfigureFoo
     propassign config.relationship, String("synchronous")
     propassign config.alternate_source, Option<AnyRef>()
+    object custom of ClockSpecJSONCustom
+    propassign custom.isStatic_in, Bool(false)
+    propassign custom.isAsync_in, Bool(false)
+    propassign config.extraA, Option<AnyRef>(custom)
+    propassign config.extraB, Option<AnyRef>()
+    propassign A_out, config.A_out
+    propassign B_out, config.B_out
+
+  public module StaticWrapper:
+    output A_out: Inst<ClockDomain_out>
+    output B_out: Inst<ClockDomain_out>
+    object config of ConfigureFoo
+    propassign config.relationship, String("synchronous")
+    propassign config.alternate_source, Option<AnyRef>()
+    object custom of ClockSpecJSONCustom
+    propassign custom.isStatic_in, Bool(true)
+    propassign custom.isAsync_in, Bool(false)
+    propassign config.extraA, Option<AnyRef>()
+    propassign config.extraB, Option<AnyRef>(custom)
+    propassign A_out, config.A_out
+    propassign B_out, config.B_out
+
+  public module AsyncWrapper:
+    output A_out: Inst<ClockDomain_out>
+    output B_out: Inst<ClockDomain_out>
+    object config of ConfigureFoo
+    propassign config.relationship, String("synchronous")
+    propassign config.alternate_source, Option<AnyRef>()
+    object custom of ClockSpecJSONCustom
+    propassign custom.isStatic_in, Bool(false)
+    propassign custom.isAsync_in, Bool(true)
+    propassign config.extraA, Option<AnyRef>(custom)
+    propassign config.extraB, Option<AnyRef>(custom)
+    propassign A_out, config.A_out
+    propassign B_out, config.B_out
+
+  public module BadFlagsWrapper:
+    output A_out: Inst<ClockDomain_out>
+    output B_out: Inst<ClockDomain_out>
+    object config of ConfigureFoo
+    propassign config.relationship, String("synchronous")
+    propassign config.alternate_source, Option<AnyRef>()
+    object custom of ClockSpecJSONCustom
+    propassign custom.isStatic_in, Bool(true)
+    propassign custom.isAsync_in, Bool(true)
+    propassign config.extraA, Option<AnyRef>(custom)
+    propassign config.extraB, Option<AnyRef>()
     propassign A_out, config.A_out
     propassign B_out, config.B_out
 
@@ -164,6 +281,8 @@ circuit Wrapper:
     object config of ConfigureFoo
     propassign config.relationship, String("rational")
     propassign config.alternate_source, Option<AnyRef>()
+    propassign config.extraA, Option<AnyRef>()
+    propassign config.extraB, Option<AnyRef>()
     propassign A_out, config.A_out
     propassign B_out, config.B_out
 
@@ -177,8 +296,11 @@ circuit Wrapper:
     propassign duplicate.source_in, Option<AnyRef>()
     propassign duplicate.clockGates_in, gates
     propassign duplicate.relationship_in, String("synchronous")
+    propassign duplicate.extra_in, Option<AnyRef>()
     object config of ConfigureFoo
     propassign config.relationship, String("synchronous")
     propassign config.alternate_source, Option<AnyRef>(duplicate)
+    propassign config.extraA, Option<AnyRef>()
+    propassign config.extraB, Option<AnyRef>()
     propassign A_out, config.A_out
     propassign B_out, config.B_out
