@@ -1314,6 +1314,28 @@ def UnresolvedPathOp : FIRRTLOp<"unresolved_path", [Pure]> {
   let assemblyFormat = "$target attr-dict";
 }
 
+def LocalPathOp : FIRRTLOp<"local_path", [
+    HasAncestor<"firrtl::FModuleOp">,
+    Pure,
+    DeclareOpInterfaceMethods<InnerRefUserOpInterface>]> {
+  let summary = "Produce a path to a declaration by its inner symbol";
+  let description = [{
+    Produces a path property referring to a declaration in the enclosing
+    module instance. The target's inner reference must name the enclosing
+    module. A port or an aggregate leaf may also be targeted by its inner
+    symbol.
+
+    ```mlir
+    %wire = firrtl.wire sym @sig : !firrtl.uint<1>
+    %path = firrtl.local_path reference <@Module::@sig>
+    firrtl.propassign %out, %path : !firrtl.path
+    ```
+  }];
+  let arguments = (ins TargetKind:$targetKind, InnerRefAttr:$target);
+  let results = (outs PathType:$result);
+  let assemblyFormat = "$targetKind $target attr-dict";
+}
+
 def PathOp : FIRRTLOp<"path", [Pure]> {
   let summary = "Produce a path value";
   let description = [{
