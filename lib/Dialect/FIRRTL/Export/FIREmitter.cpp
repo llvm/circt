@@ -101,6 +101,9 @@ struct Emitter {
   void emitStatement(RegistryCreateOp op);
   void emitStatement(InstanceOp op);
   void emitStatement(InstanceChoiceOp op);
+  void emitStatement(ObjectOp op);
+  void emitStatement(ObjectCreateOp op);
+  void emitObject(FObjectLike op, std::optional<ValueRange> inputs);
   void emitStatement(AttachOp op);
   void emitStatement(MemOp op);
   void emitStatement(InvalidValueOp op);
@@ -135,6 +138,7 @@ struct Emitter {
   void emitExpression(SubaccessOp op);
   void emitExpression(OpenSubfieldOp op);
   void emitExpression(DomainSubfieldOp op);
+  void emitExpression(ObjectSubfieldOp op);
   void emitExpression(OpenSubindexOp op);
   void emitExpression(ObjectAnyRefCastOp op);
   void emitExpression(DomainAnyRefCastOp op);
@@ -908,8 +912,8 @@ void Emitter::emitStatementsInBlock(Block &block) {
               MemoryPortOp, MemoryDebugPortOp, MemoryPortAccessOp,
               DomainDefineOp, RefDefineOp, RefForceOp, RefForceInitialOp,
               RefReleaseOp, RefReleaseInitialOp, LayerBlockOp,
-              GenericIntrinsicOp, DomainCreateAnonOp, DomainCreateOp>(
-            [&](auto op) { emitStatement(op); })
+              GenericIntrinsicOp, DomainCreateAnonOp, DomainCreateOp, ObjectOp,
+              ObjectCreateOp>([&](auto op) { emitStatement(op); })
         .Default([&](auto op) {
           startStatement();
           ps << "// operation " << PPExtString(op->getName().getStringRef());
@@ -1653,6 +1657,33 @@ void Emitter::emitStatement(DomainCreateOp op) {
   emitLocationAndNewLine(op);
 }
 
+void Emitter::emitStatement(ObjectOp op) {
+  if (succeeded(requireVersion({6, 0, 0}, op, "object statements")))
+    emitObject(op, std::nullopt);
+}
+
+void Emitter::emitStatement(ObjectCreateOp op) {
+  if (succeeded(requireVersion(missingSpecFIRVersion, op,
+                               "object constructor arguments")))
+    emitObject(op, ValueRange(op.getInputs()));
+}
+
+void Emitter::emitObject(FObjectLike op, std::optional<ValueRange> inputs) {
+  auto name = legalize(op.getInstanceNameAttr());
+  addValueName(op.getResult(), name);
+  startStatement();
+  ps.scopedBox(PP::ibox2, [&]() {
+    ps << "object " << PPExtString(name) << " of "
+       << PPExtString(legalize(op.getClassNameAttr()));
+    if (!inputs)
+      return;
+    ps << "(" << PP::ibox0;
+    interleaveComma(*inputs, [&](Value value) { emitExpression(value); });
+    ps << ")" << PP::end;
+  });
+  emitLocationAndNewLine(op);
+}
+
 void Emitter::emitExpression(Value value) {
   // Handle the trivial case where we already have a name for this value which
   // we can use.
@@ -1668,7 +1699,7 @@ void Emitter::emitExpression(Value value) {
       .Case<
           // Basic expressions
           ConstantOp, SpecialConstantOp, SubfieldOp, SubindexOp, SubaccessOp,
-          OpenSubfieldOp, OpenSubindexOp, DomainSubfieldOp,
+          OpenSubfieldOp, OpenSubindexOp, DomainSubfieldOp, ObjectSubfieldOp,
           // Binary
           AddPrimOp, SubPrimOp, MulPrimOp, DivPrimOp, RemPrimOp, AndPrimOp,
           OrPrimOp, XorPrimOp, LEQPrimOp, LTPrimOp, GEQPrimOp, GTPrimOp,
@@ -1762,6 +1793,13 @@ void Emitter::emitExpression(OpenSubfieldOp op) {
 void Emitter::emitExpression(DomainSubfieldOp op) {
   emitExpression(op.getInput());
   ps << "." << legalize(op.getFieldName());
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+void Emitter::emitExpression(ObjectSubfieldOp op) {
+  auto input = op.getInput();
+  emitExpression(input);
+  ps << "." << legalize(input.getType().getElement(op.getIndex()).name);
 }
 
 void Emitter::emitExpression(OpenSubindexOp op) {

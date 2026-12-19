@@ -1529,7 +1529,7 @@ FIRRTL version 6.0.0
 circuit Top:
   public module Top:
     ; expected-error @below {{use of undefined class name 'Missing' in object}}
-    object x of Missing
+    object x of Missing()
 
 ;// -----
 FIRRTL version 6.0.0
@@ -1540,6 +1540,30 @@ circuit Top:
 
   public module Top:
     ; expected-error @below {{object constructor arguments are a FIRRTL 7.0.0+ feature}}
+    object x of MyClass()
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit Top:
+  extclass MyClass:
+    input arg: Integer
+    output result: Integer
+
+  public module Top:
+    ; expected-error @below {{too many constructor arguments for class 'MyClass': expected 1}}
+    object x of MyClass(Integer(1), Integer(2))
+
+;// -----
+FIRRTL version 7.0.0
+
+circuit Top:
+  extclass MyClass:
+    input arg: Integer
+    output result: Integer
+
+  public module Top:
+    ; expected-error @below {{not enough constructor arguments for class 'MyClass': expected 1, got 0}}
     object x of MyClass()
 
 ;// -----

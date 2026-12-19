@@ -1671,6 +1671,9 @@ circuit ObjectConstructor:
   extclass RefHolder:
     input ref: AnyRef
 
+  class Empty:
+    skip
+
   ; CHECK-LABEL: firrtl.module @ObjectConstructor
   public module ObjectConstructor:
     input arg: Integer
@@ -1684,6 +1687,9 @@ circuit ObjectConstructor:
     ; CHECK: %[[REF:.+]] = firrtl.object.anyref_cast %foo
     ; CHECK: %holder = firrtl.object.create(%[[REF]]) : (!firrtl.anyref) -> !firrtl.class<@RefHolder
     object holder of RefHolder(foo)
+
+    ; CHECK: %empty = firrtl.object.create() : () -> !firrtl.class<@Empty()>
+    object empty of Empty()
 
 ;// -----
 FIRRTL version 6.0.0

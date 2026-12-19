@@ -5312,39 +5312,55 @@ ParseResult FIRStmtParser::parseObject() {
       parseId(className, "expected class name"))
     return failure();
 
-  bool hasArguments = consumeIf(FIRToken::l_paren);
-  if (hasArguments && requireFeature(missingSpecFIRVersion,
-                                     "object constructor arguments", startLoc))
-    return failure();
-
   const auto &classMap = getConstants().classMap;
   auto lookup = classMap.find(className);
   if (lookup == classMap.end())
     return emitError(startLoc, "use of undefined class name '" + className +
                                    "' in object");
   auto referencedClass = lookup->getSecond();
-  SmallVector<Value> inputs;
-  if (hasArguments) {
-    locationProcessor.setLoc(startLoc);
-    if (parseListUntil(FIRToken::r_paren, [&]() -> ParseResult {
-          Value value;
-          if (parseExp(value, "expected object argument expression"))
-            return failure();
-          inputs.push_back(value);
-          return success();
-        }))
+  if (!consumeIf(FIRToken::l_paren)) {
+    if (parseOptionalInfo())
       return failure();
-  }
-  if (parseOptionalInfo())
-    return failure();
-
-  locationProcessor.setLoc(startLoc);
-  if (!hasArguments) {
+    locationProcessor.setLoc(startLoc);
     auto result = ObjectOp::create(builder, referencedClass, id);
     return moduleContext.addSymbolEntry(id, result, startLoc);
   }
+
+  if (requireFeature(missingSpecFIRVersion, "object constructor arguments",
+                     startLoc))
+    return failure();
+
   auto classType = referencedClass.getInstanceType();
-  for (auto [input, element] : llvm::zip(inputs, classType.getInputElements()))
+  auto inputElements = classType.getInputElements();
+  auto nextInput = inputElements.begin();
+  SmallVector<Value> inputs;
+  locationProcessor.setLoc(startLoc);
+  if (parseListUntil(FIRToken::r_paren, [&]() -> ParseResult {
+        if (nextInput == inputElements.end())
+          return emitError(getToken().getLoc())
+                 << "too many constructor arguments for class '" << className
+                 << "': expected " << inputs.size();
+        Value value;
+        if (parseExp(value, "expected object argument expression"))
+          return failure();
+        inputs.push_back(value);
+        ++nextInput;
+        return success();
+      }))
+    return failure();
+
+  if (parseOptionalInfo())
+    return failure();
+
+  if (nextInput != inputElements.end())
+    return emitError(startLoc)
+           << "not enough constructor arguments for class '" << className
+           << "': expected "
+           << std::distance(inputElements.begin(), inputElements.end())
+           << ", got " << inputs.size();
+
+  locationProcessor.setLoc(startLoc);
+  for (auto [input, element] : llvm::zip_equal(inputs, inputElements))
     input = emitImplicitAnyRefCast(input, element.type);
   auto result = ObjectCreateOp::create(builder, classType,
                                        builder.getStringAttr(id), inputs);
