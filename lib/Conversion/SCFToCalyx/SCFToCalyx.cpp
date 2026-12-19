@@ -2218,6 +2218,16 @@ class BuildControl : public calyx::FuncOpPartialLoweringPattern {
   }
 
 private:
+  /// Returns the combinational group that computes `cond`, or a null attribute
+  /// if `cond` needs no group, such as when it is read from a component port.
+  FlatSymbolRefAttr getCondGroupSymbol(Value cond) const {
+    auto condGroup = getState<ComponentLoweringState>()
+                         .findEvaluatingGroup<calyx::CombGroupOp>(cond);
+    if (!condGroup)
+      return nullptr;
+    return FlatSymbolRefAttr::get(condGroup->getSymNameAttr());
+  }
+
   /// Sequentially schedules the groups that registered themselves with
   /// 'block'.
   LogicalResult scheduleBasicBlock(PatternRewriter &rewriter,
@@ -2323,13 +2333,8 @@ private:
 
         FlatSymbolRefAttr symbolAttr = nullptr;
         auto condReg = getState<ComponentLoweringState>().getCondReg(ifOp);
-        if (!condReg) {
-          auto condGroup = getState<ComponentLoweringState>()
-                               .getEvaluatingGroup<calyx::CombGroupOp>(cond);
-
-          symbolAttr = FlatSymbolRefAttr::get(
-              StringAttr::get(getContext(), condGroup.getSymName()));
-        }
+        if (!condReg)
+          symbolAttr = getCondGroupSymbol(cond);
 
         bool initElse = !ifOp.getElseRegion().empty();
         auto ifCtrlOp = calyx::IfOp::create(rewriter, loc, cond, symbolAttr,
@@ -2491,10 +2496,7 @@ private:
                "only conditional branches supported for now...");
         /// Wrap each branch inside an if/else.
         auto cond = brOp->getOperand(0);
-        auto condGroup = getState<ComponentLoweringState>()
-                             .getEvaluatingGroup<calyx::CombGroupOp>(cond);
-        auto symbolAttr = FlatSymbolRefAttr::get(
-            StringAttr::get(getContext(), condGroup.getSymName()));
+        auto symbolAttr = getCondGroupSymbol(cond);
 
         auto ifOp =
             calyx::IfOp::create(rewriter, brOp->getLoc(), cond, symbolAttr,
@@ -2548,11 +2550,8 @@ private:
 
     /// Insert the while op itself.
     auto cond = whileOp.getConditionValue();
-    auto condGroup = getState<ComponentLoweringState>()
-                         .getEvaluatingGroup<calyx::CombGroupOp>(cond);
-    auto symbolAttr = FlatSymbolRefAttr::get(
-        StringAttr::get(getContext(), condGroup.getSymName()));
-    return calyx::WhileOp::create(rewriter, loc, cond, symbolAttr);
+    return calyx::WhileOp::create(rewriter, loc, cond,
+                                  getCondGroupSymbol(cond));
   }
 
   calyx::RepeatOp buildForCtrlOp(ScfForOp forOp,
