@@ -1166,6 +1166,10 @@ struct RvalueExprVisitor : public ExprVisitor {
     return rhs;
   }
 
+  Value visit(const slang::ast::MinTypMaxExpression &expr) {
+    return context.convertRvalueExpression(expr.selected());
+  }
+
   // Helper function to convert an argument to a simple bit vector type, pass it
   // to a reduction op, and optionally invert the result.
   template <class ConcreteOp>
