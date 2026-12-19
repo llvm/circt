@@ -32,7 +32,9 @@ circuit Foo:
   public module Foo:
     input A: Domain of ClockDomain
     input B: Domain of ClockDomain
+    input clk_a: Clock domains [A]
     input a: UInt<1> domains [A]
+    input clk_b: Clock domains [B]
     input b: UInt<1> domains [B]
 
     inst gate of ClockGate
@@ -50,16 +52,16 @@ circuit Foo:
 ; CHECK:      {
 ; CHECK-NEXT:   "clocks": [
 ; CHECK-NEXT:     {
-; CHECK-NEXT:       "name_pattern": "A",
-; CHECK-NEXT:       "define_period": "A_PERIOD",
+; CHECK-NEXT:       "name_pattern": "clk_a",
+; CHECK-NEXT:       "define_period": "CLK_A_PERIOD",
 ; CHECK-NEXT:       "clock_relationships": []
 ; CHECK-NEXT:     },
 ; CHECK-NEXT:     {
-; CHECK-NEXT:       "name_pattern": "B",
-; CHECK-NEXT:       "define_period": "B_PERIOD",
+; CHECK-NEXT:       "name_pattern": "clk_b",
+; CHECK-NEXT:       "define_period": "CLK_B_PERIOD",
 ; CHECK-NEXT:       "clock_relationships": [
 ; CHECK-NEXT:         {
-; CHECK-NEXT:           "name_pattern": "A",
+; CHECK-NEXT:           "name_pattern": "clk_a",
 ; CHECK-NEXT:           "relationship": "sync"
 ; CHECK-NEXT:         }
 ; CHECK-NEXT:       ]
@@ -68,12 +70,12 @@ circuit Foo:
 ; CHECK-NEXT:   "clock_gates": [
 ; CHECK-NEXT:     {
 ; CHECK-NEXT:       "path_pattern": "\\.gate$",
-; CHECK-NEXT:       "clock": "A",
+; CHECK-NEXT:       "clock": "clk_a",
 ; CHECK-NEXT:       "enforce_numbering": false
 ; CHECK-NEXT:     },
 ; CHECK-NEXT:     {
 ; CHECK-NEXT:       "path_pattern": "\\.child\\.gate$",
-; CHECK-NEXT:       "clock": "A",
+; CHECK-NEXT:       "clock": "clk_a",
 ; CHECK-NEXT:       "enforce_numbering": false
 ; CHECK-NEXT:     }
 ; CHECK-NEXT:   ],
@@ -81,14 +83,14 @@ circuit Foo:
 ; CHECK-NEXT:   "asynchronous_ports": [],
 ; CHECK-NEXT:   "synchronous_ports": [
 ; CHECK-NEXT:     {
-; CHECK-NEXT:       "name_pattern": "A",
+; CHECK-NEXT:       "name_pattern": "clk_a",
 ; CHECK-NEXT:       "port_patterns": [
 ; CHECK-NEXT:         "a"
 ; CHECK-NEXT:       ],
 ; CHECK-NEXT:       "comment": null
 ; CHECK-NEXT:     },
 ; CHECK-NEXT:     {
-; CHECK-NEXT:       "name_pattern": "B",
+; CHECK-NEXT:       "name_pattern": "clk_b",
 ; CHECK-NEXT:       "port_patterns": [
 ; CHECK-NEXT:         "b"
 ; CHECK-NEXT:       ],
@@ -106,30 +108,31 @@ circuit Foo:
 ; STATIC:      {
 ; STATIC-NEXT:   "clocks": [
 ; STATIC-NEXT:     {
-; STATIC-NEXT:       "name_pattern": "A",
-; STATIC-NEXT:       "define_period": "A_PERIOD",
+; STATIC-NEXT:       "name_pattern": "clk_a",
+; STATIC-NEXT:       "define_period": "CLK_A_PERIOD",
 ; STATIC-NEXT:       "clock_relationships": []
 ; STATIC-NEXT:     }
 ; STATIC-NEXT:   ],
 ; STATIC-NEXT:   "clock_gates": [
 ; STATIC-NEXT:     {
 ; STATIC-NEXT:       "path_pattern": "\\.gate$",
-; STATIC-NEXT:       "clock": "A",
+; STATIC-NEXT:       "clock": "clk_a",
 ; STATIC-NEXT:       "enforce_numbering": false
 ; STATIC-NEXT:     },
 ; STATIC-NEXT:     {
 ; STATIC-NEXT:       "path_pattern": "\\.child\\.gate$",
-; STATIC-NEXT:       "clock": "A",
+; STATIC-NEXT:       "clock": "clk_a",
 ; STATIC-NEXT:       "enforce_numbering": false
 ; STATIC-NEXT:     }
 ; STATIC-NEXT:   ],
 ; STATIC-NEXT:   "static_ports": [
+; STATIC-NEXT:     "clk_b",
 ; STATIC-NEXT:     "b"
 ; STATIC-NEXT:   ],
 ; STATIC-NEXT:   "asynchronous_ports": [],
 ; STATIC-NEXT:   "synchronous_ports": [
 ; STATIC-NEXT:     {
-; STATIC-NEXT:       "name_pattern": "A",
+; STATIC-NEXT:       "name_pattern": "clk_a",
 ; STATIC-NEXT:       "port_patterns": [
 ; STATIC-NEXT:         "a"
 ; STATIC-NEXT:       ],
@@ -145,7 +148,9 @@ circuit Foo:
 ; ASYNC-NEXT:   "clock_gates": [],
 ; ASYNC-NEXT:   "static_ports": [],
 ; ASYNC-NEXT:   "asynchronous_ports": [
+; ASYNC-NEXT:     "clk_a",
 ; ASYNC-NEXT:     "a",
+; ASYNC-NEXT:     "clk_b",
 ; ASYNC-NEXT:     "b"
 ; ASYNC-NEXT:   ],
 ; ASYNC-NEXT:   "synchronous_ports": []
@@ -200,14 +205,14 @@ circuit Wrapper:
     registry gatesB: Registry<Path>
 
     object a of ClockDomain
-    propassign a.name_in, String("A")
+    propassign a.name_in, String("clk_a")
     propassign a.source_in, Option<AnyRef>()
     propassign a.clockGates_in, gatesA
     propassign a.relationship_in, String("synchronous")
     propassign a.extra_in, extraA
 
     object b of ClockDomain
-    propassign b.name_in, String("B")
+    propassign b.name_in, String("clk_b")
     propassign b.source_in, Option<AnyRef>(option_get_or_else(alternate_source, a))
     propassign b.clockGates_in, gatesB
     propassign b.relationship_in, relationship
@@ -292,7 +297,7 @@ circuit Wrapper:
     output B_out: Inst<ClockDomain_out>
     registry gates: Registry<Path>
     object duplicate of ClockDomain
-    propassign duplicate.name_in, String("A")
+    propassign duplicate.name_in, String("clk_a")
     propassign duplicate.source_in, Option<AnyRef>()
     propassign duplicate.clockGates_in, gates
     propassign duplicate.relationship_in, String("synchronous")

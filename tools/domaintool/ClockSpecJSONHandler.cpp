@@ -401,11 +401,18 @@ public:
       clocks.push_back(std::move(*clock));
 
       for (auto &association : associations) {
-        if (auto ref = getAssociationRef(association.get()))
-          syncPorts.try_emplace(name, SynchronousData{name, {}, {}})
-              .first->second.portPatterns.push_back(ref);
-        else
+        auto ref = getAssociationRef(association.get());
+        if (!ref) {
           failed = true;
+          continue;
+        }
+        // By convention, domains are named after their clocks. Skip the
+        // same-named association in "synchronous_ports" because the clock
+        // is already listed in "clocks".
+        if (ref.getValue() == name.getValue())
+          continue;
+        syncPorts.try_emplace(name, SynchronousData{name, {}, {}})
+            .first->second.portPatterns.push_back(ref);
       }
     }
 
