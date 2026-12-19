@@ -126,6 +126,8 @@ void VerilogTextFile::initializeProjectDriver() {
     return;
   }
 
+  context.configureThreads(*projectDriver);
+
   if (!projectDriver->parseAllSources()) {
     circt::lsp::Logger::error(Twine("Failed to parse Verilog project files "));
     return;

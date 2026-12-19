@@ -20,6 +20,12 @@ if(LLVM_ENABLE_ASSERTIONS)
   add_compile_definitions(SLANG_ASSERT_ENABLED=1)
 endif()
 
+# Likewise for thread support: slang::ThreadPool is a different class with and
+# without SLANG_USE_THREADS, so code using it must agree with the library.
+if(CIRCT_SLANG_USE_THREADS)
+  add_compile_definitions(SLANG_USE_THREADS)
+endif()
+
 # HACK: When the `OBJECT` argument is passed to `llvm_add_library()`,
 # `COMPILE_DEFINITIONS` are not correctly inherited. For that reason, we
 # manually set it here.

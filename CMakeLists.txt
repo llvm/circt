@@ -550,6 +550,10 @@ endif()
 option(CIRCT_SLANG_FRONTEND_ENABLED "Enables the slang Verilog frontend." OFF)
 option(CIRCT_SLANG_BUILD_FROM_SOURCE
   "Build slang from source instead of finding an installed package" ON)
+# Off by default: with threads, crashes were seen when Slang's thread pool was
+# torn down under load (libstdc++ condition_variable_any with stop_token).
+option(CIRCT_SLANG_USE_THREADS
+  "Build slang from source with thread support (parallel parsing)" OFF)
 
 llvm_canonicalize_cmake_booleans(CIRCT_SLANG_FRONTEND_ENABLED)
 llvm_canonicalize_cmake_booleans(CIRCT_SLANG_BUILD_FROM_SOURCE)
@@ -584,7 +588,7 @@ if(CIRCT_SLANG_FRONTEND_ENABLED)
 
     set(BUILD_SHARED_LIBS OFF)
     set(SLANG_USE_MIMALLOC OFF)
-    set(SLANG_USE_THREADS OFF)  # avoid race condition in BS::thread_pool
+    set(SLANG_USE_THREADS ${CIRCT_SLANG_USE_THREADS})
     FetchContent_MakeAvailable(slang)
 
     # The vendored Boost.Regex headers can otherwise discover an unrelated
