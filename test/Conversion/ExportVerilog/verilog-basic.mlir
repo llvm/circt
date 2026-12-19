@@ -753,7 +753,7 @@ hw.module @rename_port(in %r: i1 {hw.verilogName = "w"}) {
 
 hw.module @bind_rename_port(in %.io_req_ready.output: i1, in %reset: i1 { hw.verilogName = "resetSignalName" }, in %clock: i1) {
   // CHECK-LABEL: module bind_rename_port
-  // CHECK-NEXT: input _io_req_ready_output,
+  // CHECK-NEXT: input \.io_req_ready.output ,
   // CHECK-NEXT:       resetSignalName,
   // CHECK-NEXT:       clock
   hw.output
@@ -765,9 +765,9 @@ hw.module @SiFive_MulDiv(in %clock: i1, in %reset: i1, out io_req_ready: i1) {
   hw.instance "InvisibleBind_assert" sym @__ETC_SiFive_MulDiv_assert @bind_rename_port(".io_req_ready.output": %false: i1, reset: %reset: i1, clock: %clock: i1) -> () {doNotPrint}
   hw.output %false : i1
   //      CHECK: bind_rename_port InvisibleBind_assert (
-  // CHECK-NEXT:   ._io_req_ready_output (1'h0),
-  // CHECK-NEXT:   .resetSignalName      (reset),
-  // CHECK-NEXT:   .clock                (clock)
+  // CHECK-NEXT:   .\.io_req_ready.output (1'h0),
+  // CHECK-NEXT:   .resetSignalName       (reset),
+  // CHECK-NEXT:   .clock                 (clock)
   // CHECK-NEXT: );
 }
 
@@ -869,9 +869,9 @@ hw.module @BindInterface() {
 
 sv.bind #hw.innerNameRef<@SiFive_MulDiv::@__ETC_SiFive_MulDiv_assert>
 // CHECK-LABEL: bind SiFive_MulDiv bind_rename_port InvisibleBind_assert
-// CHECK-NEXT:  ._io_req_ready_output (1'h0)
-// CHECK-NEXT:  .resetSignalName      (reset),
-// CHECK-NEXT:  .clock                (clock)
+// CHECK-NEXT:  .\.io_req_ready.output (1'h0)
+// CHECK-NEXT:  .resetSignalName       (reset),
+// CHECK-NEXT:  .clock                 (clock)
 
 // CHECK: `include "foo/bar"
 sv.include local "foo/bar"

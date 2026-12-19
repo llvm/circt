@@ -22,12 +22,21 @@
 namespace circt {
 namespace sv {
 
+/// Reserve a name without renaming it or advancing its suffix counter.
+/// Uses the same map key format as resolveKeywordConflict().
+void reserveName(llvm::StringRef name,
+                 llvm::StringMap<size_t> &nextGeneratedNameIDs,
+                 bool caseInsensitiveKeywords);
+
 /// Given string \p origName, generate a new name if it conflicts with any
 /// keyword or any other name in the map \p nextGeneratedNameIDs. Use the value
 /// of \p nextGeneratedNameIDs as a counter for suffix. Update the \p
 /// nextGeneratedNameIDs with the generated name and return the StringRef.  If
 /// \p is true, then check against the reserved keywords in a case insensitive
 /// manner.
+///
+/// Map keys use escaped spellings for identifiers and unescaped spellings for
+/// keyword counters. Use reserveName() to register an already-used name.
 llvm::StringRef
 resolveKeywordConflict(llvm::StringRef origName,
                        llvm::StringMap<size_t> &nextGeneratedNameIDs,
@@ -39,6 +48,10 @@ resolveKeywordConflict(llvm::StringRef origName,
 StringRef legalizeName(llvm::StringRef name,
                        llvm::StringMap<size_t> &nextGeneratedNameIDs,
                        bool caseInsensitiveKeywords);
+
+/// Check if a name is a valid IEEE 1800 escaped identifier (starts with '\'
+/// followed by one or more printable non-whitespace ASCII characters).
+bool isEscapedName(llvm::StringRef name);
 
 /// Check if a name is valid for use in SV output by only containing characters
 /// allowed in SV identifiers.

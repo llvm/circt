@@ -57,14 +57,21 @@ StringRef NameCollisionResolver::getLegalName(StringRef originalName) {
                       options.caseInsensitiveKeywords);
 }
 
+void NameCollisionResolver::insertUsedName(StringRef name) {
+  sv::reserveName(name, nextGeneratedNameIDs, options.caseInsensitiveKeywords);
+}
+
 //===----------------------------------------------------------------------===//
 // FieldNameResolver
 //===----------------------------------------------------------------------===//
 
-void FieldNameResolver::setRenamedFieldName(StringAttr fieldName,
-                                            StringAttr newFieldName) {
-  renamedFieldNames[fieldName] = newFieldName;
-  nextGeneratedNameIDs.insert({newFieldName, 0});
+static std::string joinEnumPrefixAndField(StringRef prefix, StringRef field) {
+  if (sv::isEscapedName(field)) {
+    field = field.drop_front();
+    if (!sv::isEscapedName(prefix))
+      return ("\\" + prefix + "_" + field).str();
+  }
+  return (prefix + "_" + field).str();
 }
 
 StringAttr FieldNameResolver::getRenamedFieldName(StringAttr fieldName) {
@@ -72,23 +79,16 @@ StringAttr FieldNameResolver::getRenamedFieldName(StringAttr fieldName) {
   if (it != renamedFieldNames.end())
     return it->second;
 
-  // If a field name is not verilog name or used already, we have to rename it.
-  bool hasToBeRenamed =
-      !sv::isNameValid(fieldName.getValue(), options.caseInsensitiveKeywords) ||
-      nextGeneratedNameIDs.contains(fieldName.getValue());
-
-  if (!hasToBeRenamed) {
-    setRenamedFieldName(fieldName, fieldName);
-    return fieldName;
-  }
-
   StringRef newFieldName =
       sv::legalizeName(fieldName.getValue(), nextGeneratedNameIDs,
                        options.caseInsensitiveKeywords);
 
-  auto newFieldNameAttr = StringAttr::get(fieldName.getContext(), newFieldName);
+  auto newFieldNameAttr =
+      newFieldName == fieldName.getValue()
+          ? fieldName
+          : StringAttr::get(fieldName.getContext(), newFieldName);
 
-  setRenamedFieldName(fieldName, newFieldNameAttr);
+  renamedFieldNames[fieldName] = newFieldNameAttr;
   return newFieldNameAttr;
 }
 
@@ -110,7 +110,7 @@ std::string FieldNameResolver::getEnumFieldName(hw::EnumFieldAttr attr) {
 
   auto fieldStr = attr.getField().getValue();
   if (auto prefix = globalNames.getEnumPrefix(aliasType))
-    return (prefix.getValue() + "_" + fieldStr).str();
+    return joinEnumPrefixAndField(prefix.getValue(), fieldStr);
 
   // No prefix registered, just use the bare field name.
   return fieldStr.str();
@@ -353,7 +353,7 @@ void GlobalNameResolver::legalizePackageNames(Package package) {
       continue;
     for (auto field : enumType.getFields().getAsRange<StringAttr>()) {
       auto name = localNames.getLegalName(
-          (decl.getPreferredName() + "_" + field.getValue()).str());
+          joinEnumPrefixAndField(decl.getPreferredName(), field.getValue()));
       globalNameTable.packageEnumFields[{decl.getAliasType(), field}] = {
           package, StringAttr::get(ctx, name)};
     }
