@@ -498,6 +498,19 @@ firrtl.circuit "Foo" {
     firrtl.propassign %ref, %0 : !firrtl.anyref
   }
 
+  // CHECK-LABEL: module ObjectCreate :
+  firrtl.module @ObjectCreate(in %arg: !firrtl.integer, out %result: !firrtl.string) {
+    // CHECK: object obj of ExtClass(arg)
+    %obj = firrtl.object.create(%arg) : (!firrtl.integer) -> !firrtl.class<@ExtClass(in in: !firrtl.integer, out out: !firrtl.string)>
+    %out = firrtl.object.subfield %obj[out] : !firrtl.class<@ExtClass(in in: !firrtl.integer, out out: !firrtl.string)>
+    // CHECK-NEXT: propassign result, obj.out
+    firrtl.propassign %result, %out : !firrtl.string
+    // CHECK-NEXT: object empty of EmptyClass()
+    %empty = firrtl.object.create() : () -> !firrtl.class<@EmptyClass()>
+    // CHECK-NEXT: object legacy of EmptyClass @[
+    %legacy = firrtl.object @EmptyClass()
+  }
+
   // CHECK-LABEL: module ConstTypes :
   firrtl.module private @ConstTypes(
     // CHECK-NEXT: input a00 : const Clock

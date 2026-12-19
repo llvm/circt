@@ -5291,9 +5291,11 @@ FModuleLike FIRStmtParser::getReferencedModule(SMLoc loc,
   return referencedModule;
 }
 
-/// object ::= 'object' id 'of' id info?
+/// object ::= 'object' id 'of' id ('(' object_args? ')')? info?
+/// object_args ::= exp (',' exp)*
 ParseResult FIRStmtParser::parseObject() {
   auto startTok = consumeToken(FIRToken::kw_object);
+  auto startLoc = startTok.getLoc();
 
   // If this was actually the start of a connect or something else handle
   // that.
@@ -5307,20 +5309,62 @@ ParseResult FIRStmtParser::parseObject() {
   StringRef className;
   if (parseId(id, "expected object name") ||
       parseToken(FIRToken::kw_of, "expected 'of' in object") ||
-      parseId(className, "expected class name") || parseOptionalInfo())
+      parseId(className, "expected class name"))
     return failure();
 
-  locationProcessor.setLoc(startTok.getLoc());
-
-  // Look up the class that is being referenced.
   const auto &classMap = getConstants().classMap;
   auto lookup = classMap.find(className);
   if (lookup == classMap.end())
-    return emitError(startTok.getLoc(), "use of undefined class name '" +
-                                            className + "' in object");
+    return emitError(startLoc, "use of undefined class name '" + className +
+                                   "' in object");
   auto referencedClass = lookup->getSecond();
-  auto result = ObjectOp::create(builder, referencedClass, id);
-  return moduleContext.addSymbolEntry(id, result, startTok.getLoc());
+  if (!consumeIf(FIRToken::l_paren)) {
+    if (parseOptionalInfo())
+      return failure();
+    locationProcessor.setLoc(startLoc);
+    auto result = ObjectOp::create(builder, referencedClass, id);
+    return moduleContext.addSymbolEntry(id, result, startLoc);
+  }
+
+  if (requireFeature(missingSpecFIRVersion, "object constructor arguments",
+                     startLoc))
+    return failure();
+
+  auto classType = referencedClass.getInstanceType();
+  auto inputElements = classType.getInputElements();
+  auto nextInput = inputElements.begin();
+  SmallVector<Value> inputs;
+  locationProcessor.setLoc(startLoc);
+  if (parseListUntil(FIRToken::r_paren, [&]() -> ParseResult {
+        if (nextInput == inputElements.end())
+          return emitError(getToken().getLoc())
+                 << "too many constructor arguments for class '" << className
+                 << "': expected " << inputs.size();
+        Value value;
+        if (parseExp(value, "expected object argument expression"))
+          return failure();
+        inputs.push_back(value);
+        ++nextInput;
+        return success();
+      }))
+    return failure();
+
+  if (parseOptionalInfo())
+    return failure();
+
+  if (nextInput != inputElements.end())
+    return emitError(startLoc)
+           << "not enough constructor arguments for class '" << className
+           << "': expected "
+           << std::distance(inputElements.begin(), inputElements.end())
+           << ", got " << inputs.size();
+
+  locationProcessor.setLoc(startLoc);
+  for (auto [input, element] : llvm::zip_equal(inputs, inputElements))
+    input = emitImplicitAnyRefCast(input, element.type);
+  auto result = ObjectCreateOp::create(builder, classType,
+                                       builder.getStringAttr(id), inputs);
+  return moduleContext.addSymbolEntry(id, result, startLoc);
 }
 
 /// cmem ::= 'cmem' id ':' type info?
