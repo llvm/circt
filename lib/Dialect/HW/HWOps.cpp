@@ -2823,6 +2823,19 @@ LogicalResult UnionExtractOp::canonicalize(UnionExtractOp extractOp,
 // ArrayGetOp
 //===----------------------------------------------------------------------===//
 
+/// Name an array element "at_<array>_<index>" after the array and the index,
+/// operation first like every other structural name.
+StringRef ArrayGetOp::inferStructuralName(OperandNamePrinter printOperandName,
+                                          raw_ostream &os) {
+  os << "at_";
+  if (failed(printOperandName(getInput(), os)))
+    return {};
+  os << '_';
+  if (failed(printOperandName(getIndex(), os)))
+    return {};
+  return "at";
+}
+
 // An array_get of an array_create with a constant index can just be the
 // array_create operand at the constant index. If the array_create has a
 // single uniform value for each element, just return that value regardless of

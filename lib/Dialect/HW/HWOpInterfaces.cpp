@@ -177,4 +177,23 @@ raw_ostream &circt::hw::operator<<(raw_ostream &printer, PortInfo port) {
   return printer;
 }
 
+StringRef
+hw::inferStructuralNameFromOperands(StringRef mnemonic, ValueRange operands,
+                                    OperandNamePrinter printOperandName,
+                                    raw_ostream &os, bool variadic) {
+  if (operands.empty() || operands.size() > 3)
+    return {};
+  os << mnemonic;
+  // The operand count after the mnemonic of a variadic operation makes the
+  // name read unambiguously: "or3_a_b_c" is one or of three operands.
+  if (variadic)
+    os << operands.size();
+  for (auto operand : operands) {
+    os << '_';
+    if (failed(printOperandName(operand, os)))
+      return {};
+  }
+  return mnemonic;
+}
+
 #include "circt/Dialect/HW/HWOpInterfaces.cpp.inc"
