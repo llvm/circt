@@ -74,7 +74,13 @@ enum class LoweringMode {
 };
 
 struct CLOptions {
+
   cl::OptionCategory cat{"Verilog Frontend Options"};
+
+  cl::opt<std::string> languageVersion{
+      "std",
+      cl::desc("The version of the Verilog or SystemVerilog language to use"),
+      cl::value_desc("version"), cl::cat(cat)};
 
   cl::opt<Format> format{
       "format", cl::desc("Input file format (auto-detected by default)"),
@@ -196,7 +202,10 @@ struct CLOptions {
   //===--------------------------------------------------------------------===//
   // Preprocessor
   //===--------------------------------------------------------------------===//
-
+  cl::list<std::string> ignoreDirectives{
+      "ignore-directive",
+      cl::desc("Ignore preprocessor directive and all its arguments until EOL"),
+      cl::cat(cat), cl::value_desc("directive")};
   cl::list<std::string> defines{
       "D",
       cl::desc("Define <macro> to <value> (or 1 if <value> omitted) in all "
@@ -210,7 +219,6 @@ struct CLOptions {
       cl::value_desc("macro"), cl::Prefix, cl::cat(cat)};
   cl::alias undefinesLong{"undefine-macro", cl::desc("Alias for -U"),
                           cl::aliasopt(undefines), cl::NotHidden, cl::cat(cat)};
-
   cl::opt<uint32_t> maxIncludeDepth{
       "max-include-depth",
       cl::desc("Maximum depth of nested include files allowed"),
@@ -250,6 +258,17 @@ struct CLOptions {
       cl::desc("One or more top-level modules to instantiate (instead of "
                "figuring it out automatically)"),
       cl::value_desc("name"), cl::cat(cat)};
+  cl::opt<ImportVerilogOptions::Timing> minTypMax{
+      "timing",
+      cl::desc("Indicates which set of (min:typ:max) expressions is valid for "
+               "this compilation"),
+      cl::values(clEnumValN(ImportVerilogOptions::Timing::Min, "min",
+                            "selects the minimum delay"),
+                 clEnumValN(ImportVerilogOptions::Timing::Typ, "typ",
+                            "selects the typical delay"),
+                 clEnumValN(ImportVerilogOptions::Timing::Max, "max",
+                            "selects the maximum delay")),
+      cl::value_desc("Timing"), cl::cat(cat)};
 
   cl::list<std::string> paramOverrides{
       "G",
@@ -354,15 +373,19 @@ static LogicalResult executeWithSources(MLIRContext *context,
 
   // Map the command line options to `ImportVerilog`'s conversion options.
   ImportVerilogOptions options;
+  if (opts.languageVersion.getNumOccurrences() > 0) {
+    options.languageVersion = opts.languageVersion;
+  }
   if (opts.loweringMode == LoweringMode::OnlyLint)
     options.mode = ImportVerilogOptions::Mode::OnlyLint;
   else if (opts.loweringMode == LoweringMode::OnlyParse)
     options.mode = ImportVerilogOptions::Mode::OnlyParse;
   else if (opts.loweringMode == LoweringMode::OnlyImport)
     options.mode = ImportVerilogOptions::Mode::OnlyImport;
+
   options.debugInfo = opts.debugInfo;
   options.lowerAlwaysAtStarAsComb = opts.lowerAlwaysAtStarAsComb;
-
+  options.ignoreDirectives = opts.ignoreDirectives;
   options.includeDirs = opts.includeDirs;
   options.includeSystemDirs = opts.includeSystemDirs;
   options.libDirs = opts.libDirs;
@@ -382,6 +405,8 @@ static LogicalResult executeWithSources(MLIRContext *context,
   if (opts.loweringMode != LoweringMode::OnlyLint)
     options.topModules = opts.topModules;
   options.paramOverrides = opts.paramOverrides;
+  if (opts.minTypMax.getNumOccurrences() > 0)
+    options.minTypMax = opts.minTypMax;
 
   options.warningOptions = opts.warningOptions;
   if (opts.errorLimit.getNumOccurrences() > 0)
