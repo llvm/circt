@@ -304,6 +304,19 @@ LogicalResult ImportDriver::prepareDriver(SourceMgr &sourceMgr) {
     if (!driver.parseCommandLine(slangArgs.size(), slangArgs.data()))
       return failure();
   }
+  if (options.minTypMax.has_value()) {
+    switch (options.minTypMax.value()) {
+    case ImportVerilogOptions::Timing::Min:
+      driver.options.minTypMax = slang::ast::MinTypMax::Min;
+      break;
+    case ImportVerilogOptions::Timing::Typ:
+      driver.options.minTypMax = slang::ast::MinTypMax::Typ;
+      break;
+    case ImportVerilogOptions::Timing::Max:
+      driver.options.minTypMax = slang::ast::MinTypMax::Max;
+      break;
+    }
+  }
 
   return success(driver.processOptions());
 }

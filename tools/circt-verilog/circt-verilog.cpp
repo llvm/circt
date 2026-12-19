@@ -258,6 +258,17 @@ struct CLOptions {
       cl::desc("One or more top-level modules to instantiate (instead of "
                "figuring it out automatically)"),
       cl::value_desc("name"), cl::cat(cat)};
+  cl::opt<ImportVerilogOptions::Timing> minTypMax{
+      "timing",
+      cl::desc("Indicates which set of (min:typ:max) expressions is valid for "
+               "this compilation"),
+      cl::values(clEnumValN(ImportVerilogOptions::Timing::Min, "min",
+                            "selects the minimum delay"),
+                 clEnumValN(ImportVerilogOptions::Timing::Typ, "typ",
+                            "selects the typical delay"),
+                 clEnumValN(ImportVerilogOptions::Timing::Max, "max",
+                            "selects the maximum delay")),
+      cl::value_desc("Timing"), cl::cat(cat)};
 
   cl::list<std::string> paramOverrides{
       "G",
@@ -394,6 +405,8 @@ static LogicalResult executeWithSources(MLIRContext *context,
   if (opts.loweringMode != LoweringMode::OnlyLint)
     options.topModules = opts.topModules;
   options.paramOverrides = opts.paramOverrides;
+  if (opts.minTypMax.getNumOccurrences() > 0)
+    options.minTypMax = opts.minTypMax;
 
   options.warningOptions = opts.warningOptions;
   if (opts.errorLimit.getNumOccurrences() > 0)

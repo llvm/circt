@@ -51,6 +51,14 @@ struct ImportVerilogOptions {
     /// Perform a full import and mapping to the core dialects.
     Full
   };
+  enum class Timing {
+    /// Minimum value
+    Min,
+    /// Typical value
+    Typ,
+    /// Maximum value
+    Max,
+  };
   Mode mode = Mode::Full;
 
   /// Generate debug information in the form of debug dialect ops in the IR.
@@ -117,6 +125,8 @@ struct ImportVerilogOptions {
   /// modules in the design. If empty, this will be automatically determined
   /// based on which modules are unreferenced elsewhere.
   std::vector<std::string> topModules;
+
+  std::optional<Timing> minTypMax;
 
   /// A list of top-level module parameters to override, of the form
   /// `<name>=<value>`.
