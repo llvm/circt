@@ -420,9 +420,10 @@ void ConvertHWToSMTPass::runOnOperation() {
                                           std::move(patterns))))
     return signalPassFailure();
 
-  // Sort the functions topologically because 'hw.module' has a graph region
-  // while 'func.func' is a regular SSACFG region. Real combinational cycles or
-  // pseudo cycles through module instances are not supported yet.
+  // Sort the lowered functions and SMT solvers topologically because
+  // 'hw.module' has a graph region while 'func.func' and 'smt.solver' have
+  // regular SSACFG regions. Real combinational cycles or pseudo cycles through
+  // module instances are not supported yet.
   for (auto func : getOperation().getOps<mlir::func::FuncOp>()) {
     // Skip functions that are definitely not the result of lowering from
     // 'hw.module'
@@ -430,5 +431,11 @@ void ConvertHWToSMTPass::runOnOperation() {
       continue;
 
     mlir::sortTopologically(&func.getBody().front());
+  }
+  for (auto solver : getOperation().getOps<mlir::smt::SolverOp>()) {
+    if (solver.getBodyRegion().getBlocks().size() != 1)
+      continue;
+
+    mlir::sortTopologically(&solver.getBodyRegion().front());
   }
 }
