@@ -165,6 +165,30 @@ hw.module @Expressions(in %in8: i8, in %in4: i4, in %clock: i1,
   hw.output %p_res, %and_res, %or_res, %cmp3, %cmp4, %cmp5, %cmp6, %w1_use, %11, %w2_use, %w3_use, %35, %orv, %rev8, %time, %stime : i1, i1, i1, i1, i1, i1, i1, i4, i4, i16, i16, i17, i2, i8, i64, i32
 }
 
+// Streaming concatenation (`{<<{...}}`) is only valid in assignment-like
+// contexts (IEEE 1800 11.4.14.1). Direct assignment can stay inline, while
+// uses inside compound expressions must spill to a temporary wire.
+// CHECK-LABEL: module ReverseExpr(
+hw.module @ReverseExpr(in %a: i8, in %b: i8, in %sel: i1,
+                       out out_direct: i8, out out_xor: i8,
+                       out out_shrs: i8, out out_mux: i8) {
+  // CHECK-DAG: wire [7:0] _GEN = {<<{a}};
+  // CHECK-DAG: wire [7:0] _GEN_0 = {<<{a}};
+  // CHECK-DAG: wire [7:0] _GEN_1 = {<<{a}};
+  // CHECK-DAG: assign out_direct = {<<{a}};
+  // CHECK-DAG: assign out_xor = _GEN ^ b;
+  // CHECK-DAG: assign out_shrs = $unsigned($signed(_GEN_0) >>> b);
+  // CHECK-DAG: assign out_mux = sel ? _GEN_1 : b;
+  %r_direct = comb.reverse %a : i8
+  %r_xor_in = comb.reverse %a : i8
+  %xor = comb.xor %r_xor_in, %b : i8
+  %r_shrs_in = comb.reverse %a : i8
+  %shrs = comb.shrs %r_shrs_in, %b : i8
+  %r_mux_in = comb.reverse %a : i8
+  %mux = comb.mux %sel, %r_mux_in, %b : i8
+  hw.output %r_direct, %xor, %shrs, %mux : i8, i8, i8, i8
+}
+
 // CHECK-LABEL: module Precedence(
 hw.module @Precedence(in %a: i4, in %b: i4, in %c: i4, out out1: i1, out out: i10) {
   %false = hw.constant false
