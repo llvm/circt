@@ -1828,6 +1828,27 @@ firrtl.circuit "ZeroWidthForeignOperand" {
 
 // -----
 
+firrtl.circuit "InstanceScope" {
+  // CHECK: dbg.module @LeafInfo {name = "SourceLeaf"}
+  dbg.module @LeafInfo {name = "SourceLeaf"}
+  firrtl.module private @ScopeLeaf(in %a: !firrtl.uint<1>) {}
+  // CHECK-LABEL: hw.module @InstanceScope(
+  firrtl.module @InstanceScope(in %a: !firrtl.uint<1>) {
+    // CHECK-NEXT: [[HERE:%.+]] = dbg.current_scope
+    // CHECK-NEXT: [[S:%.+]] = dbg.instance "left", @LeafInfo scope [[HERE]]
+    // CHECK-NEXT: hw.instance "l" @ScopeLeaf(a: %a: i1) -> () scope [[S]]
+    // CHECK-NEXT: hw.instance "r" @ScopeLeaf(a: %a: i1) -> (){{$}}
+    %here = dbg.current_scope
+    %s = dbg.instance "left", @LeafInfo scope %here
+    %l_a = firrtl.instance l @ScopeLeaf(in a: !firrtl.uint<1>) scope %s
+    %r_a = firrtl.instance r @ScopeLeaf(in a: !firrtl.uint<1>)
+    firrtl.matchingconnect %l_a, %a : !firrtl.uint<1>
+    firrtl.matchingconnect %r_a, %a : !firrtl.uint<1>
+  }
+}
+
+// -----
+
 // Check correct symbol mapping from output port to wire happens.
 firrtl.circuit "PortSym" {
   firrtl.extmodule private @Blackbox(out bar: !firrtl.uint<1>)

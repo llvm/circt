@@ -39,12 +39,14 @@ add_circt_dialect_library(CIRCTFIRRTL
   CIRCTFIRRTLEnumsIncGen
   CIRCTFIRRTLCanonicalizationIncGen
   CIRCTFIRRTLOpInterfacesIncGen
+  MLIRDebugIncGen
 
   LINK_COMPONENTS
 
   Support
 
   LINK_LIBS PUBLIC
+  CIRCTDebug
   CIRCTSupport
   CIRCTHW
   CIRCTOM
