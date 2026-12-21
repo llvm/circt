@@ -16,6 +16,7 @@
 #include "circt/Conversion/ConvertToArcs.h"
 #include "circt/Conversion/Passes.h"
 #include "circt/Conversion/SeqToSV.h"
+#include "circt/Dialect/Arc/ArcConstants.h"
 #include "circt/Dialect/Arc/ArcDialect.h"
 #include "circt/Dialect/Arc/ArcInterfaces.h"
 #include "circt/Dialect/Arc/ArcOps.h"
@@ -595,6 +596,15 @@ static LogicalResult processBuffer(
       return failure();
     }
 
+    auto resultType = toCallFunc.getFunctionType().getReturnType();
+    bool returnsStatus = !isa<LLVM::LLVMVoidType>(resultType);
+    if (returnsStatus && !resultType.isInteger(64)) {
+      llvm::errs() << "entry point '" << jitEntryPoint
+                   << "' must return nothing or an i64 status, but returns "
+                   << resultType << "\n";
+      return failure();
+    }
+
     SmallVector<StringRef, 4> sharedLibraries(sharedLibs.begin(),
                                               sharedLibs.end());
 
@@ -640,6 +650,17 @@ static LogicalResult processBuffer(
 
     auto tsExecute = tsJit.nest("Execute");
     void (*simulationFunc)(void **) = *expectedFunc;
+
+    // Call the entry point with the given arguments, followed by a pointer to
+    // the status result if the entry point returns one.
+    bool anyFailed = false;
+    auto callEntryPoint = [&](SmallVectorImpl<void *> &args) {
+      uint64_t status = 0;
+      if (returnsStatus)
+        args.push_back(&status);
+      (*simulationFunc)(args.data());
+      anyFailed |= status != 0 && status != arc::kTerminateSuccessStatus;
+    };
 
     for (unsigned i = 0, e = jitArgs.size(); i < e; i += numArgs) {
       std::vector<std::vector<uint64_t>> argsStorage;
@@ -687,13 +708,14 @@ static LogicalResult processBuffer(
         args.push_back(argsStorage.back().data());
       }
 
-      (*simulationFunc)(args.data());
+      callEntryPoint(args);
     }
-    // Handle the case without arguments as before.
-    if (jitArgs.empty())
-      (*simulationFunc)(nullptr);
+    if (jitArgs.empty()) {
+      SmallVector<void *, 1> args;
+      callEntryPoint(args);
+    }
 
-    return success();
+    return success(!anyFailed);
   }
 #endif // ARCILATOR_ENABLE_JIT
 
