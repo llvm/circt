@@ -173,6 +173,7 @@ VerilogDocument::VerilogDocument(
     // Copy dependency buffers from project driver
     copyBuffers(driver, projectDriver, canonPath);
   }
+  context.configureThreads(driver);
 
   if (!driver.parseAllSources()) {
     circt::lsp::Logger::error(Twine("Failed to parse Verilog file ") +
