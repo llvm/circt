@@ -7,12 +7,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "circt/Dialect/Comb/CombOps.h"
-#include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/LLHD/LLHDOps.h"
 #include "circt/Dialect/LLHD/LLHDPasses.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/IR/Dominance.h"
-#include "mlir/IR/Matchers.h"
 #include "mlir/Pass/Pass.h"
 #include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/Support/Debug.h"
@@ -29,127 +27,6 @@ namespace llhd {
 using namespace mlir;
 using namespace circt;
 using namespace llhd;
-
-//===----------------------------------------------------------------------===//
-// Utilities
-//===----------------------------------------------------------------------===//
-
-namespace {
-/// A helper struct that tracks a boolean condition as either a constant false,
-/// constant true, or an SSA value.
-struct Condition {
-  Condition() {}
-  Condition(Value value) : pair(value, 0) {
-    if (value) {
-      if (matchPattern(value, m_One()))
-        *this = Condition(true);
-      if (matchPattern(value, m_Zero()))
-        *this = Condition(false);
-    }
-  }
-  Condition(bool konst) : pair(nullptr, konst ? 1 : 2) {}
-
-  explicit operator bool() const {
-    return pair.getPointer() != nullptr || pair.getInt() != 0;
-  }
-
-  bool isTrue() const { return !pair.getPointer() && pair.getInt() == 1; }
-  bool isFalse() const { return !pair.getPointer() && pair.getInt() == 2; }
-  Value getValue() const { return pair.getPointer(); }
-
-  /// Turn this condition into an SSA value, creating an `hw.constant` if the
-  /// condition is a constant.
-  Value materialize(OpBuilder &builder, Location loc) const {
-    if (isTrue())
-      return hw::ConstantOp::create(builder, loc, APInt(1, 1));
-    if (isFalse())
-      return hw::ConstantOp::create(builder, loc, APInt(1, 0));
-    return pair.getPointer();
-  }
-
-  Condition orWith(Condition other, OpBuilder &builder) const {
-    if (isTrue() || other.isTrue())
-      return true;
-    if (isFalse())
-      return other;
-    if (other.isFalse())
-      return *this;
-    return builder.createOrFold<comb::OrOp>(getValue().getLoc(), getValue(),
-                                            other.getValue());
-  }
-
-  Condition andWith(Condition other, OpBuilder &builder) const {
-    if (isFalse() || other.isFalse())
-      return false;
-    if (isTrue())
-      return other;
-    if (other.isTrue())
-      return *this;
-    return builder.createOrFold<comb::AndOp>(getValue().getLoc(), getValue(),
-                                             other.getValue());
-  }
-
-  Condition inverted(OpBuilder &builder) const {
-    if (isTrue())
-      return false;
-    if (isFalse())
-      return true;
-    return comb::createOrFoldNot(builder, getValue().getLoc(), getValue());
-  }
-
-private:
-  llvm::PointerIntPair<Value, 2> pair;
-};
-} // namespace
-
-/// Compute the branch decisions that cause control to flow from the dominator
-/// to the target block.
-///
-/// TODO: This eagerly aggregates all control flow decisions. It may be more
-/// efficient to first determine which blocks lie in between dominator and
-/// target, and then only check that we are not taking decisions that cause
-/// control flow to *leave* that set of blocks.
-static Condition getBranchDecisionsFromDominatorToTarget(
-    OpBuilder &builder, Block *dominator, Block *target,
-    SmallDenseMap<std::pair<Block *, Block *>, Condition> &decisions) {
-  if (auto decision = decisions.lookup({dominator, target}))
-    return decision;
-
-  SmallPtrSet<Block *, 8> visitedBlocks;
-  visitedBlocks.insert(dominator); // stop at the dominator
-  if (auto &decision = decisions[{dominator, dominator}]; !decision)
-    decision = Condition(true);
-
-  // Traverse the blocks in inverse post order. This ensures that we are
-  // visiting all of a block's predecessors before we visit the block itself.
-  // This allows us to first compute the decision leading control flow to each
-  // of the predecessors, such that the current block can then just combine the
-  // predecessor decisions.
-  for (auto *block : llvm::inverse_post_order_ext(target, visitedBlocks)) {
-    auto merged = Condition(false);
-    for (auto *pred : block->getPredecessors()) {
-      auto predDecision = decisions.lookup({dominator, pred});
-      assert(predDecision);
-      if (pred->getTerminator()->getNumSuccessors() != 1) {
-        auto condBr = cast<cf::CondBranchOp>(pred->getTerminator());
-        if (condBr.getTrueDest() == condBr.getFalseDest()) {
-          merged = merged.orWith(predDecision, builder);
-        } else {
-          auto cond = Condition(condBr.getCondition());
-          if (condBr.getFalseDest() == block)
-            cond = cond.inverted(builder);
-          merged = merged.orWith(cond.andWith(predDecision, builder), builder);
-        }
-      } else {
-        merged = merged.orWith(predDecision, builder);
-      }
-    }
-    assert(merged);
-    decisions.insert({{dominator, block}, merged});
-  }
-
-  return decisions.lookup({dominator, target});
-}
 
 //===----------------------------------------------------------------------===//
 // Control Flow Removal
@@ -238,9 +115,8 @@ void CFRemover::run() {
   // Move operations into the entry block, replacing block arguments with
   // multiplexers as we go. The block order guarantees that we visit a block's
   // predecessors before we visit the block itself.
-  SmallDenseMap<std::pair<Block *, Block *>, Condition> decisionCache;
   auto *entryBlock = sortedBlocks.front();
-  for (auto *block : sortedBlocks) {
+  for (auto [blockIdx, block] : llvm::enumerate(sortedBlocks)) {
     if (!domInfo.isReachableFromEntry(block))
       continue;
     LLVM_DEBUG({
@@ -262,93 +138,52 @@ void CFRemover::run() {
       llvm::dbgs() << "\n";
     });
 
-    // Convert the block arguments into multiplexers.
-    SmallVector<Block *, 4> reachablePreds;
-    for (auto *pred : block->getPredecessors())
-      if (domInfo.isReachableFromEntry(pred))
-        reachablePreds.push_back(pred);
-
-    llvm::stable_sort(reachablePreds, [&](Block *a, Block *b) {
-      return a == domBlock && b != domBlock;
-    });
-
     OpBuilder builder(entryBlock->getTerminator());
-    SmallVector<Value> mergedArgs;
-    SmallPtrSet<Block *, 4> seenPreds;
-    for (auto *pred : reachablePreds) {
-      // A block may be listed multiple times in the predecessors.
-      if (!seenPreds.insert(pred).second)
+
+    // The values that flow into the current block from a given preceding block.
+    SmallDenseMap<Block *, SmallVector<Value>> incomingArgs;
+    Block *currentBlock = block;
+    auto getIncomingArgs = [&](Block *dest, ValueRange operands) {
+      if (dest == currentBlock)
+        return llvm::to_vector(operands);
+      return incomingArgs.lookup(dest);
+    };
+    // Take only the predecessors of the current block.
+    auto precedingBlocks = ArrayRef(sortedBlocks).take_front(blockIdx);
+    // Walk backwards from the current block to the dominator, such that the
+    // successors of a block are visited before the block itself. At each
+    // branch, use a mux to pick between the values of the two sides. If both
+    // sides have the same value, the mux folds away.
+    for (auto *prec : llvm::reverse(precedingBlocks)) {
+      if (!domInfo.isReachableFromEntry(prec))
         continue;
-
-      // Only consider values coming from reachable predecessors.
-      if (!domInfo.isReachableFromEntry(pred))
-        continue;
-
-      // Helper function to create a multiplexer between the current
-      // `mergedArgs` and a new set of `args`, where the new args are picked if
-      // `cond` is true and control flows from `domBlock` to `pred`. The
-      // condition may be null, in which case the mux will directly use the
-      // branch decisions that lead from `domBlock` to `pred`.
-      auto mergeArgs = [&](ValueRange args, Condition cond, bool invCond) {
-        if (mergedArgs.empty()) {
-          mergedArgs = args;
-          return;
-        }
-        auto decision = getBranchDecisionsFromDominatorToTarget(
-            builder, domBlock, pred, decisionCache);
-        if (cond) {
-          if (invCond)
-            cond = cond.inverted(builder);
-          decision = decision.andWith(cond, builder);
-        }
-        for (auto [mergedArg, arg] : llvm::zip(mergedArgs, args)) {
-          if (decision.isTrue())
-            mergedArg = arg;
-          else if (decision.isFalse())
-            continue;
-          else
-            mergedArg = builder.createOrFold<comb::MuxOp>(
-                arg.getLoc(), decision.materialize(builder, arg.getLoc()), arg,
-                mergedArg);
-        }
-      };
-
-      // Handle the different terminators that we support.
-      if (auto condBrOp = dyn_cast<cf::CondBranchOp>(pred->getTerminator())) {
-        if (condBrOp.getTrueDest() == condBrOp.getFalseDest()) {
-          // Both destinations lead to the current block. Insert a mux to
-          // collapse the destination operands and then treat this as an
-          // unconditional branch to the current block.
-          LLVM_DEBUG(llvm::dbgs() << "  - Both from " << condBrOp << "\n");
-          SmallVector<Value> mergedOperands;
-          mergedOperands.reserve(block->getNumArguments());
-          for (auto [trueArg, falseArg] :
-               llvm::zip(condBrOp.getTrueDestOperands(),
-                         condBrOp.getFalseDestOperands())) {
-            mergedOperands.push_back(builder.createOrFold<comb::MuxOp>(
+      if (auto brOp = dyn_cast<cf::BranchOp>(prec->getTerminator())) {
+        incomingArgs[prec] =
+            getIncomingArgs(brOp.getDest(), brOp.getDestOperands());
+      } else if (auto condBrOp =
+                     dyn_cast<cf::CondBranchOp>(prec->getTerminator())) {
+        auto trueArgs = getIncomingArgs(condBrOp.getTrueDest(),
+                                        condBrOp.getTrueDestOperands());
+        auto falseArgs = getIncomingArgs(condBrOp.getFalseDest(),
+                                         condBrOp.getFalseDestOperands());
+        // If only one side leads to the current block, use its values.
+        if (trueArgs.empty() || falseArgs.empty()) {
+          incomingArgs[prec] = trueArgs.empty() ? falseArgs : trueArgs;
+        } else {
+          incomingArgs[prec].reserve(trueArgs.size());
+          for (auto [trueArg, falseArg] : llvm::zip(trueArgs, falseArgs)) {
+            incomingArgs[prec].push_back(builder.createOrFold<comb::MuxOp>(
                 trueArg.getLoc(), condBrOp.getCondition(), trueArg, falseArg));
           }
-          mergeArgs(mergedOperands, Value{}, false);
-        } else if (condBrOp.getTrueDest() == block) {
-          // The branch leads to the current block if the condition is true.
-          LLVM_DEBUG(llvm::dbgs() << "  - True from " << condBrOp << "\n");
-          mergeArgs(condBrOp.getTrueDestOperands(), condBrOp.getCondition(),
-                    false);
-        } else {
-          // The branch leads to the current block if the condition is false.
-          LLVM_DEBUG(llvm::dbgs() << "  - False from " << condBrOp << "\n");
-          mergeArgs(condBrOp.getFalseDestOperands(), condBrOp.getCondition(),
-                    true);
         }
-      } else {
-        auto brOp = cast<cf::BranchOp>(pred->getTerminator());
-        LLVM_DEBUG(llvm::dbgs() << "  - From " << brOp << "\n");
-        mergeArgs(brOp.getDestOperands(), Value{}, false);
       }
+
+      if (prec == domBlock)
+        break;
     }
-    for (auto [blockArg, mergedArg] :
-         llvm::zip(block->getArguments(), mergedArgs))
-      blockArg.replaceAllUsesWith(mergedArg);
+    for (auto [blockArg, arg] :
+         llvm::zip(block->getArguments(), incomingArgs.lookup(domBlock)))
+      blockArg.replaceAllUsesWith(arg);
 
     // Move all ops except for the terminator into the entry block.
     if (block != entryBlock)
