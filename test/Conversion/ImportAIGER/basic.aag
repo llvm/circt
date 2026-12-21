@@ -251,3 +251,20 @@ aag 5 1 1 0 3 1 1
 6 5 3
 8 4 2
 10 9 7
+
+// -----
+// Test bad state and invariant constraint symbol names
+// CHECK-LABEL: hw.module @aiger_top
+// CHECK-SAME:    (in %[[INPUT0:.+]] : i1, in %[[INPUT1:.+]] : i1) {
+// CHECK-NEXT:    %[[NOT_INPUT0:.+]] = synth.aig.and_inv not %[[INPUT0]] : i1
+// CHECK-NEXT:    verif.assert %[[NOT_INPUT0]] label "bad_prop" : i1
+// CHECK-NEXT:    verif.assume %[[INPUT1]] label "assume_prop" : i1
+// CHECK-NEXT:    hw.output
+// CHECK-NEXT: }
+aag 2 2 0 0 0 1 1
+2
+4
+2
+4
+b0 bad_prop
+c0 assume_prop
