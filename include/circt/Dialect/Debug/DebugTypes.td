@@ -17,7 +17,7 @@ class DebugTypeDef<string name> : TypeDef<DebugDialect, name> { }
 def ScopeType : DebugTypeDef<"Scope"> {
   let mnemonic = "scope";
   let summary = "debug scope";
-  let description = "The result of a `dbg.scope` operation.";
+  let description = "A logical scope produced by `dbg.scope`, `dbg.instance`, or `dbg.current_scope`.";
 }
 
 def StructType : DebugTypeDef<"Struct"> {

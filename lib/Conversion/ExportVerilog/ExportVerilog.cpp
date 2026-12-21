@@ -20,6 +20,7 @@
 #include "circt/Dialect/Comb/CombDialect.h"
 #include "circt/Dialect/Comb/CombVisitors.h"
 #include "circt/Dialect/Debug/DebugDialect.h"
+#include "circt/Dialect/Debug/DebugOps.h"
 #include "circt/Dialect/Emit/EmitOps.h"
 #include "circt/Dialect/HW/HWAttributes.h"
 #include "circt/Dialect/HW/HWOps.h"
@@ -7392,8 +7393,8 @@ void SharedEmitterState::gatherFiles(bool separateModules) {
         .Case<om::ClassLike>([&](auto op) {
           symbolCache.addDefinition(op.getSymNameAttr(), op);
         })
-        .Case<om::ConstantOp>([&](auto op) {
-          // Constant ops might reference symbols, skip them.
+        .Case<om::ConstantOp, debug::ModuleOp>([](auto) {
+          // Metadata definitions do not produce Verilog.
         })
         .Default([&](auto *) {
           op.emitError("unknown operation (SharedEmitterState::gatherFiles)");
