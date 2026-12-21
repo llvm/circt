@@ -25,4 +25,13 @@
 #define GET_OP_CLASSES
 #include "circt/Dialect/Debug/Debug.h.inc"
 
+namespace circt::debug {
+
+/// Parse an optional `scope` clause and append its operand if present.
+mlir::ParseResult
+parseOptionalScope(mlir::OpAsmParser &parser,
+                   llvm::SmallVectorImpl<mlir::Value> &operands);
+
+} // namespace circt::debug
+
 #endif // CIRCT_DIALECT_DEBUG_DEBUGOPS_H
