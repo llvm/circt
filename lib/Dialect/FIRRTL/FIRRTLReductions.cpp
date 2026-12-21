@@ -666,7 +666,7 @@ struct Constantifier : public Reduction {
       if (listOp.getElements().empty())
         return 0;
     if (auto pathOp = dyn_cast<UnresolvedPathOp>(op))
-      if (pathOp.getTarget().empty())
+      if (pathOp.getTarget() == "OMDeleted:")
         return 0;
 
     // Don't replace anyref casts that already target a dummy class.
@@ -751,8 +751,10 @@ struct Constantifier : public Reduction {
     }
 
     // Handle property path types.
+    // A deleted path names no target, so it is valid wherever a path is.
     if (isa<PathType>(type)) {
-      auto newOp = UnresolvedPathOp::create(builder, op->getLoc(), "");
+      auto newOp =
+          UnresolvedPathOp::create(builder, op->getLoc(), "OMDeleted:");
       op->replaceAllUsesWith(newOp);
       reduce::pruneUnusedOps(op, *this);
       return success();
