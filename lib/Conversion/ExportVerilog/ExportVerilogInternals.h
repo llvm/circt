@@ -109,9 +109,7 @@ struct NameCollisionResolver {
   }
 
   /// Insert a string as an already-used name.
-  void insertUsedName(StringRef name) {
-    nextGeneratedNameIDs.insert({name, 0});
-  }
+  void insertUsedName(StringRef name);
 
   /// Handle to LoweringOptions.
   const LoweringOptions &options;
@@ -147,8 +145,6 @@ struct FieldNameResolver {
                                  Operation *currentPackage = nullptr);
 
 private:
-  void setRenamedFieldName(StringAttr fieldName, StringAttr newFieldName);
-
   /// Those contain entries for field names and types respectively. Struct types
   /// have names as field names, which must be renamed if they conflict with
   /// verilog keywords.

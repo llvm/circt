@@ -88,6 +88,26 @@ struct ReservedWordsCreator {
 /// keywords) that we need to avoid to prevent naming conflicts.
 static llvm::ManagedStatic<StringSet<>, ReservedWordsCreator> reservedWords;
 
+static bool isReservedWord(StringRef name, bool caseInsensitiveKeywords) {
+  return reservedWords->contains(caseInsensitiveKeywords ? name.lower() : name);
+}
+
+/// Use escaped spellings as keys so equivalent identifiers share an entry.
+static SmallString<64> getCanonicalName(StringRef name) {
+  SmallString<64> key("\\");
+  key.append(name.starts_with("\\") ? name.drop_front() : name);
+  return key;
+}
+
+void circt::sv::reserveName(StringRef name,
+                            llvm::StringMap<size_t> &nextGeneratedNameIDs,
+                            bool caseInsensitiveKeywords) {
+  if (isReservedWord(name, caseInsensitiveKeywords))
+    nextGeneratedNameIDs.insert({name, 0});
+  else
+    nextGeneratedNameIDs.insert({getCanonicalName(name), 0});
+}
+
 /// Given string \p origName, generate a new name if it conflicts with any
 /// keyword or any other name in the set \p recordNames. Use the int \p
 /// nextGeneratedNameID as a counter for suffix. Update the \p recordNames with
@@ -100,19 +120,21 @@ circt::sv::resolveKeywordConflict(StringRef origName,
   // into the used words cache, but it is large and immutable, so we just query
   // it when needed.
 
+  bool escaped = origName.starts_with("\\");
+  bool isReserved = isReservedWord(origName, caseInsensitiveKeywords);
+  auto nameBuffer = getCanonicalName(origName);
+  // Unescaped keyword entries track suffix counters, not emitted identifiers.
+  auto [it, inserted] = nextGeneratedNameIDs.insert(
+      {isReserved ? origName : nameBuffer.str(), 0});
+
   // Fast path: name is valid
-  if (!reservedWords->contains(caseInsensitiveKeywords ? origName.lower()
-                                                       : origName)) {
-    auto itAndInserted = nextGeneratedNameIDs.insert({origName, 0});
-    if (itAndInserted.second)
-      return itAndInserted.first->getKey();
-  }
+  if (inserted && !isReserved)
+    return it->getKey().drop_front(escaped ? 0 : 1);
 
   // We need to mutate the name, get the copy ready.
-  SmallString<16> nameBuffer(origName.begin(), origName.end());
   nameBuffer.push_back('_');
   auto baseSize = nameBuffer.size();
-  auto &nextGeneratedNameID = nextGeneratedNameIDs[origName];
+  auto &nextGeneratedNameID = it->second;
 
   while (1) {
     // We need to auto-unique it.
@@ -121,9 +143,9 @@ circt::sv::resolveKeywordConflict(StringRef origName,
 
     // The name may be unique.  No keywords have an underscore followed by a
     // number, so don't check that again.
-    auto itAndInserted = nextGeneratedNameIDs.insert({nameBuffer, 0});
-    if (itAndInserted.second)
-      return itAndInserted.first->getKey();
+    auto [it, inserted] = nextGeneratedNameIDs.insert({nameBuffer, 0});
+    if (inserted)
+      return it->getKey().drop_front(escaped ? 0 : 1);
 
     // Chop off the suffix and try again until we get a unique name..
     nameBuffer.resize(baseSize);
@@ -136,6 +158,19 @@ static bool isValidVerilogCharacterFirst(char ch) {
 
 static bool isValidVerilogCharacter(char ch) {
   return isValidVerilogCharacterFirst(ch) || llvm::isDigit(ch) || ch == '$';
+}
+
+static bool isSimpleName(StringRef name) {
+  return !name.empty() && isValidVerilogCharacterFirst(name.front()) &&
+         llvm::all_of(name, isValidVerilogCharacter);
+}
+
+bool circt::sv::isEscapedName(StringRef name) {
+  if (name.size() < 2 || name.front() != '\\')
+    return false;
+  return llvm::all_of(name.drop_front(), [](char ch) {
+    return llvm::isPrint(ch) && !llvm::isSpace(ch);
+  });
 }
 
 /// Legalize the specified name for use in SV output. Auto-uniquifies the name
@@ -151,9 +186,14 @@ StringRef circt::sv::legalizeName(StringRef name,
                                   caseInsensitiveKeywords);
 
   // Check that the name is valid as the semi-fast path.
-  if (llvm::all_of(name, isValidVerilogCharacter) &&
-      isValidVerilogCharacterFirst(name.front()))
+  if (isSimpleName(name) || isEscapedName(name))
     return resolveKeywordConflict(name, nextGeneratedNameIDs,
+                                  caseInsensitiveKeywords);
+
+  SmallString<64> escapedName("\\");
+  escapedName.append(name);
+  if (isEscapedName(escapedName))
+    return resolveKeywordConflict(escapedName, nextGeneratedNameIDs,
                                   caseInsensitiveKeywords);
 
   // The name consists of at least one invalid character.  Escape it.
@@ -181,26 +221,6 @@ StringRef circt::sv::legalizeName(StringRef name,
 ///
 /// Call \c legalizeName() to obtain a legalized version of the name.
 bool circt::sv::isNameValid(StringRef name, bool caseInsensitiveKeywords) {
-  if (name.empty())
-    return false;
-  if (name.front() == '\\') {
-    // Check if the name is a valid escaped name.
-    if (name.size() < 2)
-      return false;
-    for (auto ch : name.drop_front()) {
-      bool isValidChar = llvm::isPrint(ch) && !llvm::isSpace(ch);
-      if (!isValidChar)
-        return false;
-    }
-  } else {
-    if (!isValidVerilogCharacterFirst(name.front()))
-      return false;
-    for (char ch : name) {
-      if (!isValidVerilogCharacter(ch))
-        return false;
-    }
-  }
-
-  return reservedWords->contains(caseInsensitiveKeywords ? name.lower()
-                                                         : name) == 0;
+  return isEscapedName(name) ||
+         (isSimpleName(name) && !isReservedWord(name, caseInsensitiveKeywords));
 }

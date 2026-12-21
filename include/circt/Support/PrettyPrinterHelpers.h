@@ -57,7 +57,8 @@ struct BufferingPP {
 
   /// Flush buffered tokens to the specified pretty printer.
   /// Emit the EOF is one was added.
-  void flush(PrettyPrinter &pp) {
+  template <typename PPTy>
+  void flush(PPTy &pp) {
     pp.addTokens(tokens);
     tokens.clear();
     if (hasEOF) {
