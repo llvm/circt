@@ -119,6 +119,8 @@ void ArrayOp::print(OpAsmPrinter &printer) {
 //===----------------------------------------------------------------------===//
 // Generated operation code
 //===----------------------------------------------------------------------===//
+#include "circt/Dialect/Debug/DebugEnums.cpp.inc"
+
 #define GET_OP_CLASSES
 #include "circt/Dialect/Debug/Debug.cpp.inc"
 
