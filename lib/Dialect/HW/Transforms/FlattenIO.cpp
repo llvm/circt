@@ -22,26 +22,93 @@ namespace hw {
 using namespace mlir;
 using namespace circt;
 
-static bool isStructType(Type type) {
-  return isa<hw::StructType>(hw::getCanonicalType(type));
+/// Return true if `type` should be flattened. Structs are always flattened;
+/// non-empty arrays of known size only if `flattenArrays` is set.
+static bool isAggregateType(Type type, bool flattenArrays) {
+  auto canonical = hw::getCanonicalType(type);
+  if (auto arrayType = dyn_cast<hw::ArrayType>(canonical))
+    return flattenArrays && isa<IntegerAttr>(arrayType.getSizeAttr()) &&
+           arrayType.getNumElements() > 0;
+  return isa<hw::StructType>(canonical);
 }
 
-static hw::StructType getStructType(Type type) {
-  return dyn_cast<hw::StructType>(hw::getCanonicalType(type));
+/// Legal if no in- or output type is an aggregate to be flattened.
+static bool isLegalModLikeOp(hw::HWModuleLike moduleLikeOp,
+                             bool flattenArrays) {
+  return llvm::none_of(
+      moduleLikeOp.getHWModuleType().getPortTypes(),
+      [&](Type type) { return isAggregateType(type, flattenArrays); });
 }
 
-// Legal if no in- or output type is a struct.
-static bool isLegalModLikeOp(hw::HWModuleLike moduleLikeOp) {
-  return llvm::none_of(moduleLikeOp.getHWModuleType().getPortTypes(),
-                       isStructType);
+/// Return the element types of the struct or array `type`, in index order for
+/// arrays.
+/// Type aliases of the elements are preserved.
+static SmallVector<Type> getFieldTypes(Type type) {
+  if (auto structType = hw::type_dyn_cast<hw::StructType>(type)) {
+    SmallVector<Type> types;
+    structType.getInnerTypes(types);
+    return types;
+  }
+  if (auto arrayType = hw::type_dyn_cast<hw::ArrayType>(type))
+    return SmallVector<Type>(arrayType.getNumElements(),
+                             arrayType.getElementType());
+  llvm_unreachable("Only structs and arrays should be flattened here");
 }
 
-static llvm::SmallVector<Type> getInnerTypes(hw::StructType t) {
-  llvm::SmallVector<Type> inner;
-  t.getInnerTypes(inner);
-  for (auto [index, innerType] : llvm::enumerate(inner))
-    inner[index] = hw::getCanonicalType(innerType);
-  return inner;
+/// Return the name suffixes of the elements of the struct or array `type`.
+/// Array elements are named by their index.
+static SmallVector<std::string> getFieldNames(Type type) {
+  SmallVector<std::string> names;
+  if (auto structType = hw::type_dyn_cast<hw::StructType>(type)) {
+    for (auto field : structType.getElements())
+      names.push_back(field.name.str());
+    return names;
+  }
+  if (auto arrayType = hw::type_dyn_cast<hw::ArrayType>(type)) {
+    for (size_t i = 0, e = arrayType.getNumElements(); i < e; ++i)
+      names.push_back(std::to_string(i));
+    return names;
+  }
+  llvm_unreachable("Only structs and arrays should be flattened here");
+}
+
+/// Split a struct or array value into its elements.
+static SmallVector<Value> explodeAggregate(OpBuilder &builder, Location loc,
+                                           Value value) {
+  auto type = value.getType();
+  auto fieldTypes = getFieldTypes(type);
+
+  if (hw::type_isa<hw::StructType>(type)) {
+    auto explodeOp =
+        hw::StructExplodeOp::create(builder, loc, fieldTypes, value);
+    return SmallVector<Value>(explodeOp.getResults());
+  }
+  if (hw::type_isa<hw::ArrayType>(type)) {
+    // The index type must be big enough to index the whole array.
+    auto indexType = builder.getIntegerType(
+        std::max(1u, llvm::Log2_64_Ceil(fieldTypes.size())));
+    SmallVector<Value> elements;
+    for (auto [i, fieldType] : llvm::enumerate(fieldTypes)) {
+      auto index = hw::ConstantOp::create(builder, loc, indexType, i);
+      elements.push_back(
+          hw::ArrayGetOp::create(builder, loc, fieldType, value, index));
+    }
+    return elements;
+  }
+  llvm_unreachable("Only structs and arrays should be flattened here");
+}
+
+/// Rebuild a value of struct or array `type` from its elements.
+static Value implodeAggregate(OpBuilder &builder, Location loc, Type type,
+                              ValueRange elements) {
+  if (hw::type_isa<hw::StructType>(type))
+    return hw::StructCreateOp::create(builder, loc, type, elements);
+  if (hw::type_isa<hw::ArrayType>(type)) {
+    // `hw.array_create` lists the highest index first.
+    SmallVector<Value> reversed(llvm::reverse(elements));
+    return hw::ArrayCreateOp::create(builder, loc, type, reversed);
+  }
+  llvm_unreachable("Only structs and arrays should be flattened here");
 }
 
 namespace {
@@ -67,12 +134,10 @@ struct OutputOpConversion : public OpConversionPattern<hw::OutputOp> {
 
     // Flatten the operands.
     for (auto operand : adaptor.getOperands()) {
-      if (auto structType = getStructType(operand.getType())) {
-        auto explodedStruct = hw::StructExplodeOp::create(
-            rewriter, op.getLoc(), getInnerTypes(structType), operand);
-        llvm::copy(explodedStruct.getResults(),
-                   std::back_inserter(convOperands));
-      } else {
+      if (!typeConverter->isLegal(operand.getType()))
+        llvm::append_range(convOperands,
+                           explodeAggregate(rewriter, op.getLoc(), operand));
+      else {
         convOperands.push_back(operand);
       }
     }
@@ -90,12 +155,10 @@ struct OutputOpConversion : public OpConversionPattern<hw::OutputOp> {
 
     // Flatten the operands.
     for (auto operand : flattenValues(adaptor.getOperands())) {
-      if (auto structType = getStructType(operand.getType())) {
-        auto explodedStruct = hw::StructExplodeOp::create(
-            rewriter, op.getLoc(), getInnerTypes(structType), operand);
-        llvm::copy(explodedStruct.getResults(),
-                   std::back_inserter(convOperands));
-      } else {
+      if (!typeConverter->isLegal(operand.getType()))
+        llvm::append_range(convOperands,
+                           explodeAggregate(rewriter, op.getLoc(), operand));
+      else {
         convOperands.push_back(operand);
       }
     }
@@ -126,24 +189,13 @@ struct InstanceOpConversion : public OpConversionPattern<hw::InstanceOp> {
 
     auto loc = op.getLoc();
     // Flatten the operands.
-    llvm::SmallVector<Value> convOperands;
-    for (auto operand : flattenValues(adaptor.getInputs())) {
-      if (auto structType = getStructType(operand.getType())) {
-        auto explodedStruct = hw::StructExplodeOp::create(
-            rewriter, loc, getInnerTypes(structType), operand);
-        llvm::copy(explodedStruct.getResults(),
-                   std::back_inserter(convOperands));
-      } else {
-        convOperands.push_back(operand);
-      }
-    }
+    llvm::SmallVector<Value> convOperands = flattenValues(adaptor.getInputs());
 
     // Get the new module return type.
     llvm::SmallVector<Type> newResultTypes;
     for (auto oldResultType : op.getResultTypes()) {
-      if (auto structType = getStructType(oldResultType))
-        for (auto t : structType.getElements())
-          newResultTypes.push_back(t.type);
+      if (!typeConverter->isLegal(oldResultType))
+        llvm::append_range(newResultTypes, getFieldTypes(oldResultType));
       else
         newResultTypes.push_back(oldResultType);
     }
@@ -162,12 +214,11 @@ struct InstanceOpConversion : public OpConversionPattern<hw::InstanceOp> {
     for (size_t resIndex = 0; resIndex < newInstance.getNumResults();
          ++resIndex) {
       Type oldResultType = op.getResultTypes()[oldResultCntr];
-      if (auto structType = getStructType(oldResultType)) {
-        size_t nElements = structType.getElements().size();
-        auto implodedStruct = hw::StructCreateOp::create(
-            rewriter, loc, structType,
-            newInstance.getResults().slice(resIndex, nElements));
-        convResults.push_back(implodedStruct.getResult());
+      if (!typeConverter->isLegal(oldResultType)) {
+        size_t nElements = getFieldTypes(oldResultType).size();
+        convResults.push_back(implodeAggregate(
+            rewriter, loc, oldResultType,
+            newInstance.getResults().slice(resIndex, nElements)));
         resIndex += nElements - 1;
       } else
         convResults.push_back(newInstance.getResult(resIndex));
@@ -186,8 +237,9 @@ struct InstanceOpConversion : public OpConversionPattern<hw::InstanceOp> {
 using IOTypes = std::pair<TypeRange, TypeRange>;
 
 struct IOInfo {
-  // A mapping between an arg/res index and the struct type of the given field.
-  DenseMap<unsigned, hw::StructType> argStructs, resStructs;
+  // Maps the index of each arg/res that will be flattened to its aggregate
+  // type.
+  DenseMap<unsigned, Type> argAggregates, resAggregates;
 
   // Records of the original arg/res types.
   SmallVector<Type> argTypes, resTypes;
@@ -195,38 +247,39 @@ struct IOInfo {
 
 class FlattenIOTypeConverter : public TypeConverter {
 public:
-  FlattenIOTypeConverter() {
-    addConversion([](Type type, SmallVectorImpl<Type> &results) {
-      auto structType = getStructType(type);
-      if (!structType)
+  explicit FlattenIOTypeConverter(bool flattenArrays) {
+    addConversion([flattenArrays](Type type, SmallVectorImpl<Type> &results) {
+      if (!isAggregateType(type, flattenArrays))
         results.push_back(type);
-      else {
-        for (auto field : structType.getElements())
-          results.push_back(field.type);
-      }
+      else
+        llvm::append_range(results, getFieldTypes(type));
       return success();
     });
 
     // Materialize !hw.struct<a,b,...> to a, b, ... via. hw.explode. This
     // situation may occur in case of hw.extern_module's with struct outputs.
-    addTargetMaterialization([](OpBuilder &builder, TypeRange resultTypes,
-                                ValueRange inputs, Location loc) {
-      if (inputs.size() != 1 && !isStructType(inputs[0].getType()))
-        return ValueRange();
-
-      auto explodeOp = hw::StructExplodeOp::create(builder, loc, inputs[0]);
-      return ValueRange(explodeOp.getResults());
-    });
-    addTargetMaterialization([](OpBuilder &builder, hw::StructType type,
-                                ValueRange inputs, Location loc) {
-      auto result = hw::StructCreateOp::create(builder, loc, type, inputs);
-      return result.getResult();
-    });
-
-    addTargetMaterialization([](OpBuilder &builder, hw::TypeAliasType type,
-                                ValueRange inputs, Location loc) {
-      auto result = hw::StructCreateOp::create(builder, loc, type, inputs);
-      return result.getResult();
+    addTargetMaterialization(
+        [flattenArrays](OpBuilder &builder, TypeRange resultTypes,
+                        ValueRange inputs, Location loc) -> SmallVector<Value> {
+          if (inputs.size() != 1 ||
+              !isAggregateType(inputs[0].getType(), flattenArrays))
+            return {};
+          return explodeAggregate(builder, loc, inputs[0]);
+        });
+    addTargetMaterialization([flattenArrays](OpBuilder &builder, Type type,
+                                             ValueRange inputs,
+                                             Location loc) -> Value {
+      // An aggregate with a single element converts to exactly one type, so it
+      // ends up here rather than in the 1:N materialization above.
+      if (inputs.size() == 1 &&
+          isAggregateType(inputs[0].getType(), flattenArrays)) {
+        auto fieldTypes = getFieldTypes(inputs[0].getType());
+        if (fieldTypes.size() == 1 && fieldTypes[0] == type)
+          return explodeAggregate(builder, loc, inputs[0]).front();
+      }
+      if (!isAggregateType(type, flattenArrays))
+        return {};
+      return implodeAggregate(builder, loc, type, inputs);
     });
 
     // In the presence of hw.extern_module which takes struct arguments, we may
@@ -235,10 +288,12 @@ public:
     // these structs to the hw.instance).
     // These struct explodes needs to be converted back to the original struct,
     // which persist beyond the conversion.
-    addSourceMaterialization([](OpBuilder &builder, hw::StructType type,
-                                ValueRange inputs, Location loc) {
-      auto result = hw::StructCreateOp::create(builder, loc, type, inputs);
-      return result.getResult();
+    addSourceMaterialization([flattenArrays](OpBuilder &builder, Type type,
+                                             ValueRange inputs,
+                                             Location loc) -> Value {
+      if (!isAggregateType(type, flattenArrays))
+        return {};
+      return implodeAggregate(builder, loc, type, inputs);
     });
   }
 };
@@ -265,7 +320,7 @@ static void addSignatureConversion(DenseMap<Operation *, IOInfo> &ioMap,
   // processed during signature conversion, which then allows us to use the
   // signature conversion in a recursive manner.
   target.addDynamicallyLegalOp<TOp...>([&](hw::HWModuleLike moduleLikeOp) {
-    if (isLegalModLikeOp(moduleLikeOp))
+    if (typeConverter.isLegal(moduleLikeOp.getHWModuleType().getPortTypes()))
       return true;
 
     // This op is involved in conversion. Check if the signature has changed.
@@ -296,9 +351,10 @@ static void addSignatureConversion(DenseMap<Operation *, IOInfo> &ioMap,
 }
 
 template <typename T>
-static bool hasUnconvertedOps(mlir::ModuleOp module) {
-  return llvm::any_of(module.getBody()->getOps<T>(),
-                      [](T op) { return !isLegalModLikeOp(op); });
+static bool hasUnconvertedOps(mlir::ModuleOp module, bool flattenArrays) {
+  return llvm::any_of(module.getBody()->getOps<T>(), [&](T op) {
+    return !isLegalModLikeOp(op, flattenArrays);
+  });
 }
 
 template <typename T>
@@ -312,31 +368,30 @@ static DenseMap<Operation *, IOTypes> populateIOMap(mlir::ModuleOp module) {
 template <typename ModTy, typename T>
 static llvm::SmallVector<Attribute>
 updateNameAttribute(ModTy op, StringRef attrName,
-                    DenseMap<unsigned, hw::StructType> &structMap, T oldNames,
+                    DenseMap<unsigned, Type> &aggregateMap, T oldNames,
                     char joinChar) {
   llvm::SmallVector<Attribute> newNames;
   for (auto [i, oldName] : llvm::enumerate(oldNames)) {
-    // Was this arg/res index a struct?
-    auto it = structMap.find(i);
-    if (it == structMap.end()) {
+    // Was this arg/res index an aggregate?
+    auto it = aggregateMap.find(i);
+    if (it == aggregateMap.end()) {
       // No, keep old name.
       newNames.push_back(StringAttr::get(op->getContext(), oldName));
       continue;
     }
 
-    // Yes - create new names from the struct fields and the old name at the
+    // Yes - create new names from the aggregate fields and the old name at the
     // index.
-    auto structType = it->second;
-    for (auto field : structType.getElements())
-      newNames.push_back(StringAttr::get(
-          op->getContext(), oldName + Twine(joinChar) + field.name.str()));
+    for (auto &field : getFieldNames(it->second))
+      newNames.push_back(
+          StringAttr::get(op->getContext(), oldName + Twine(joinChar) + field));
   }
   return newNames;
 }
 
 template <typename ModTy>
 static void updateModulePortNames(ModTy op, hw::ModuleType oldModType,
-                                  char joinChar) {
+                                  char joinChar, bool flattenArrays) {
   // Module arg and result port names may not be ordered. So we cannot reuse
   // updateNameAttribute. The arg and result order must be preserved.
   SmallVector<Attribute> newNames;
@@ -344,12 +399,10 @@ static void updateModulePortNames(ModTy op, hw::ModuleType oldModType,
                                        oldModType.getPorts().end());
   for (auto oldPort : oldPorts) {
     auto oldName = oldPort.name;
-    if (auto structType = getStructType(oldPort.type)) {
-      for (auto field : structType.getElements()) {
+    if (isAggregateType(oldPort.type, flattenArrays)) {
+      for (auto &field : getFieldNames(oldPort.type))
         newNames.push_back(StringAttr::get(
-            op->getContext(),
-            oldName.getValue() + Twine(joinChar) + field.name.str()));
-      }
+            op->getContext(), oldName.getValue() + Twine(joinChar) + field));
     } else
       newNames.push_back(oldName);
   }
@@ -357,21 +410,19 @@ static void updateModulePortNames(ModTy op, hw::ModuleType oldModType,
 }
 
 static llvm::SmallVector<Location>
-updateLocAttribute(DenseMap<unsigned, hw::StructType> &structMap,
+updateLocAttribute(DenseMap<unsigned, Type> &aggregateMap,
                    SmallVectorImpl<Location> &oldLocs) {
   llvm::SmallVector<Location> newLocs;
   for (auto [i, oldLoc] : llvm::enumerate(oldLocs)) {
     // Was this arg/res index a struct?
-    auto it = structMap.find(i);
-    if (it == structMap.end()) {
+    auto it = aggregateMap.find(i);
+    if (it == aggregateMap.end()) {
       // No, keep old name.
       newLocs.push_back(oldLoc);
       continue;
     }
 
-    auto structType = it->second;
-    for (size_t i = 0, e = structType.getElements().size(); i < e; ++i)
-      newLocs.push_back(oldLoc);
+    newLocs.append(getFieldTypes(it->second).size(), oldLoc);
   }
   return newLocs;
 }
@@ -379,9 +430,8 @@ updateLocAttribute(DenseMap<unsigned, hw::StructType> &structMap,
 /// The conversion framework seems to throw away block argument locations.  We
 /// use this function to copy the location from the original argument to the
 /// set of flattened arguments.
-static void
-updateBlockLocations(hw::HWModuleLike op,
-                     DenseMap<unsigned, hw::StructType> &structMap) {
+static void updateBlockLocations(hw::HWModuleLike op,
+                                 DenseMap<unsigned, Type> &aggregateMap) {
   auto locs = op.getInputLocs();
   if (locs.empty() || op.getModuleBody().empty())
     return;
@@ -389,25 +439,26 @@ updateBlockLocations(hw::HWModuleLike op,
     arg.setLoc(loc);
 }
 
-static void setIOInfo(hw::HWModuleLike op, IOInfo &ioInfo) {
+static void setIOInfo(hw::HWModuleLike op, IOInfo &ioInfo, bool flattenArrays) {
   ioInfo.argTypes = op.getInputTypes();
   ioInfo.resTypes = op.getOutputTypes();
   for (auto [i, arg] : llvm::enumerate(ioInfo.argTypes)) {
-    if (auto structType = getStructType(arg))
-      ioInfo.argStructs[i] = structType;
+    if (isAggregateType(arg, flattenArrays))
+      ioInfo.argAggregates[i] = hw::getCanonicalType(arg);
   }
   for (auto [i, res] : llvm::enumerate(ioInfo.resTypes)) {
-    if (auto structType = getStructType(res))
-      ioInfo.resStructs[i] = structType;
+    if (isAggregateType(res, flattenArrays))
+      ioInfo.resAggregates[i] = hw::getCanonicalType(res);
   }
 }
 
 template <typename T>
-static DenseMap<Operation *, IOInfo> populateIOInfoMap(mlir::ModuleOp module) {
+static DenseMap<Operation *, IOInfo> populateIOInfoMap(mlir::ModuleOp module,
+                                                       bool flattenArrays) {
   DenseMap<Operation *, IOInfo> ioInfoMap;
   for (auto op : module.getOps<T>()) {
     IOInfo ioInfo;
-    setIOInfo(op, ioInfo);
+    setIOInfo(op, ioInfo, flattenArrays);
     ioInfoMap[op] = ioInfo;
   }
   return ioInfoMap;
@@ -415,22 +466,22 @@ static DenseMap<Operation *, IOInfo> populateIOInfoMap(mlir::ModuleOp module) {
 
 template <typename T>
 static LogicalResult flattenOpsOfType(ModuleOp module, bool recursive,
-                                      StringSet<> &externModules,
-                                      char joinChar) {
+                                      StringSet<> &externModules, char joinChar,
+                                      bool flattenArrays) {
   auto *ctx = module.getContext();
-  FlattenIOTypeConverter typeConverter;
+  FlattenIOTypeConverter typeConverter(flattenArrays);
 
   // Recursively (in case of nested structs) lower the module. We do this one
   // conversion at a time to allow for updating the arg/res names of the
   // module in between flattening each level of structs.
-  while (hasUnconvertedOps<T>(module)) {
+  while (hasUnconvertedOps<T>(module, flattenArrays)) {
     ConversionTarget target(*ctx);
     RewritePatternSet patterns(ctx);
     target.addLegalDialect<hw::HWDialect>();
 
     // Record any struct types at the module signature. This will be used
     // post-conversion to update the argument and result names.
-    auto ioInfoMap = populateIOInfoMap<T>(module);
+    auto ioInfoMap = populateIOInfoMap<T>(module, flattenArrays);
 
     // Record the instances that were converted. We keep these around since we
     // need to update their arg/res attribute names after the modules themselves
@@ -449,13 +500,12 @@ static LogicalResult flattenOpsOfType(ModuleOp module, bool recursive,
         [&](auto op) { return opVisited.contains(op->getParentOp()); });
     target.addDynamicallyLegalOp<hw::InstanceOp>([&](hw::InstanceOp op) {
       auto refName = op.getReferencedModuleName();
+      // Converted instances may still have nested aggregates, which are handled
+      // in the next iteration.
       return externModules.contains(refName) ||
-             (llvm::none_of(op.getInputs(),
-                            [](auto operand) {
-                              return isStructType(operand.getType());
-                            }) &&
-              llvm::none_of(op->getResultTypes(),
-                            [](auto result) { return isStructType(result); }));
+             convertedInstances.contains(op) ||
+             (typeConverter.isLegal(op.getInputs()) &&
+              typeConverter.isLegal(op.getResults()));
     });
 
     DenseMap<Operation *, ArrayAttr> oldArgNames, oldResNames;
@@ -480,12 +530,14 @@ static LogicalResult flattenOpsOfType(ModuleOp module, bool recursive,
     // Update the arg/res names of the module.
     for (auto op : module.getOps<T>()) {
       auto ioInfo = ioInfoMap[op];
-      updateModulePortNames(op, oldModTypes[op], joinChar);
-      auto newArgLocs = updateLocAttribute(ioInfo.argStructs, oldArgLocs[op]);
-      auto newResLocs = updateLocAttribute(ioInfo.resStructs, oldResLocs[op]);
+      updateModulePortNames(op, oldModTypes[op], joinChar, flattenArrays);
+      auto newArgLocs =
+          updateLocAttribute(ioInfo.argAggregates, oldArgLocs[op]);
+      auto newResLocs =
+          updateLocAttribute(ioInfo.resAggregates, oldResLocs[op]);
       newArgLocs.append(newResLocs.begin(), newResLocs.end());
       op.setAllPortLocs(newArgLocs);
-      updateBlockLocations(op, ioInfo.argStructs);
+      updateBlockLocations(op, ioInfo.argAggregates);
     }
 
     // And likewise with the converted instance ops.
@@ -497,7 +549,7 @@ static LogicalResult flattenOpsOfType(ModuleOp module, bool recursive,
       IOInfo ioInfo;
       if (!ioInfoMap.contains(targetModule)) {
         // If an extern module, then not yet processed, populate the maps.
-        setIOInfo(targetModule, ioInfo);
+        setIOInfo(targetModule, ioInfo, flattenArrays);
         ioInfoMap[targetModule] = ioInfo;
         oldArgNames[targetModule] =
             ArrayAttr::get(module.getContext(), targetModule.getInputNames());
@@ -511,18 +563,18 @@ static LogicalResult flattenOpsOfType(ModuleOp module, bool recursive,
       instanceOp.setInputNames(ArrayAttr::get(
           instanceOp.getContext(),
           updateNameAttribute(
-              instanceOp, "argNames", ioInfo.argStructs,
+              instanceOp, "argNames", ioInfo.argAggregates,
               oldArgNames[targetModule].template getAsValueRange<StringAttr>(),
               joinChar)));
       instanceOp.setOutputNames(ArrayAttr::get(
           instanceOp.getContext(),
           updateNameAttribute(
-              instanceOp, "resultNames", ioInfo.resStructs,
+              instanceOp, "resultNames", ioInfo.resAggregates,
               oldResNames[targetModule].template getAsValueRange<StringAttr>(),
               joinChar)));
     }
 
-    // Break if we've only lowering a single level of structs.
+    // Break if we're only lowering a single level of aggregates.
     if (!recursive)
       break;
   }
@@ -535,9 +587,10 @@ static LogicalResult flattenOpsOfType(ModuleOp module, bool recursive,
 
 template <typename... TOps>
 static bool flattenIO(ModuleOp module, bool recursive,
-                      StringSet<> &externModules, char joinChar) {
+                      StringSet<> &externModules, char joinChar,
+                      bool flattenArrays) {
   return (failed(flattenOpsOfType<TOps>(module, recursive, externModules,
-                                        joinChar)) ||
+                                        joinChar, flattenArrays)) ||
           ...);
 }
 
@@ -554,14 +607,14 @@ public:
       for (auto m : module.getOps<hw::HWModuleExternOp>())
         externModules.insert(m.getModuleName());
       if (flattenIO<hw::HWModuleOp, hw::HWModuleGeneratedOp>(
-              module, recursive, externModules, joinChar))
+              module, recursive, externModules, joinChar, flattenArrays))
         signalPassFailure();
       return;
     }
 
     if (flattenIO<hw::HWModuleOp, hw::HWModuleExternOp,
                   hw::HWModuleGeneratedOp>(module, recursive, externModules,
-                                           joinChar))
+                                           joinChar, flattenArrays))
       signalPassFailure();
   };
 
