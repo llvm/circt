@@ -4012,3 +4012,48 @@ firrtl.circuit "ObjectCreateInputFlow" {
     firrtl.propassign %input, %str : !firrtl.string
   }
 }
+
+// -----
+
+firrtl.circuit "VerifAssertEmptyLabel" {
+  firrtl.module @VerifAssertEmptyLabel(in %a : !firrtl.uint<1>) {
+    // expected-error @below {{'firrtl.int.verif.assert' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+    firrtl.int.verif.assert %a {label = ""} : !firrtl.uint<1>
+  }
+}
+
+// -----
+
+firrtl.circuit "VerifAssumeEmptyLabel" {
+  firrtl.module @VerifAssumeEmptyLabel(in %a : !firrtl.uint<1>) {
+    // expected-error @below {{'firrtl.int.verif.assume' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+    firrtl.int.verif.assume %a {label = ""} : !firrtl.uint<1>
+  }
+}
+
+// -----
+
+firrtl.circuit "VerifCoverEmptyLabel" {
+  firrtl.module @VerifCoverEmptyLabel(in %a : !firrtl.uint<1>) {
+    // expected-error @below {{'firrtl.int.verif.cover' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+    firrtl.int.verif.cover %a {label = ""} : !firrtl.uint<1>
+  }
+}
+
+// -----
+
+firrtl.circuit "VerifRequireEmptyLabel" {
+  firrtl.module @VerifRequireEmptyLabel(in %a : !firrtl.uint<1>) {
+    // expected-error @below {{'firrtl.int.verif.require' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+    firrtl.int.verif.require %a {label = ""} : !firrtl.uint<1>
+  }
+}
+
+// -----
+
+firrtl.circuit "VerifEnsureEmptyLabel" {
+  firrtl.module @VerifEnsureEmptyLabel(in %a : !firrtl.uint<1>) {
+    // expected-error @below {{'firrtl.int.verif.ensure' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+    firrtl.int.verif.ensure %a {label = ""} : !firrtl.uint<1>
+  }
+}

@@ -16,6 +16,7 @@ include "circt/Dialect/LTL/LTLTypes.td"
 include "circt/Dialect/Seq/SeqTypes.td"
 include "circt/Dialect/Verif/VerifDialect.td"
 include "circt/Dialect/Verif/VerifOpInterfaces.td"
+include "circt/Types.td"
 include "mlir/Interfaces/InferTypeOpInterface.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
 include "mlir/IR/AttrTypeBase.td"
@@ -34,8 +35,10 @@ class VerifOp<string mnemonic, list<Trait> traits = []> :
 
 class AssertLikeOp<string mnemonic, list<Trait> traits = []> :
   VerifOp<mnemonic, traits> {
-  let arguments = (ins LTLAnyPropertyType:$property, Optional<I1>:$enable,
-                       OptionalAttr<StrAttr>:$label);
+  let arguments = (ins
+    LTLAnyPropertyType:$property,
+    Optional<I1>:$enable,
+    OptionalAttr<ConfinedAttr<StrAttr, [StrNonEmpty]>>:$label);
   let assemblyFormat = [{
     $property (`if` $enable^)? (`label` $label^)? attr-dict `:` type($property)
   }];
@@ -71,10 +74,11 @@ def ClockEdgeAttr : I32EnumAttr<"ClockEdge", "clock edge",
 
 class ClockedAssertLikeOp<string mnemonic, list<Trait> traits = []> :
   VerifOp<mnemonic, traits> {
-  let arguments = (ins LTLAnyPropertyType:$property,
-                      ClockEdgeAttr:$edge, I1:$clock,
-                      Optional<I1>:$enable,
-                      OptionalAttr<StrAttr>:$label);
+  let arguments = (ins
+    LTLAnyPropertyType:$property,
+    ClockEdgeAttr:$edge, I1:$clock,
+    Optional<I1>:$enable,
+    OptionalAttr<ConfinedAttr<StrAttr, [StrNonEmpty]>>:$label);
   let assemblyFormat = [{
     $property (`if` $enable^)? `,` $edge $clock
     (`label` $label^)? attr-dict `:` type($property)
@@ -538,7 +542,7 @@ class RequireLikeOp<string mnemonic> : VerifOp<mnemonic, [
   let arguments = (ins
     LTLAnyPropertyType:$property,
     Optional<I1>:$enable,
-    OptionalAttr<StrAttr>:$label
+    OptionalAttr<ConfinedAttr<StrAttr, [StrNonEmpty]>>:$label
   );
   let assemblyFormat = [{
     $property

@@ -24,22 +24,19 @@ module {
     // CHECK-NEXT: {{[0-9]+}} bad [[NOT1]] assert_with_spaces{{$}}
     verif.assert %p label "assert with spaces" : i1
 
-    // Unlabeled and empty-labeled properties get no symbol.
+    // Unlabeled properties get no symbol.
     // CHECK: [[NOT2:[0-9]+]] not [[I1]] [[P]]
     // CHECK-NEXT: {{[0-9]+}} bad [[NOT2]]{{$}}
     verif.assert %p : i1
-    // CHECK: [[NOT3:[0-9]+]] not [[I1]] [[P]]
-    // CHECK-NEXT: {{[0-9]+}} bad [[NOT3]]{{$}}
-    verif.assert %p label "" : i1
 
     // Labels are preserved when an enable is folded into the property.
     // CHECK: [[IMPL0:[0-9]+]] implies [[I1]] [[EN]] [[P]]
-    // CHECK-NEXT: [[NOT4:[0-9]+]] not [[I1]] [[IMPL0]]
-    // CHECK-NEXT: {{[0-9]+}} bad [[NOT4]] enabled_assert{{$}}
+    // CHECK-NEXT: [[NOT3:[0-9]+]] not [[I1]] [[IMPL0]]
+    // CHECK-NEXT: {{[0-9]+}} bad [[NOT3]] enabled_assert{{$}}
     verif.assert %p if %en label "enabled_assert" : i1
 
-    // CHECK: [[NOT5:[0-9]+]] not [[I1]] [[P]]
-    // CHECK-NEXT: {{[0-9]+}} bad [[NOT5]] clocked_assert{{$}}
+    // CHECK: [[NOT4:[0-9]+]] not [[I1]] [[P]]
+    // CHECK-NEXT: {{[0-9]+}} bad [[NOT4]] clocked_assert{{$}}
     verif.clocked_assert %p, posedge %clock label "clocked_assert" : i1
 
     // CHECK: {{[0-9]+}} constraint [[Q]] my_assume{{$}}

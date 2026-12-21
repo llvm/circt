@@ -19,6 +19,7 @@ include "circt/Dialect/FIRRTL/FIRRTLOpInterfaces.td"
 include "circt/Dialect/FIRRTL/FIRRTLTypes.td"
 include "circt/Dialect/HW/HWAttributesNaming.td"
 include "circt/Dialect/HW/HWTypes.td"
+include "circt/Types.td"
 include "mlir/IR/SymbolInterfaces.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
 
@@ -470,7 +471,10 @@ class VerifIntrinsicOp<string mnemonic, list<Trait> traits = []> :
     FIRRTLOp<"int.verif." # mnemonic, traits> {
   let summary = "FIRRTL variant of `verif." # mnemonic # "`";
   let description = "See `verif." # mnemonic # "` op in the Verif dialect.";
-  let arguments = (ins UInt1Type:$property, Optional<UInt1Type>:$enable, OptionalAttr<StrAttr>:$label);
+  let arguments = (ins
+    UInt1Type:$property,
+    Optional<UInt1Type>:$enable,
+    OptionalAttr<ConfinedAttr<StrAttr, [StrNonEmpty]>>:$label);
   let assemblyFormat = [{
     operands attr-dict `:` type(operands)
   }];

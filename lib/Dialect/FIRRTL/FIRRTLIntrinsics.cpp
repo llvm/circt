@@ -558,6 +558,9 @@ public:
   void convert(GenericIntrinsic gi, GenericIntrinsicOpAdaptor adaptor,
                PatternRewriter &rewriter) override {
     auto label = gi.getParamValue<StringAttr>("label");
+    // Treat an empty label as if no label was provided.
+    if (label && label.empty())
+      label = {};
     auto operands = adaptor.getOperands();
 
     // Check if an enable was provided
