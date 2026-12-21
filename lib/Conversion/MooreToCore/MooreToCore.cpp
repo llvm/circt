@@ -2823,12 +2823,8 @@ struct AssertLikeOpConversion : public OpConversionPattern<MooreOpTy> {
   LogicalResult
   matchAndRewrite(MooreOpTy op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    StringAttr label =
-        op.getLabel().has_value()
-            ? StringAttr::get(op->getContext(), op.getLabel().value())
-            : StringAttr::get(op->getContext());
     rewriter.replaceOpWithNewOp<VerifOpTy>(op, adaptor.getCond(), mlir::Value(),
-                                           label);
+                                           op.getLabelAttr());
     return success();
   }
 };
