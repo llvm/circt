@@ -98,6 +98,7 @@ static json::Value getLeafValue(Value value) {
 
 namespace {
 struct Emitter {
+  StringRef netlistFile;
   json::Array types, files, bindings;
   json::Object original, generated;
   llvm::StringMap<unsigned> typeIDs;
@@ -232,9 +233,13 @@ std::optional<json::Object> Emitter::describe(Value value,
 
 void Emitter::addLocation(json::Object &object, Location loc, bool emitted) {
   auto file = findBestLocation(loc, emitted, /*fileMustExist=*/false);
-  if (!file || file.getFilename().empty())
+  if (!file)
     return;
   auto path = file.getFilename().getValue();
+  if (emitted && path.empty())
+    path = netlistFile;
+  if (path.empty())
+    return;
   auto &ids = emitted ? generatedFiles : sourceFiles;
   auto [it, inserted] = ids.try_emplace(path, files.size());
   if (inserted) {
@@ -391,9 +396,11 @@ void Emitter::emitModule(DIModule &module) {
   }
 }
 
-LogicalResult circt::debug::emitUHDI(Operation *module, llvm::raw_ostream &os) {
+LogicalResult circt::debug::emitUHDI(Operation *module, llvm::raw_ostream &os,
+                                     StringRef netlistFile) {
   DebugInfo info(module);
   Emitter emitter;
+  emitter.netlistFile = netlistFile;
   for (auto &entry : info.moduleNodes)
     emitter.moduleKeys.insert(entry.first.getValue());
   for (auto &entry : info.moduleNodes)

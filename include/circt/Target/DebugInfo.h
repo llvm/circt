@@ -57,8 +57,10 @@ LogicalResult emitSplitHGLDD(Operation *module,
                              const EmitHGLDDOptions &options = {});
 
 /// Emit Unified Hardware Debug Info (UHDI). Run ExportVerilog first to
-/// capture the final Verilog names and locations.
-LogicalResult emitUHDI(Operation *module, llvm::raw_ostream &os);
+/// capture the final Verilog names and locations. For single-file output,
+/// `netlistFile` supplies the filename omitted from Verilog locations.
+LogicalResult emitUHDI(Operation *module, llvm::raw_ostream &os,
+                       StringRef netlistFile = {});
 
 } // namespace debug
 } // namespace circt

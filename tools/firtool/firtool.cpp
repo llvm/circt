@@ -271,6 +271,10 @@ static cl::opt<bool> hglddOnlyExistingFileLocs(
     cl::desc("Only consider locations in files that exist on disk"),
     cl::init(false), cl::cat(mainCategory));
 
+static cl::opt<std::string> uhdiOutputFile(
+    "emit-uhdi", cl::desc("Write Unified Hardware Debug Info (UHDI) to a file"),
+    cl::init(""), cl::value_desc("filename"), cl::cat(mainCategory));
+
 static cl::opt<bool>
     emitBytecode("emit-bytecode",
                  cl::desc("Emit bytecode when generating MLIR output"),
@@ -381,6 +385,33 @@ struct EmitSplitHGLDDPass
       return signalPassFailure();
   }
 };
+
+namespace {
+/// Emit UHDI after ExportVerilog assigns signal names.
+struct EmitUHDIPass
+    : public PassWrapper<EmitUHDIPass, OperationPass<mlir::ModuleOp>> {
+  MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(EmitUHDIPass)
+
+  std::string outputFile;
+  std::string netlistFile;
+  EmitUHDIPass(StringRef outputFile, StringRef netlistFile)
+      : outputFile(outputFile), netlistFile(netlistFile) {}
+
+protected:
+  void runOnOperation() override {
+    markAllAnalysesPreserved();
+    std::string error;
+    auto file = openOutputFile(outputFile, &error);
+    if (!file) {
+      errs() << error << "\n";
+      return signalPassFailure();
+    }
+    if (failed(debug::emitUHDI(getOperation(), file->os(), netlistFile)))
+      return signalPassFailure();
+    file->keep();
+  }
+};
+} // namespace
 
 /// Wrapper pass to dump IR.
 struct DumpIRPass
@@ -579,9 +610,8 @@ FirtoolDriver::runPipeline(mlir::OwningOpRef<mlir::ModuleOp> &module,
         return failure();
   }
 
-  // If the user requested HGLDD debug info emission, enable Verilog location
-  // tracking.
-  if (emitHGLDD)
+  // Both debug formats use the locations recorded by ExportVerilog.
+  if (emitHGLDD || !uhdiOutputFile.empty())
     loweringOptions.emitVerilogLocations = true;
 
   // Load the emitter options from the command line. Command line options if
@@ -617,6 +647,14 @@ FirtoolDriver::runPipeline(mlir::OwningOpRef<mlir::ModuleOp> &module,
                                                 llvm::nulls())))
         return failure();
       break;
+    }
+
+    if (!uhdiOutputFile.empty()) {
+      StringRef netlistFile;
+      if (outputFormat == OutputVerilog &&
+          !firtoolOptions.isDefaultOutputFilename())
+        netlistFile = firtoolOptions.getOutputFilename();
+      pm.addPass(std::make_unique<EmitUHDIPass>(uhdiOutputFile, netlistFile));
     }
 
     // If requested, print the final MLIR into mlirOutFile.
@@ -1028,6 +1066,22 @@ static LogicalResult executeFirtool(MLIRContext &context,
       return failure();
     }
     inputs.push_back({filename, format, std::move(buffer)});
+  }
+
+  if (!uhdiOutputFile.empty()) {
+    if (splitInputFile) {
+      llvm::errs() << "--emit-uhdi cannot be used with --split-input-file\n";
+      return failure();
+    }
+    if (outputFormat != OutputVerilog && outputFormat != OutputSplitVerilog &&
+        outputFormat != OutputIRVerilog) {
+      llvm::errs() << "--emit-uhdi requires Verilog emission\n";
+      return failure();
+    }
+    if (uhdiOutputFile == firtoolOptions.getOutputFilename()) {
+      llvm::errs() << "--emit-uhdi and -o must use different paths\n";
+      return failure();
+    }
   }
 
   // Create the output directory or output file depending on our mode.
