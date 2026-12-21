@@ -37,14 +37,14 @@ jobs:
               "config": [
                 {"os":"ubuntu-22.04","cibw_build":"cp313-manylinux_x86_64"},
                 {"os":"ubuntu-22.04","cibw_build":"cp314-manylinux_x86_64"},
-                {"os":"macos-14","cibw_build":"cp313-macosx_arm64"},
-                {"os":"macos-14","cibw_build":"cp314-macosx_arm64"}
+                {"os":"macos-15","cibw_build":"cp313-macosx_arm64"},
+                {"os":"macos-15","cibw_build":"cp314-macosx_arm64"}
               ]
             }'
           else
             cibw_build="${{ inputs.cibw-build }}"
             if [[ "$cibw_build" == *"macosx_arm64" ]]; then
-              os="macos-14"
+              os="macos-15"
             else
               os="ubuntu-22.04"
             fi
@@ -101,7 +101,7 @@ jobs:
           CIBW_BUILD: ${{ matrix.config.cibw_build }}
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_BUILD_FRONTEND: build
-          CIBW_ENVIRONMENT_MACOS: MACOSX_DEPLOYMENT_TARGET=14.0
+          CIBW_ENVIRONMENT_MACOS: MACOSX_DEPLOYMENT_TARGET=15.0
           CIBW_BEFORE_ALL_LINUX: dnf install -y lld
           CIBW_ENVIRONMENT_LINUX: CIRCT_PARALLEL_LINK_JOBS=2 CMAKE_BUILD_PARALLEL_LEVEL=3
           SETUPTOOLS_SCM_DEBUG: True

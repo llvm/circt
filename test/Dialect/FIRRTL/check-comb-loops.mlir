@@ -679,6 +679,28 @@ firrtl.circuit "RefDefineAndCastWidths" {
 
 // -----
 
+// FIXME: Detect property cycles through both object.create and object.
+// https://github.com/llvm/circt/issues/11813
+// CHECK: firrtl.circuit "object_cycle"
+firrtl.circuit "object_cycle" {
+  firrtl.class @Passthrough(in %input: !firrtl.string, out %output: !firrtl.string) {
+    firrtl.propassign %output, %input : !firrtl.string
+  }
+  firrtl.module @object_create_cycle(out %out: !firrtl.string) {
+    %obj = firrtl.object.create(%out) : (!firrtl.string) -> !firrtl.class<@Passthrough(in input: !firrtl.string, out output: !firrtl.string)>
+    %field = firrtl.object.subfield %obj[output] : !firrtl.class<@Passthrough(in input: !firrtl.string, out output: !firrtl.string)>
+    firrtl.propassign %out, %field : !firrtl.string
+  }
+  firrtl.module @object_cycle() {
+    %obj = firrtl.object @Passthrough(in input: !firrtl.string, out output: !firrtl.string)
+    %input = firrtl.object.subfield %obj[input] : !firrtl.class<@Passthrough(in input: !firrtl.string, out output: !firrtl.string)>
+    %output = firrtl.object.subfield %obj[output] : !firrtl.class<@Passthrough(in input: !firrtl.string, out output: !firrtl.string)>
+    firrtl.propassign %input, %output : !firrtl.string
+  }
+}
+
+// -----
+
 firrtl.circuit "Properties"   {
   firrtl.module @Child(in %in: !firrtl.string, out %out: !firrtl.string) {
     firrtl.propassign %out, %in : !firrtl.string

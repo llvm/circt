@@ -11,7 +11,7 @@ hw.module @reject_arrays(in %arg0: i8, in %arg1: i8, in %arg2: i8,
   }
 
   // This needs full-on "legalize types" for the HW dialect.
-  // expected-error @+1 {{unsupported packed array expression}}
+  // expected-error @+1 @times(2) {{unsupported packed array expression}}
   %1 = sv.read_inout %reg : !sv.var<!hw.array<4xi8>>
   hw.output %1 : !hw.array<4xi8>
 }

@@ -1865,7 +1865,9 @@ static void replaceWithBits(Operation *op, Value value, unsigned hiBit,
 template <typename OpTy>
 static OpFoldResult foldMux(OpTy op, typename OpTy::FoldAdaptor adaptor) {
   // mux : UInt<0> -> 0
-  if (op.getType().getBitWidthOrSentinel() == 0)
+  // Integers only, other zero-width types have no constant form.
+  if (type_isa<IntType>(op.getType()) &&
+      op.getType().getBitWidthOrSentinel() == 0)
     return getIntAttr(op.getType(),
                       APInt(0, 0, op.getType().isSignedInteger()));
 
@@ -2407,6 +2409,11 @@ void ConnectOp::getCanonicalizationPatterns(RewritePatternSet &results,
 LogicalResult MatchingConnectOp::canonicalize(MatchingConnectOp op,
                                               PatternRewriter &rewriter) {
   // TODO: Canonicalize towards explicit extensions and flips here.
+
+  // Matching connects allow different type aliases, but replacing uses
+  // requires identical types.
+  if (op.getDest().getType() != op.getSrc().getType())
+    return failure();
 
   // If there is a simple value connected to a foldable decl like a wire or reg,
   // see if we can eliminate the decl.
@@ -3482,8 +3489,9 @@ struct FoldRegMems : public mlir::OpRewritePattern<MemOp> {
     SmallPtrSet<Operation *, 8> connects;
     SmallVector<SubfieldOp> portAccesses;
     for (auto [i, port] : llvm::enumerate(mem.getResults())) {
+      // The register cannot carry a port annotation, so keep the memory.
       if (!mem.getPortAnnotation(i).empty())
-        continue;
+        return failure();
 
       auto collect = [&, port = port](ArrayRef<StringRef> fields) {
         auto portTy = type_cast<BundleType>(port.getType());

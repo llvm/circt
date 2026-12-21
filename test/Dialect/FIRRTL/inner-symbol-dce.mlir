@@ -1,4 +1,4 @@
-// RUN: circt-opt -pass-pipeline='builtin.module(firrtl-inner-symbol-dce)' %s | FileCheck %s
+// RUN: circt-opt -pass-pipeline='builtin.module(firrtl.circuit(firrtl-inner-symbol-dce))' %s | FileCheck %s
 
 // CHECK-LABEL: firrtl.circuit "Simple"
 firrtl.circuit "Simple" attributes {
@@ -69,6 +69,6 @@ firrtl.circuit "Simple" attributes {
 
   hw.hierpath private @extPort [@Simple::@extchild, @ExtChild::@outsym2]
   hw.hierpath private @extPortField [@Simple::@extchild, @ExtChild::@outsym3]
-}
 
-sv.verbatim "{{0}}" {symbols = [#hw.innerNameRef<@Simple::@w3>]}
+  sv.verbatim "{{0}}" {symbols = [#hw.innerNameRef<@Simple::@w3>]}
+}

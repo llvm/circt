@@ -7,7 +7,7 @@
 
 hw.module @Foo() {
   // expected-error @below {{symbolic value bit width unknown}}
-  verif.symbolic_value : !hw.string
+  verif.symbolic_value : f32
 }
 
 //--- hw-input-instantiated.mlir

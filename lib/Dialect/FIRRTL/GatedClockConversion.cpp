@@ -32,6 +32,7 @@ using namespace firrtl;
 
 namespace {
 
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
 StringRef edgeKindName(EdgeKind kind) {
   switch (kind) {
   case EdgeKind::Alias:
@@ -45,6 +46,7 @@ StringRef edgeKindName(EdgeKind kind) {
   }
   return "?";
 }
+#endif
 
 /// The gate's effective enable, `enable | test_enable` or just `enable`.
 Value materializeGateEnable(ClockGateIntrinsicOp gate) {
@@ -881,7 +883,8 @@ LogicalResult GatedClockConversion::run() {
 // GatedClockConversion: debug printing
 //===----------------------------------------------------------------------===//
 
-void GatedClockConversion::dump() const {
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+LLVM_DUMP_METHOD void GatedClockConversion::dump() const {
   llvm::dbgs() << "=== srcToDstClocks ===\n";
   for (const auto &[srcClk, dstList] : srcToDstClocks) {
     llvm::dbgs() << "Source clock: " << getParentModule(srcClk).getModuleName()
@@ -909,7 +912,7 @@ void GatedClockConversion::dump() const {
   llvm::dbgs() << "======================\n";
 }
 
-void GatedClockConversion::dumpPlan() const {
+LLVM_DUMP_METHOD void GatedClockConversion::dumpPlan() const {
   auto &os = llvm::dbgs();
   auto printEnable = [&](unsigned id) {
     if (id == kNoEnable) {
@@ -969,3 +972,4 @@ void GatedClockConversion::dumpPlan() const {
   }
   os << "======================\n";
 }
+#endif

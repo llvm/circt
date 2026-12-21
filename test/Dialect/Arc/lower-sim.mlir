@@ -1,4 +1,4 @@
-// RUN: arcilator %s --no-runtime --emit-mlir | FileCheck %s
+// RUN: arcilator %s --emit-mlir | FileCheck %s
 
 module {
   hw.module @id(in %i: i8, in %j: i8, out o: i8) {
@@ -17,11 +17,10 @@ module {
     // CHECK: %[[format_str2_ptr:.*]] = llvm.mlir.addressof @[[format_str2]] : !llvm.ptr
     // CHECK: %[[format_str_ptr:.*]] = llvm.mlir.addressof @[[format_str]] : !llvm.ptr
     // CHECK-DAG: %[[c:.*]] = llvm.mlir.constant(24 : i8)
-    // CHECK-DAG: %[[zero:.*]] = llvm.mlir.constant(0 : i8)
-    // CHECK-DAG: %[[size:.*]] = llvm.mlir.constant(27 : i64)
     // CHECK-DAG: %[[tstep:.*]] = llvm.mlir.constant(321 : i64)
-    // CHECK-DAG: %[[state:.*]] = llvm.call @malloc(%[[size:.*]]) :
-    // CHECK: "llvm.intr.memset"(%[[state]], %[[zero]], %[[size]]) <{isVolatile = false}>
+    // CHECK-DAG: %[[model:.*]] = llvm.mlir.addressof @arcRuntimeModel_id
+    // CHECK: %[[state:.*]] = llvm.call @arcRuntimeIR_allocInstance(%[[model]], {{%.+}})
+    // CHECK-NEXT: llvm.call @arcRuntimeIR_initialize(%[[state]])
     arc.sim.instantiate @id as %model {
       // CHECK-NEXT: %[[i_ptr:.*]] = llvm.getelementptr %[[state]][24] : (!llvm.ptr) -> !llvm.ptr, i8
       // CHECK-NEXT: llvm.store %[[c]], %[[i_ptr]] : i8
@@ -31,10 +30,10 @@ module {
       // CHECK-NEXT: llvm.store %[[c]], %[[j_ptr]] : i8
       arc.sim.set_input %model, "j" = %c : i8, !arc.sim.instance<@id>
 
-      // CHECK-NEXT: llvm.call @id_eval(%[[state]])
+      // CHECK-NEXT: llvm.call @arcRuntimeIR_eval(%[[state]])
       arc.sim.step %model : !arc.sim.instance<@id>
 
-      // CHECK-NEXT: llvm.call @id_eval(%[[state]])
+      // CHECK-NEXT: llvm.call @arcRuntimeIR_eval(%[[state]])
       // CHECK-NEXT: %[[told:.*]] = llvm.load %[[state]] : !llvm.ptr -> i64
       // CHECK-NEXT: %[[tnew:.*]] = llvm.add %[[told]], %[[tstep]] : i64
       // CHECK-NEXT: llvm.store %[[tnew]], %[[state]] : i64, !llvm.ptr
@@ -60,7 +59,8 @@ module {
       // CHECK: llvm.call @printf(%[[format_str_ptr]], %[[to_print]])
       arc.sim.emit "result", %result : i8
     }
-    // CHECK: llvm.call @free(%[[state]])
+    // CHECK: llvm.call @arcRuntimeIR_finalize(%[[state]])
+    // CHECK-NEXT: llvm.call @arcRuntimeIR_deleteInstance(%[[state]])
 
     return
   }

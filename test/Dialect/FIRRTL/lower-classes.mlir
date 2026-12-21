@@ -49,7 +49,8 @@ firrtl.circuit "Component" {
 
   // CHECK-LABEL: om.class @ReadOutputPort(%basepath: !om.basepath)
   // CHECK-SAME: -> (output: !om.integer)
-  firrtl.class @ReadOutputPort(out %output : !firrtl.integer) {
+  // CHECK-SAME: attributes {linkonce_odr}
+  firrtl.class @ReadOutputPort(out %output : !firrtl.integer) attributes {linkonce_odr} {
     // CHECK: %[[OBJ:.+]] = om.object @Class_1(%basepath) : (!om.basepath) -> !om.class.type<@Class_1>
     // CHECK: %[[FIELD:.+]] = om.object.field %[[OBJ]]["someInt"] : (!om.class.type<@Class_1>) -> !om.integer
     // CHECK: om.class.fields %[[FIELD]] : !om.integer
@@ -1029,5 +1030,17 @@ firrtl.circuit "Create" {
     // CHECK: om.class.fields %[[RESULT]] : !om.string
     %result = firrtl.object.subfield %obj[result] : !firrtl.class<@Class(in arg: !firrtl.string, out result: !firrtl.string)>
     firrtl.propassign %out, %result : !firrtl.string
+  }
+}
+
+firrtl.circuit "Registries" {
+  // CHECK-LABEL: om.class @Registries_Class
+  // CHECK: %[[LOCAL:.*]] = om.registry_create : !om.registry<!om.integer>
+  // CHECK: %[[ONE:.*]] = om.constant #om.integer<1 : si64> : !om.integer
+  // CHECK: om.registry_insert %[[LOCAL]], %[[ONE]] : !om.registry<!om.integer>
+  firrtl.module @Registries() {
+    %local = firrtl.registry.create : !firrtl.registry<integer>
+    %one = firrtl.integer 1
+    firrtl.registry.insert %local, %one : !firrtl.registry<integer>
   }
 }

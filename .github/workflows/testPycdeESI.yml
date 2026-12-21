@@ -63,6 +63,8 @@ jobs:
           python3 -m venv venv
           . venv/bin/activate
           pip install --upgrade pip
+          # LLVM requires a newer CMake than the container provides.
+          pip install "cmake>=3.31,<4"
           pip install -r frontends/PyCDE/python/requirements.txt
 
       - name: sccache
@@ -85,6 +87,7 @@ jobs:
           BUILD_TYPE: ${{ matrix.build-type }}
         run: |
           . venv/bin/activate
+          cmake --version
           mkdir build && cd build
           cmake -GNinja ../llvm/llvm \
             -DBUILD_SHARED_LIBS=$BUILD_SHARED \
@@ -115,8 +118,7 @@ jobs:
         run: |
           . venv/bin/activate
           ninja -C build check-pycde -j$(nproc)
-      # The PyCDE integration tests exercise the ESI runtime.
-      - name: Test PyCDE and ESI runtime integration
+      - name: Test PyCDE integration
         run: |
           . venv/bin/activate
           ninja -C build check-pycde-integration -j$(nproc)

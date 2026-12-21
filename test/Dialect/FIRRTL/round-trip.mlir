@@ -580,4 +580,13 @@ firrtl.module @RegInitial(in %clock: !firrtl.clock, in %reset: !firrtl.uint<1>,
   firrtl.matchingconnect %q, %r : !firrtl.uint<8>
 }
 
+// CHECK-LABEL: firrtl.module @Registries
+firrtl.module @Registries() {
+  // CHECK: %[[LOCAL:.*]] = firrtl.registry.create : !firrtl.registry<integer>
+  %0 = firrtl.registry.create : !firrtl.registry<integer>
+  %one = firrtl.integer 1
+  // CHECK: firrtl.registry.insert %[[LOCAL]],
+  firrtl.registry.insert %0, %one : !firrtl.registry<integer>
+}
+
 }

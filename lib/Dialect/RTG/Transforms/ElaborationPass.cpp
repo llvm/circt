@@ -100,6 +100,7 @@ private:
 namespace {
 struct ArrayStorage;
 struct BagStorage;
+struct EnvStorage;
 struct SequenceStorage;
 struct RandomizedSequenceStorage;
 struct InterleavedSequenceStorage;
@@ -120,11 +121,12 @@ struct ContinuationStorage;
 
 /// The abstract base class for elaborated values.
 using ElaboratorValue = std::variant<
-    TypedAttr, BagStorage *, bool, size_t, SequenceStorage *,
+    TypedAttr, FlatSymbolRefAttr, BagStorage *, bool, size_t, SequenceStorage *,
     RandomizedSequenceStorage *, InterleavedSequenceStorage *, SetStorage *,
     VirtualRegisterStorage *, UniqueLabelStorage *, ArrayStorage *,
-    TupleStorage *, StructStorage *, VariantStorage *, MemoryStorage *,
-    MemoryBlockStorage *, SymbolicComputationWithIdentityStorage *,
+    TupleStorage *, EnvStorage *, StructStorage *, VariantStorage *,
+    MemoryStorage *, MemoryBlockStorage *,
+    SymbolicComputationWithIdentityStorage *,
     SymbolicComputationWithIdentityValue *, SymbolicComputationStorage *,
     OpaqueExternalStorage *, MutStorage *, ContinuationStorage *>;
 using LexicalEnvironment = DenseMap<Value, ElaboratorValue>;
@@ -361,6 +363,19 @@ struct TupleStorage : CachableStorage {
   const unsigned hashcode;
 
   const SmallVector<ElaboratorValue> values;
+};
+
+/// Storage object for an opaque, type-erased environment value.
+struct EnvStorage : CachableStorage {
+  explicit EnvStorage(ElaboratorValue payload)
+      : hashcode(llvm::hash_combine(payload)), payload(payload) {}
+
+  bool isEqual(const EnvStorage *other) const {
+    return hashcode == other->hashcode && payload == other->payload;
+  }
+
+  const unsigned hashcode;
+  const ElaboratorValue payload;
 };
 
 /// Storage object for nominal struct values. The type is part of the identity
@@ -646,7 +661,12 @@ struct WithHandlersFrame {
 struct HandlerClauseFrame {};
 
 struct FunctionCallFrame {
-  func::CallOp call;
+  explicit FunctionCallFrame(Operation *call)
+      : call(call),
+        results(call->getResults().begin(), call->getResults().end()) {}
+
+  Operation *call;
+  SmallVector<Value> results;
 };
 
 /// The materialized shell owns an external region while its block is visited.
@@ -812,6 +832,8 @@ private:
       return internedInterleavedSequences;
     else if constexpr (std::is_same_v<StorageTy, TupleStorage>)
       return internedTuples;
+    else if constexpr (std::is_same_v<StorageTy, EnvStorage>)
+      return internedEnvs;
     else if constexpr (std::is_same_v<StorageTy, StructStorage>)
       return internedStructs;
     else if constexpr (std::is_same_v<StorageTy, VariantStorage>)
@@ -849,6 +871,7 @@ private:
       internedInterleavedSequences;
   DenseSet<HashedStorage<TupleStorage>, StorageKeyInfo<TupleStorage>>
       internedTuples;
+  DenseSet<HashedStorage<EnvStorage>, StorageKeyInfo<EnvStorage>> internedEnvs;
   DenseSet<HashedStorage<StructStorage>, StorageKeyInfo<StructStorage>>
       internedStructs;
   DenseSet<HashedStorage<VariantStorage>, StorageKeyInfo<VariantStorage>>
@@ -867,6 +890,10 @@ static llvm::raw_ostream &operator<<(llvm::raw_ostream &os,
 
 static void print(TypedAttr val, llvm::raw_ostream &os) {
   os << "<attr " << val << ">";
+}
+
+static void print(FlatSymbolRefAttr val, llvm::raw_ostream &os) {
+  os << "<func-ref " << val << ">";
 }
 
 static void print(BagStorage *val, llvm::raw_ostream &os) {
@@ -936,6 +963,10 @@ static void print(const TupleStorage *val, llvm::raw_ostream &os) {
   llvm::interleaveComma(val->values, os,
                         [&](const ElaboratorValue &val) { os << val; });
   os << ")>";
+}
+
+static void print(const EnvStorage *val, llvm::raw_ostream &os) {
+  os << "<env " << val->payload << ">";
 }
 
 static void print(const StructStorage *val, llvm::raw_ostream &os) {
@@ -1017,7 +1048,7 @@ static llvm::raw_ostream &operator<<(llvm::raw_ostream &os,
 namespace {
 
 /// Convert an attribute to an ElaboratorValue. This handles nested attributes
-/// like SetAttr and TupleAttr recursively.
+/// like SetAttr, TupleAttr, and EnvAttr recursively.
 class AttributeToElaboratorValueConverter {
 public:
   AttributeToElaboratorValueConverter(Internalizer &internalizer)
@@ -1028,8 +1059,8 @@ public:
   // recursively.
   FailureOr<ElaboratorValue> convert(Attribute attr) {
     return llvm::TypeSwitch<Attribute, FailureOr<ElaboratorValue>>(attr)
-        .Case<IntegerAttr, SetAttr, TupleAttr, StructAttr, VariantAttr>(
-            [&](auto attr) { return convert(attr); })
+        .Case<IntegerAttr, SetAttr, TupleAttr, EnvAttr, StructAttr,
+              VariantAttr>([&](auto attr) { return convert(attr); })
         .Case<TypedAttr>([&](auto typedAttr) -> FailureOr<ElaboratorValue> {
           return ElaboratorValue(typedAttr);
         })
@@ -1072,6 +1103,15 @@ private:
     auto *storage = internalizer.internalize<TupleStorage>(std::move(values));
     // Cache the original attribute for efficient materialization
     storage->attrCache = tupleAttr;
+    return ElaboratorValue(storage);
+  }
+
+  FailureOr<ElaboratorValue> convert(EnvAttr envAttr) {
+    auto payload = convert(envAttr.getPayload());
+    if (failed(payload))
+      return failure();
+    auto *storage = internalizer.internalize<EnvStorage>(*payload);
+    storage->attrCache = envAttr;
     return ElaboratorValue(storage);
   }
 
@@ -1129,6 +1169,7 @@ public:
 
 private:
   TypedAttr visit(TypedAttr val) { return val; }
+  TypedAttr visit(FlatSymbolRefAttr val) { return {}; }
 
   TypedAttr visit(bool val) {
     return IntegerAttr::get(IntegerType::get(context, 1), val);
@@ -1164,6 +1205,13 @@ private:
       elements.push_back(typedAttr);
     }
     return TupleAttr::get(context, elements);
+  }
+
+  TypedAttr visit(EnvStorage *val) {
+    TypedAttr payload = convert(val->payload);
+    if (!payload)
+      return {};
+    return EnvAttr::get(context, payload);
   }
 
   TypedAttr visit(StructStorage *val) {
@@ -1447,6 +1495,20 @@ private:
     return {};
   }
 
+  Value visit(FlatSymbolRefAttr val, Location loc,
+              function_ref<InFlightDiagnostic()> emitError) {
+    auto callee = sharedState.table.lookup<func::FuncOp>(val.getValue());
+    if (!callee) {
+      emitError() << "function reference cannot escape into materialized IR";
+      return {};
+    }
+
+    Value res =
+        func::ConstantOp::create(builder, loc, callee.getFunctionType(), val);
+    materializedValues[val] = res;
+    return res;
+  }
+
   Value visit(size_t val, Location loc,
               function_ref<InFlightDiagnostic()> emitError) {
     return {};
@@ -1634,6 +1696,12 @@ private:
     Value res = TupleCreateOp::create(builder, loc, materialized);
     materializedValues[val] = res;
     return res;
+  }
+
+  Value visit(EnvStorage *val, Location loc,
+              function_ref<InFlightDiagnostic()> emitError) {
+    emitError() << "closure environment cannot escape into materialized IR";
+    return {};
   }
 
   Value visit(StructStorage *val, Location loc,
@@ -2384,6 +2452,9 @@ public:
     } else if (auto *tuple = std::get_if<TupleStorage *>(&value)) {
       if (visited.insert(*tuple).second)
         collectRange((*tuple)->values);
+    } else if (auto *env = std::get_if<EnvStorage *>(&value)) {
+      if (visited.insert(*env).second)
+        collectContinuations((*env)->payload, result, visited);
     } else if (auto *structure = std::get_if<StructStorage *>(&value)) {
       if (visited.insert(*structure).second)
         collectRange((*structure)->fields);
@@ -2474,6 +2545,30 @@ public:
   FailureOr<DeletionKind> visitOp(TupleExtractOp op) {
     auto *tuple = get<TupleStorage *>(op.getTuple());
     state[op.getResult()] = tuple->values[op.getIndex().getZExtValue()];
+    return DeletionKind::Delete;
+  }
+
+  FailureOr<DeletionKind> visitOp(EnvBoxOp op) {
+    auto *env = sharedState.internalizer.internalize<EnvStorage>(
+        state.at(op.getValue()));
+    state[op.getEnv()] = env;
+    return DeletionKind::Delete;
+  }
+
+  FailureOr<DeletionKind> visitOp(EnvUnboxOp op) {
+    auto envIt = state.find(op.getEnv());
+    auto *env = envIt == state.end()
+                    ? nullptr
+                    : std::get_if<EnvStorage *>(&envIt->second);
+    if (!env || !*env)
+      return op.emitOpError("value is not an elaborated closure environment");
+
+    state[op.getValue()] = (*env)->payload;
+    return DeletionKind::Delete;
+  }
+
+  FailureOr<DeletionKind> visitOp(func::ConstantOp op) {
+    state[op.getResult()] = op.getValueAttr();
     return DeletionKind::Delete;
   }
 
@@ -2750,7 +2845,8 @@ public:
       return false;
 
     for (auto [res, val] : llvm::zip(results, op->getResults())) {
-      auto attr = llvm::dyn_cast_or_null<TypedAttr>(res.dyn_cast<Attribute>());
+      auto attr = llvm::dyn_cast_if_present<TypedAttr>(
+          llvm::dyn_cast_if_present<Attribute>(res));
       if (!attr)
         return false;
 
@@ -2819,9 +2915,9 @@ public:
 
   bool supportsSymbolicValuesNonGenerically(Operation *op) {
     return isa<SubstituteSequenceOp, ArrayCreateOp, ArrayInjectOp,
-               TupleCreateOp, StructCreateOp, VariantCreateOp, VariantMatchOp,
-               MutCreateOp, MutReadOp, MutWriteOp, arith::SelectOp,
-               func::CallOp, func::CallIndirectOp>(op);
+               TupleCreateOp, EnvBoxOp, StructCreateOp, VariantCreateOp,
+               VariantMatchOp, MutCreateOp, MutReadOp, MutWriteOp,
+               arith::SelectOp, func::CallOp, func::CallIndirectOp>(op);
   }
 
   FailureOr<DeletionKind> dispatchOpVisitor(Operation *op) {
@@ -2829,15 +2925,15 @@ public:
       return visitOpGeneric(op);
 
     return TypeSwitch<Operation *, FailureOr<DeletionKind>>(op)
-        .Case<
-            // Arith ops
-            arith::AddIOp, arith::XOrIOp, arith::AndIOp, arith::OrIOp,
-            arith::SelectOp,
-            // Index ops
-            index::AddOp, index::SubOp, index::MulOp, index::DivUOp,
-            index::CeilDivUOp, index::RemUOp, index::AndOp, index::OrOp,
-            index::XOrOp, index::ShlOp, index::ShrUOp, index::MaxUOp,
-            index::MinUOp, index::CmpOp>([&](auto op) { return visitOp(op); })
+        .Case<func::ConstantOp,
+              // Arith ops
+              arith::AddIOp, arith::XOrIOp, arith::AndIOp, arith::OrIOp,
+              arith::SelectOp,
+              // Index ops
+              index::AddOp, index::SubOp, index::MulOp, index::DivUOp,
+              index::CeilDivUOp, index::RemUOp, index::AndOp, index::OrOp,
+              index::XOrOp, index::ShlOp, index::ShrUOp, index::MaxUOp,
+              index::MinUOp, index::CmpOp>([&](auto op) { return visitOp(op); })
         .Default([&](Operation *op) { return RTGBase::dispatchOpVisitor(op); });
   }
 
@@ -3202,17 +3298,17 @@ public:
     }
 
     if (auto *frame = workStack.back()->getIf<FunctionCallFrame>()) {
-      if (yieldedValues.size() != frame->call.getNumResults())
-        return frame->call.emitOpError(
+      if (yieldedValues.size() != frame->results.size())
+        return frame->call->emitOpError(
             "callee return values do not match call results");
       assert(workStack.size() >= 2 &&
              "function call frame must have a parent block frame");
       auto *parent = workStack[workStack.size() - 2]->getIf<BlockFrame>();
       if (!parent)
-        return frame->call.emitOpError(
+        return frame->call->emitOpError(
             "function call lost its parent block frame");
       for (auto [result, value] :
-           llvm::zip_equal(frame->call.getResults(), yieldedValues))
+           llvm::zip_equal(frame->results, yieldedValues))
         parent->environment[result] = value;
       workStack.pop_back();
       return success();
@@ -3243,6 +3339,27 @@ public:
       return success();
     }
     llvm_unreachable("unknown evaluator frame");
+  }
+
+  LogicalResult startFunctionCall(Operation *callOp, func::FuncOp callee,
+                                  ValueRange operands, bool replay) {
+    if (callee.isExternal())
+      return callOp->emitOpError("cannot elaborate external function call");
+    if (callee.getBody().getBlocks().size() != 1)
+      return callOp->emitOpError(
+          "RTG elaboration only supports single-block callees");
+
+    SmallVector<ElaboratorValue> arguments;
+    arguments.reserve(operands.size());
+    for (Value operand : operands)
+      arguments.push_back(state.at(operand));
+
+    workStack.back()->get<BlockFrame>().environment = state;
+    workStack.emplace_back(
+        std::make_unique<EvalFrame>(FunctionCallFrame(callOp)));
+    return pushRegionFrame(callee.getBody(), arguments,
+                           /*keepTerminator=*/false, replay,
+                           /*environment=*/{}, /*eraseTerminator=*/false);
   }
 
   LogicalResult runTrampoline(SmallVector<ElaboratorValue> &rootValues) {
@@ -3317,31 +3434,34 @@ public:
         continue;
       }
 
-      if (isa<func::CallIndirectOp>(op))
-        return op->emitOpError("cannot elaborate indirect function call");
+      if (auto call = dyn_cast<func::CallIndirectOp>(op)) {
+        auto calleeValue = state.find(call.getCallee());
+        auto *calleeRef =
+            calleeValue == state.end()
+                ? nullptr
+                : std::get_if<FlatSymbolRefAttr>(&calleeValue->second);
+        if (!calleeRef)
+          return call.emitOpError(
+              "callee is not an elaborated function reference");
+
+        auto callee =
+            sharedState.table.lookup<func::FuncOp>((*calleeRef).getValue());
+        if (!callee)
+          return call.emitOpError("cannot elaborate unresolved function call");
+        if (callee.getFunctionType() != call.getCallee().getType())
+          return call.emitOpError(
+              "function reference type does not match the callee");
+        if (failed(startFunctionCall(call, callee, call.getCalleeOperands(),
+                                     replay)))
+          return failure();
+        continue;
+      }
 
       if (auto call = dyn_cast<func::CallOp>(op)) {
         auto callee = sharedState.table.lookup<func::FuncOp>(call.getCallee());
         if (!callee)
           return call.emitOpError("cannot elaborate unresolved function call");
-        if (callee.isExternal())
-          return call.emitOpError("cannot elaborate external function call");
-        if (callee.getBody().getBlocks().size() != 1)
-          return call.emitOpError(
-              "RTG elaboration only supports single-block callees");
-
-        SmallVector<ElaboratorValue> arguments;
-        arguments.reserve(call.getNumOperands());
-        for (Value operand : call.getOperands())
-          arguments.push_back(state.at(operand));
-
-        workStack.back()->get<BlockFrame>().environment = state;
-        workStack.emplace_back(
-            std::make_unique<EvalFrame>(FunctionCallFrame{call}));
-        if (failed(pushRegionFrame(callee.getBody(), arguments,
-                                   /*keepTerminator=*/false, replay,
-                                   /*environment=*/{},
-                                   /*eraseTerminator=*/false)))
+        if (failed(startFunctionCall(call, callee, call.getOperands(), replay)))
           return failure();
         continue;
       }

@@ -93,7 +93,7 @@ firrtl.circuit "DuplicateDomainEquivalence" {
   firrtl.domain @ClockDomain
   // expected-note @below {{in module "DuplicateDomainEquivalence"}}
   firrtl.module @DuplicateDomainEquivalence(
-    // expected-note @below {{associated with "ClockDomain" port "A"}}
+    // expected-note @below @times(2) {{associated with "ClockDomain" port "A"}}
     in %A: !firrtl.domain<@ClockDomain()>,
     // expected-error @below {{duplicate "ClockDomain" association for port "a"}}
     in %a: !firrtl.uint<1> domains [%A, %A],

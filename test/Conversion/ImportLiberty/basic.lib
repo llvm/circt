@@ -5,10 +5,21 @@
 // CHECK-DAG:   args = ["test"]
 // CHECK-DAG:   current_unit = "1uA"
 // CHECK-DAG:   default_cell_leakage_power = 0.0
+// CHECK-DAG:   exponent_value = 1.420000e-05
+// CHECK-DAG:   integer_value = 4.200000e+01
+// CHECK-DAG:   leading_dot = 5.000000e-01
+// CHECK-DAG:   positive_value = 3.500000e-02
+// CHECK-DAG:   real_value = -1.250000e-01
 // CHECK-SAME: }
 library(test) {
   current_unit: "1uA";
   default_cell_leakage_power : 0;
+
+  integer_value: 42;
+  real_value: -0.125;
+  positive_value: +3.5E-02;
+  exponent_value: 1.42e-05;
+  leading_dot: .5;
   // CHECK-LABEL: hw.module @Basic(
   // CHECK-SAME: in %A : i1 {synth.liberty.pin =
   // CHECK-SAME: capacitance = 1.0
@@ -82,6 +93,33 @@ library(test) {
     pin(Z) {
       direction: output;
       function: "A";
+    }
+  }
+
+  // CHECK-LABEL: hw.module @Constant(
+  // CHECK: %[[TRUE:.*]] = hw.constant true
+  // CHECK: %[[FALSE:.*]] = hw.constant false
+  // CHECK: hw.output %[[TRUE]], %[[FALSE]] : i1, i1
+  cell(Constant) {
+    pin(HI) {
+      direction: output;
+      function: "1";
+    }
+    pin(LO) {
+      direction: output;
+      function: "0";
+    }
+  }
+
+  // CHECK-LABEL: hw.module @ConstantExpression(
+  // CHECK: %[[TRUE:.*]] = hw.constant true
+  // CHECK: %[[FALSE:.*]] = hw.constant false
+  // CHECK: %[[AND:.*]] = comb.and %[[TRUE]], %[[FALSE]] : i1
+  // CHECK: hw.output %[[AND]] : i1
+  cell(ConstantExpression) {
+    pin(Z) {
+      direction: output;
+      function: "1 & 0";
     }
   }
 

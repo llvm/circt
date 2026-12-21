@@ -395,3 +395,85 @@ hw.module @WholeAliasedUnionArrayElement(in %u : !U, out result : !hw.array<1x!U
   %value = llhd.prb %a : !hw.array<1x!U>
   hw.output %value : !hw.array<1x!U>
 }
+
+// CHECK-LABEL: @NetIntegerSlices
+hw.module @NetIntegerSlices(in %a : i12, in %b : i13, out o : i25) {
+  %c0_i5 = hw.constant 0 : i5
+  %c12_i5 = hw.constant 12 : i5
+  // CHECK: %n = llhd.net wire
+  // CHECK-NEXT: %[[AGG:.+]] = comb.concat %b, %a : i13, i12
+  // CHECK-NEXT: llhd.assign_net %n, %[[AGG]] : i25
+  %n = llhd.net wire : <i25>
+  %0 = llhd.net.extract %n from %c0_i5 : <i25> -> <i12>
+  llhd.assign_net %0, %a : i12
+  %1 = llhd.net.extract %n from %c12_i5 : <i25> -> <i13>
+  llhd.assign_net %1, %b : i13
+  %2 = llhd.prb_net %n : i25
+  hw.output %2 : i25
+}
+
+// CHECK-LABEL: @ProjectionCycle
+hw.module @ProjectionCycle(in %a : i8) {
+  %c0 = hw.constant 0 : i3
+  %t = llhd.constant_time <0ns, 1d>
+  // CHECK: llhd.drv
+  %0 = llhd.sig.extract %0 from %c0 : <i8> -> <i8>
+  llhd.drv %0, %a after %t : i8
+}
+
+// Partially driven nets with no unknown uses fill the gaps with zero.
+// CHECK-LABEL: @NetFillIntegerGaps
+hw.module @NetFillIntegerGaps(in %a : i12, out o : i25) {
+  %c0_i5 = hw.constant 0 : i5
+  // CHECK: [[NET:%.+]] = llhd.net wire
+  // CHECK: [[AGG:%.+]] = comb.concat [[GAP:%.+]], %a : i13, i12
+  // CHECK: llhd.assign_net [[NET]], [[AGG]] : i25
+  // CHECK: [[DEFAULT:%.+]] = hw.constant 0 : i25
+  // CHECK: [[GAP]] = comb.extract [[DEFAULT]] from 12 : (i25) -> i13
+  %n = llhd.net wire : <i25>
+  %0 = llhd.net.extract %n from %c0_i5 : <i25> -> <i12>
+  llhd.assign_net %0, %a : i12
+  %1 = llhd.prb_net %n : i25
+  hw.output %1 : i25
+}
+
+// CHECK-LABEL: @NetFillStructGaps
+hw.module @NetFillStructGaps(in %u : i42) {
+  // CHECK: [[NET:%.+]] = llhd.net wire
+  // CHECK: [[TMP:%.+]] = hw.struct_create (%u, [[DEFAULT_B:%.+]], [[DEFAULT_C:%.+]])
+  // CHECK: llhd.assign_net [[NET]], [[TMP]]
+  // CHECK: [[ZERO:%.+]] = hw.constant 0 : i126
+  // CHECK: [[INIT:%.+]] = hw.bitcast [[ZERO]] : (i126) -> !hw.struct<a: i42, b: i41, c: i43>
+  // CHECK: [[DEFAULT_B]] = hw.struct_extract [[INIT]]["b"]
+  // CHECK: [[DEFAULT_C]] = hw.struct_extract [[INIT]]["c"]
+  %x = llhd.net wire : <!hw.struct<a: i42, b: i41, c: i43>>
+  %0 = llhd.net.struct_extract %x["a"] : <!hw.struct<a: i42, b: i41, c: i43>>
+  llhd.assign_net %0, %u : i42
+}
+
+// Don't fill gaps if there are unknown net uses.
+// CHECK-LABEL: @NetSkipGapsOnUnknownUse
+hw.module @NetSkipGapsOnUnknownUse(in %u : i42) {
+  %c0_i7 = hw.constant 0 : i7
+  %c42_i7 = hw.constant 42 : i7
+  %n = llhd.net wire : <i126>
+  // CHECK-NOT: hw.constant 0 : i126
+  // CHECK-NOT: comb.concat
+  %0 = llhd.net.extract %n from %c0_i7 : <i126> -> <i42>
+  %1 = llhd.net.extract %n from %c42_i7 : <i126> -> <i42>
+  llhd.assign_net %0, %u : i42
+  func.call @useNetI42(%1) : (!llhd.net<i42>) -> ()
+}
+
+// Net kinds that don't resolve undriven bits to zero are left alone.
+// CHECK-LABEL: @NetSkipGapsOnUnsupportedKind
+hw.module @NetSkipGapsOnUnsupportedKind(in %a : i12) {
+  %c0_i5 = hw.constant 0 : i5
+  // CHECK-NOT: hw.constant 0 : i25
+  // CHECK-NOT: comb.concat
+  %n = llhd.net tri1 : <i25>
+  %0 = llhd.net.extract %n from %c0_i5 : <i25> -> <i12>
+  llhd.assign_net %0, %a : i12
+}
+
+func.func private @useNetI42(%arg0: !llhd.net<i42>)

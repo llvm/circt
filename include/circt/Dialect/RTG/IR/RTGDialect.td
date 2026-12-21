@@ -16,6 +16,8 @@
 include "mlir/IR/DialectBase.td"
 
 def RTGDialect : Dialect {
+  let useDefaultOperationRegistration = 1;
+  let hasInitializer = 1;
   // TODO: Migrate custom assembly formats to prop-dict.
   let useStrictPropertiesInAssemblyFormat = 0;
   let name = "rtg";

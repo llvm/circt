@@ -370,6 +370,17 @@ def PropAssignOp : FIRRTLOp<"propassign", [FConnectLike, SameTypeOperands,
   }];
 }
 
+def RegistryInsertOp : FIRRTLOp<"registry.insert", [MemoryEffects<[MemWrite]>,
+    ParentOneOf<["FModuleOp", "ClassOp"]>,
+    TypesMatchWith<"element type must match the registry element type",
+      "registry", "element",
+      "::llvm::cast<RegistryType>($_self).getElementType()">]> {
+  let summary = "Add an element to a registry";
+  let arguments = (ins RegistryType:$registry, PropertyType:$element);
+  let assemblyFormat = "$registry `,` $element attr-dict `:` qualified(type($registry))";
+  let hasVerifier = 1;
+}
+
 def PropertyAssertOp : FIRRTLOp<"property_assert",
     [ParentOneOf<["FModuleOp", "ClassOp"]>]> {
   let summary = "Assert that a boolean property holds";

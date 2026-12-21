@@ -76,11 +76,13 @@ struct FlatBundleFieldEntry {
       : type(type), index(index), fieldID(fieldID), suffix(suffix),
         isOutput(isOutput) {}
 
-  void dump() const {
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+  LLVM_DUMP_METHOD void dump() const {
     llvm::errs() << "FBFE{" << type << " index<" << index << "> fieldID<"
                  << fieldID << "> suffix<" << suffix << "> isOutput<"
                  << isOutput << ">}\n";
   }
+#endif
 };
 } // end anonymous namespace
 

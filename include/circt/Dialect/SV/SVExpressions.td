@@ -201,7 +201,7 @@ def ConstantStrOp : SVOp<"constantStr", [Pure]> {
     }];
 
   let arguments = (ins StrAttr:$str);
-  let results = (outs HWStringType:$result);
+  let results = (outs SVStringType:$result);
   let assemblyFormat = " $str attr-dict";
 }
 
@@ -215,7 +215,7 @@ def SFormatFOp : SVOp<"sformatf", [Pure]> {
   }];
 
   let arguments = (ins StrAttr: $format_string, Variadic<AnyType>:$substitutions);
-  let results = (outs HWStringType:$result);
+  let results = (outs SVStringType:$result);
   let assemblyFormat =
     "$format_string attr-dict (`(` $substitutions^ `)` `:` qualified(type($substitutions)))?";
 }
@@ -231,8 +231,8 @@ def ConcatStrOp : SVOp<"concat_str", [Pure]> {
     See section 11.4.12 of 1800-2023 for more details.
   }];
 
-  let arguments = (ins Variadic<HWStringType>:$inputs);
-  let results = (outs HWStringType:$result);
+  let arguments = (ins Variadic<SVStringType>:$inputs);
+  let results = (outs SVStringType:$result);
   let assemblyFormat = "`(` $inputs `)` attr-dict `:` type($result)";
   let hasVerifier = 1;
   let hasFolder = 1;

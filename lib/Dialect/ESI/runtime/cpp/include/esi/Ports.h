@@ -64,19 +64,22 @@ public:
   ///
   /// Returns `false` only when the bounded queue is full.
   bool enqueue(BufferedT &value) {
-    std::scoped_lock<std::mutex> lock(mutex);
+    std::unique_lock<std::mutex> lock(mutex);
     assert(!(!promiseQueue.empty() && !dataQueue.empty()) &&
            "Both queues are in use.");
 
-    if (!promiseQueue.empty()) {
-      std::promise<BufferedT> promise = std::move(promiseQueue.front());
-      promiseQueue.pop();
-      promise.set_value(std::move(value));
-    } else {
+    if (promiseQueue.empty()) {
       if (dataQueue.size() >= maxQueued && maxQueued != 0)
         return false;
       dataQueue.push(std::move(value));
+      return true;
     }
+    std::promise<BufferedT> promise = std::move(promiseQueue.front());
+    promiseQueue.pop();
+    // Fulfil outside the lock, so that a reader woken by set_value() doesn't
+    // then block on this mutex in its next readAsync().
+    lock.unlock();
+    promise.set_value(std::move(value));
     return true;
   }
 

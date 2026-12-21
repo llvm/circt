@@ -531,6 +531,24 @@ class TestWriteCmake:
       assert "verilated_threads.cpp" in content
       assert "driver.cpp" in content
 
+  def test_enables_coroutines_where_supported(self, tmp_path):
+    """Models which use timing (Verilator 5.054 turns it on for, e.g., an
+    unused std::mailbox) include C++20 coroutines, which GCC and MSVC compile
+    at C++17 only with -fcoroutines and /await:strict respectively."""
+    obj_dir = tmp_path / "obj_dir"
+    obj_dir.mkdir()
+    root = tmp_path / "verilator"
+    (root / "include").mkdir(parents=True)
+    (root / "include" / "verilated.h").touch()
+    with mock.patch.dict(os.environ, {"VERILATOR_ROOT": str(root)}):
+      v = _make_verilator(tmp_path, dpi_so=[])
+      build_dir = v._write_cmake(obj_dir, [obj_dir / "VTestTop.cpp"])
+      content = (build_dir / "CMakeLists.txt").read_text()
+      assert "set(VL_COROUTINES_FLAG -fcoroutines)" in content
+      assert "set(VL_COROUTINES_FLAG /await:strict)" in content
+      assert "check_cxx_compiler_flag(${VL_COROUTINES_FLAG}" in content
+      assert "add_compile_options(${VL_COROUTINES_FLAG})" in content
+
   def test_trace_sources_in_debug(self, tmp_path):
     obj_dir = tmp_path / "obj_dir"
     obj_dir.mkdir()

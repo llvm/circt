@@ -1,5 +1,18 @@
 # PyCDE changelog
 
+## 0.13.1
+
+### Improved
+
+- Updated the bundled CIRCT compiler with performance improvements to generated
+  FIFO hardware, reducing control-path depth and improving memory mapping.
+
+### Fixed
+
+- Improved ESI pipeline synthesis compatibility: the default zero data delay
+  no longer produces invalid array bounds in tools that check inactive generate
+  branches, and simulation-only assertions are excluded from synthesis.
+
 ## 0.13.0
 
 ### Breaking changes

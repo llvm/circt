@@ -1508,7 +1508,6 @@ public:
 
     RewritePatternSet legalizePatterns(&getContext());
     legalizePatterns.add<DummyPattern>(&getContext());
-    DenseSet<Operation *> legalizedOps;
     if (applyPartialConversion(getOperation(), target,
                                std::move(legalizePatterns))
             .failed())

@@ -633,29 +633,6 @@ hw.module @Triggered(in %clock: i1, in %a: i42) {
   }
 }
 
-// CHECK-LABEL: arc.model @TriggeredCurrentTime
-hw.module @TriggeredCurrentTime(in %clock: i1) {
-  // CHECK: [[CTX:%.+]] = arc.as_context %arg0 : !arc.storage
-  // CHECK: [[IN_CLOCK:%.+]] = arc.root_input "clock"
-  // CHECK: [[CLOCK:%.+]] = arc.state_read [[IN_CLOCK]]
-  // CHECK: [[OLD_CLOCK:%.+]] = arc.state_read
-  // CHECK: arc.state_write
-  // CHECK: [[EDGE:%.+]] = comb.xor [[OLD_CLOCK]], [[CLOCK]]
-  // CHECK: [[POSEDGE:%.+]] = comb.and [[EDGE]], [[CLOCK]]
-  // CHECK: scf.if [[POSEDGE]] {
-  // CHECK:   [[TIME_INT:%.+]] = arc.current_time [[CTX]]
-  // CHECK:   [[TIME:%.+]] = llhd.int_to_time [[TIME_INT]]
-  // CHECK:   [[TIME_AS_INT:%.+]] = llhd.time_to_int [[TIME]]
-  // CHECK:   func.call @ConsumeI64([[TIME_AS_INT]])
-  // CHECK: }
-  // CHECK-NOT: llhd.current_time
-  hw.triggered posedge %clock {
-    %0 = llhd.current_time
-    %1 = llhd.time_to_int %0
-    func.call @ConsumeI64(%1) : (i64) -> ()
-  }
-}
-
 // Regression check on worklist producing false positive comb loop errors.
 // CHECK-LABEL: @CombLoopRegression
 hw.module @CombLoopRegression(in %clk: !seq.clock) {
@@ -688,80 +665,6 @@ arc.define @MemoryPortRegressionArc2(%arg0: i1) -> i1 {
 }
 arc.define @MemoryPortRegressionArc3(%arg0: i3) -> i3 {
   arc.output %arg0 : i3
-}
-
-// CHECK-LABEL: arc.model @LLHDTimeOps
-// CHECK-SAME: io !hw.modty<input clock : !seq.clock, output t : i64>
-hw.module @LLHDTimeOps(in %clock: !seq.clock, out t: i64) {
-  // An llhd.current_time defined outside llhd.final, used inside it.
-  // This tests the case where the time value is an "external operand".
-  // Note: seq.initial has IsolatedFromAbove, so external llhd.current_time
-  // values cannot be directly used inside. We only test this for llhd.final.
-  %external_time = llhd.current_time
-
-  // CHECK: [[CTX:%.+]] = arc.as_context %arg0 : !arc.storage
-  // Phase::Initial - llhd.current_time used inside seq.initial.
-  // During initialization, time is always 0.
-  // CHECK: arc.initial {
-  // CHECK:   %c0_i64 = hw.constant 0 : i64
-  // CHECK:   [[ZERO_TIME:%.+]] = llhd.int_to_time %c0_i64
-  // CHECK:   [[ZERO_TIME_INT:%.+]] = llhd.time_to_int [[ZERO_TIME]]
-  // CHECK:   func.call @ConsumeI64([[ZERO_TIME_INT]])
-  // CHECK: }
-  seq.initial() {
-    %4 = llhd.current_time
-    %5 = llhd.time_to_int %4
-    func.call @ConsumeI64(%5) : (i64) -> ()
-  } : () -> ()
-
-  // Phase::Final - llhd.current_time used inside llhd.final.
-  // In final phase, we use arc.current_time to get the current time.
-  // This tests both:
-  // 1. llhd.current_time defined inside llhd.final
-  // 2. llhd.current_time defined outside and used inside (llhd.final does NOT
-  //    have IsolatedFromAbove, so external values can be used directly)
-  // All llhd.current_time ops are pre-lowered before cloning other ops.
-  // CHECK: arc.final {
-  // CHECK:   [[OUT_INT1:%.+]] = arc.current_time [[CTX]]
-  // CHECK:   [[OUT_TIME:%.+]] = llhd.int_to_time [[OUT_INT1]]
-  // CHECK:   [[IN_INT1:%.+]] = arc.current_time [[CTX]]
-  // CHECK:   [[IN_TIME:%.+]] = llhd.int_to_time [[IN_INT1]]
-  // CHECK:   [[OUT_INT2:%.+]] = llhd.time_to_int [[OUT_TIME]]
-  // CHECK:   func.call @ConsumeI64([[OUT_INT2]]) {out}
-  // CHECK:   [[IN_INT2:%.+]] = llhd.time_to_int [[IN_TIME]]
-  // CHECK:   func.call @ConsumeI64([[IN_INT2]]) {in}
-  // CHECK: }
-  llhd.final {
-    // Use llhd.current_time defined outside llhd.final
-    %7 = llhd.time_to_int %external_time
-    func.call @ConsumeI64(%7) {out} : (i64) -> ()
-    // Use llhd.current_time defined inside llhd.final
-    %8 = llhd.current_time
-    %9 = llhd.time_to_int %8
-    func.call @ConsumeI64(%9) {in} : (i64) -> ()
-    llhd.halt
-  }
-
-  // Phase::New - llhd.current_time used directly in module body.
-  // CHECK: [[TIME_INT_NEW:%.+]] = arc.current_time [[CTX]]
-  // CHECK: [[TIME_NEW:%.+]] = llhd.int_to_time [[TIME_INT_NEW]]
-  %0 = llhd.current_time
-  %1 = llhd.time_to_int %0
-
-  // Phase::Old - llhd.current_time used as data input to a state.
-  // CHECK: [[TIME_INT_OLD:%.+]] = arc.current_time [[CTX]]
-  // CHECK: [[TIME_OLD:%.+]] = llhd.int_to_time [[TIME_INT_OLD]]
-  // CHECK: [[TIME_OLD_INT:%.+]] = llhd.time_to_int [[TIME_OLD]]
-  // CHECK: arc.call @IdI64Arc([[TIME_OLD_INT]])
-  %2 = llhd.current_time
-  %3 = llhd.time_to_int %2
-  %q0 = arc.state @IdI64Arc(%3) clock %clock latency 1 : (i64) -> i64
-
-  // Write the output from Phase::New.
-  // CHECK: [[TIME_OUT:%.+]] = llhd.time_to_int [[TIME_NEW]]
-  // CHECK: arc.state_write %out_t = [[TIME_OUT]]
-
-  hw.output %1 : i64
 }
 
 // CHECK-LABEL: arc.model @TestSimToArcTerminateSuccess
@@ -816,6 +719,20 @@ hw.module @TestSimToArcTerminateFailure(in %clock: !seq.clock, in %cond: i1) {
   // CHECK: }
   
   sim.clocked_terminate %clock, %cond, failure, verbose
+}
+
+// Clocks and conditions that are not module inputs are lowered on demand.
+// CHECK-LABEL: arc.model @TestSimToArcTerminateDerivedClock
+hw.module @TestSimToArcTerminateDerivedClock(in %a: i1, in %b: i1, in %c: i1) {
+  // CHECK: comb.and
+  // CHECK: [[COND:%.+]] = comb.xor
+  // CHECK: scf.if
+  // CHECK:   scf.if [[COND]] {
+  // CHECK:     arc.terminate {{%.+}}, true
+  %0 = comb.and %a, %b : i1
+  %clock = seq.to_clock %0
+  %cond = comb.xor %a, %c : i1
+  sim.clocked_terminate %clock, %cond, success, quiet
 }
 
 // CHECK-LABEL: arc.model @CoroutineSensitiveInstance
@@ -893,4 +810,127 @@ arc.coroutine.define @DummyCoroutine(%arg: i42) -> (i42, i1, i64) {
   %false = hw.constant 0 : i1
   %never = hw.constant -1 : i64
   arc.coroutine.halt %arg, %false, %never : i42, i1, i64
+}
+
+// CHECK-LABEL: arc.model @BasicSignals
+hw.module @BasicSignals(in %a : i8, in %en : i1, out o : i8, out p : i8) {
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig name "s" %c0 : <i8>
+  llhd.assign %s, %a : i8
+  %x = llhd.prb %s : i8
+  %t = llhd.sig : <i8>
+  llhd.assign %t, %x if %en : i8
+  %y = llhd.prb %t : i8
+  hw.output %x, %y : i8, i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[T:%.+]] = arc.alloc_state %arg0
+  // CHECK:      arc.initial {
+  // CHECK-NEXT:   [[C0:%.+]] = hw.constant 0 : i8
+  // CHECK-NEXT:   arc.state_write [[S]] = [[C0]]
+  // CHECK:      [[A:%.+]] = arc.state_read %in_a
+  // CHECK-NEXT: arc.state_write [[S]] = [[A]]
+  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
+  // CHECK:      [[EN:%.+]] = arc.state_read %in_en
+  // CHECK-NEXT: scf.if [[EN]] {
+  // CHECK-NEXT:   arc.state_write [[T]] = [[X]]
+  // CHECK-NEXT: }
+  // CHECK:      [[X2:%.+]] = arc.state_read [[S]]
+  // CHECK:      [[Y:%.+]] = arc.state_read [[T]]
+  // CHECK:      arc.state_write %out_o = [[X2]]
+  // CHECK:      arc.state_write %out_p = [[Y]]
+}
+
+// A probe ordered before an assign in the source still reads the value after
+// the assign has been lowered.
+// CHECK-LABEL: arc.model @ProbeBeforeAssign
+hw.module @ProbeBeforeAssign(in %a : i8, out o : i8) {
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %x = llhd.prb %s : i8
+  llhd.assign %s, %a : i8
+  hw.output %x : i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[A:%.+]] = arc.state_read %in_a
+  // CHECK-NEXT: arc.state_write [[S]] = [[A]]
+  // CHECK-NEXT: [[X:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: arc.state_write %out_o = [[X]]
+}
+
+// Every probe depends on all assigns, including conditional ones, but probes
+// don't depend on each other.
+// CHECK-LABEL: arc.model @TwoAssignsTwoProbes
+hw.module @TwoAssignsTwoProbes(in %a : i8, in %b : i8, in %en : i1, out o : i8, out p : i8) {
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %x = llhd.prb %s : i8
+  llhd.assign %s, %a : i8
+  llhd.assign %s, %b if %en : i8
+  %y = llhd.prb %s : i8
+  hw.output %x, %y : i8, i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[A:%.+]] = arc.state_read %in_a
+  // CHECK-NEXT: arc.state_write [[S]] = [[A]]
+  // CHECK-DAG:  [[B:%.+]] = arc.state_read %in_b
+  // CHECK-DAG:  [[EN:%.+]] = arc.state_read %in_en
+  // CHECK:      scf.if [[EN]] {
+  // CHECK-NEXT:   arc.state_write [[S]] = [[B]]
+  // CHECK-NEXT: }
+  // CHECK-NEXT: [[X:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: [[Y:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: arc.state_write %out_o = [[X]]
+  // CHECK-NEXT: arc.state_write %out_p = [[Y]]
+}
+
+// A signal that is only probed has no assigns to wait for.
+// CHECK-LABEL: arc.model @ProbeOnlyNoAssign
+hw.module @ProbeOnlyNoAssign(out o : i8) {
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %x = llhd.prb %s : i8
+  hw.output %x : i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: arc.state_write %out_o = [[X]]
+}
+
+// The value computation feeding an assign is lowered before the assign, which
+// in turn is lowered before logic consuming the probe.
+// CHECK-LABEL: arc.model @AssignComputedValue
+hw.module @AssignComputedValue(in %a : i8, in %b : i8, out o : i8) {
+  %c0 = hw.constant 0 : i8
+  %s = llhd.sig %c0 : <i8>
+  %sum = comb.add %a, %b : i8
+  llhd.assign %s, %sum : i8
+  %x = llhd.prb %s : i8
+  %r = comb.xor %x, %a : i8
+  hw.output %r : i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      [[A:%.+]] = arc.state_read %in_a
+  // CHECK:      [[B:%.+]] = arc.state_read %in_b
+  // CHECK:      [[SUM:%.+]] = comb.add [[A]], [[B]]
+  // CHECK-NEXT: arc.state_write [[S]] = [[SUM]]
+  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
+  // CHECK:      [[R:%.+]] = comb.xor [[X]],
+  // CHECK-NEXT: arc.state_write %out_o = [[R]]
+}
+
+// A signal's initial value that needs computing is lowered inside the initial
+// block before being written to the signal's storage.
+// CHECK-LABEL: arc.model @SignalComputedInit
+hw.module @SignalComputedInit(out o : i8) {
+  %c1 = hw.constant 1 : i8
+  %c2 = hw.constant 2 : i8
+  %init = comb.add %c1, %c2 : i8
+  %s = llhd.sig %init : <i8>
+  %x = llhd.prb %s : i8
+  hw.output %x : i8
+  // CHECK:      [[S:%.+]] = arc.alloc_state %arg0 {name = "s"}
+  // CHECK:      arc.initial {
+  // CHECK-NEXT:   [[C1:%.+]] = hw.constant 1 : i8
+  // CHECK-NEXT:   [[C2:%.+]] = hw.constant 2 : i8
+  // CHECK-NEXT:   [[INIT:%.+]] = comb.add [[C1]], [[C2]]
+  // CHECK-NEXT:   arc.state_write [[S]] = [[INIT]]
+  // CHECK-NEXT: }
+  // CHECK:      [[X:%.+]] = arc.state_read [[S]]
+  // CHECK-NEXT: arc.state_write %out_o = [[X]]
 }

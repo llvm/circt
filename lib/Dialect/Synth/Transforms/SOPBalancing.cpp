@@ -182,16 +182,23 @@ void computeSOPDelays(const SOPForm &sop, ArrayRef<DelayType> inputArrivalTimes,
 struct SOPBalancingPattern : public CutRewritePattern {
   SOPBalancingPattern(MLIRContext *context) : CutRewritePattern(context) {}
 
-  std::optional<MatchResult> match(CutEnumerator &enumerator,
-                                   const Cut &cut) const override {
+  std::optional<MatchResult> match(CutEnumerator &enumerator, const Cut &cut,
+                                   const MatchBinding &binding) const override {
     const auto &network = enumerator.getLogicNetwork();
     if (cut.isTrivialCut() || cut.getOutputSize(network) != 1)
       return std::nullopt;
 
     const auto &tt = *cut.getTruthTable();
     const SOPForm &sop = sopCache.getOrCompute(tt.table, tt.numInputs);
-    if (sop.cubes.empty())
-      return std::nullopt;
+    // A constant function is replaced by a constant, which needs no gates and
+    // does not depend on any input.
+    if (getConstantValue(sop).has_value()) {
+      MatchResult result;
+      result.area = 0;
+      result.setOwnedDelays(
+          SmallVector<DelayType, expectedISOPInputs>(sop.numVars, 0));
+      return result;
+    }
 
     SmallVector<DelayType, expectedISOPInputs> arrivalTimes;
     if (failed(cut.getInputArrivalTimes(enumerator, arrivalTimes)))
@@ -215,7 +222,8 @@ struct SOPBalancingPattern : public CutRewritePattern {
   }
 
   FailureOr<Operation *> rewrite(OpBuilder &builder, CutEnumerator &enumerator,
-                                 const Cut &cut) const override {
+                                 const Cut &cut,
+                                 const MatchedPattern &matched) const override {
     const auto &network = enumerator.getLogicNetwork();
     const auto &tt = *cut.getTruthTable();
     const SOPForm &sop = sopCache.getOrCompute(tt.table, tt.numInputs);
@@ -223,6 +231,12 @@ struct SOPBalancingPattern : public CutRewritePattern {
       llvm::dbgs() << "Rewriting SOP:\n";
       sop.dump(llvm::dbgs());
     });
+
+    if (auto value = getConstantValue(sop)) {
+      auto *rootOp = network.getGate(cut.getRootIndex()).getOperation();
+      return hw::ConstantOp::create(builder, rootOp->getLoc(), APInt(1, *value))
+          .getOperation();
+    }
 
     SmallVector<DelayType, expectedISOPInputs> arrivalTimes;
     if (failed(cut.getInputArrivalTimes(enumerator, arrivalTimes)))
@@ -254,6 +268,17 @@ struct SOPBalancingPattern : public CutRewritePattern {
   StringRef getPatternName() const override { return "sop-balancing"; }
 
 private:
+  /// Return the value of the SOP if it is a constant function. Constant false
+  /// has no cubes, and constant true has a cube without literals.
+  static std::optional<bool> getConstantValue(const SOPForm &sop) {
+    if (sop.cubes.empty())
+      return false;
+    if (llvm::any_of(sop.cubes,
+                     [](const auto &cube) { return cube.size() == 0; }))
+      return true;
+    return std::nullopt;
+  }
+
   // Cache for SOP extraction results. Hence the pattern is stateful and must
   // not be used in parallelly.
   mutable SOPCache sopCache;

@@ -169,6 +169,23 @@ hw.module private @struct_create(in %foo: i3, in %bar: i5, out out: !hw.struct<f
   hw.output %s : !hw.struct<foo: i3, bar: i5>
 }
 
+// CHECK-LABEL: @struct_create_single_field(
+hw.module private @struct_create_single_field(in %foo: i3, out out: !hw.struct<foo: i3>) {
+  // CHECK-NEXT: %[[BITCAST:.+]] = hw.bitcast %foo : (i3) -> !hw.struct<foo: i3>
+  // CHECK-NEXT: hw.output %[[BITCAST]]
+  %s = hw.struct_create (%foo) : !hw.struct<foo: i3>
+  hw.output %s : !hw.struct<foo: i3>
+}
+
+// CHECK-LABEL: @struct_create_empty(
+hw.module private @struct_create_empty(out out: !hw.struct<>) {
+  // CHECK-NEXT: %[[C0:.+]] = hw.constant 0 : i0
+  // CHECK-NEXT: %[[BITCAST:.+]] = hw.bitcast %[[C0]] : (i0) -> !hw.struct<>
+  // CHECK-NEXT: hw.output %[[BITCAST]]
+  %s = hw.struct_create () : !hw.struct<>
+  hw.output %s : !hw.struct<>
+}
+
 // CHECK-LABEL: @struct_create_extract_roundtrip(
 hw.module private @struct_create_extract_roundtrip(in %foo: i3, in %bar: i5, out foo_out: i3, out bar_out: i5) {
   // CHECK-NEXT: %[[CONCAT:.+]] = comb.concat %foo, %bar : i3, i5
@@ -345,4 +362,25 @@ hw.module private @struct_explode(in %s: !hw.struct<a: i1, b: i2, c: i3>, out a:
   // CHECK-NEXT: hw.output %[[A]], %[[B]], %[[C]]
   %a, %b, %c = hw.struct_explode %s : !hw.struct<a: i1, b: i2, c: i3>
   hw.output %a, %b, %c : i1, i2, i3
+}
+
+// CHECK-LABEL: @registers(
+hw.module private @registers(in %clk: !seq.clock, in %rst: i1, in %s: !hw.struct<a: i1, b: i2>, in %a: !hw.array<4xi8>, out o0: i2, out o1: i8, out o2: i8) {
+  // CHECK-DAG: %[[S:.+]] = hw.bitcast %s : (!hw.struct<a: i1, b: i2>) -> i3
+  // CHECK-DAG: %[[A:.+]] = hw.bitcast %a : (!hw.array<4xi8>) -> i32
+  // CHECK-DAG: %[[RV:.+]] = hw.constant 0 : i3
+  // CHECK: %r0 = seq.firreg %[[S]] clock %clk reset async %rst, %[[RV]] : i3
+  // CHECK: %r1 = seq.firreg %[[A]] clock %clk {sv.attr = "keep"} : i32
+  // CHECK: %r2 = seq.compreg %[[A]], %clk : i32
+  // CHECK-NOT: !hw.struct
+  // CHECK-NOT: !hw.array
+  %c0 = hw.aggregate_constant [0 : i1, 0 : i2] : !hw.struct<a: i1, b: i2>
+  %r0 = seq.firreg %s clock %clk reset async %rst, %c0 : !hw.struct<a: i1, b: i2>
+  %r1 = seq.firreg %a clock %clk {sv.attr = "keep"} : !hw.array<4xi8>
+  %r2 = seq.compreg %a, %clk : !hw.array<4xi8>
+  %b = hw.struct_extract %r0["b"] : !hw.struct<a: i1, b: i2>
+  %c0_i2 = hw.constant 0 : i2
+  %e1 = hw.array_get %r1[%c0_i2] : !hw.array<4xi8>, i2
+  %e2 = hw.array_get %r2[%c0_i2] : !hw.array<4xi8>, i2
+  hw.output %b, %e1, %e2 : i2, i8, i8
 }

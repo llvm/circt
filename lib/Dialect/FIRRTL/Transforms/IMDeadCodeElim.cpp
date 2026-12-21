@@ -360,29 +360,17 @@ void IMDeadCodeElimPass::forwardConstantOutputPort(FModuleOp module) {
 void IMDeadCodeElimPass::runOnOperation() {
   CIRCT_DEBUG_SCOPED_PASS_LOGGER(this);
 
-  auto circuits = getOperation().getOps<CircuitOp>();
-  if (circuits.empty())
-    return;
+  auto circuit = getOperation();
 
-  auto circuit = *circuits.begin();
-
-  if (!llvm::hasSingleElement(circuits)) {
-    mlir::emitError(circuit.getLoc(),
-                    "cannot process multiple circuit operations")
-            .attachNote((*std::next(circuits.begin())).getLoc())
-        << "second circuit here";
-    return signalPassFailure();
-  }
-
-  instanceGraph = &getChildAnalysis<InstanceGraph>(circuit);
-  symbolTable = &getChildAnalysis<SymbolTable>(circuit);
-  auto &istc = getChildAnalysis<hw::InnerSymbolTableCollection>(circuit);
+  instanceGraph = &getAnalysis<InstanceGraph>();
+  symbolTable = &getAnalysis<SymbolTable>();
+  auto &istc = getAnalysis<hw::InnerSymbolTableCollection>();
 
   circt::hw::InnerRefNamespace theInnerRefNamespace{*symbolTable, istc};
   innerRefNamespace = &theInnerRefNamespace;
 
   // Walk attributes and find unknown uses of inner symbols or hierpaths.
-  getOperation().walk([&](Operation *op) {
+  circuit.walk([&](Operation *op) {
     if (isa<FModuleOp>(op)) // Port or module annotations are ok to ignore.
       return;
 

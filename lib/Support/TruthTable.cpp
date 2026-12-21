@@ -686,8 +686,8 @@ APInt SOPForm::computeTruthTable() const {
   return tt;
 }
 
-#ifndef NDEBUG
-void SOPForm::dump(llvm::raw_ostream &os) const {
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+LLVM_DUMP_METHOD void SOPForm::dump(llvm::raw_ostream &os) const {
   os << "SOPForm: " << numVars << " vars, " << cubes.size() << " cubes\n";
   for (const auto &cube : cubes) {
     os << "  (";

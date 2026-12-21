@@ -97,6 +97,8 @@ struct Emitter {
   void emitStatement(MatchingConnectOp op);
   void emitStatement(PropertyAssertOp op);
   void emitStatement(PropAssignOp op);
+  void emitStatement(RegistryInsertOp op);
+  void emitStatement(RegistryCreateOp op);
   void emitStatement(InstanceOp op);
   void emitStatement(InstanceChoiceOp op);
   void emitStatement(AttachOp op);
@@ -901,12 +903,13 @@ void Emitter::emitStatementsInBlock(Block &block) {
         .Case<WhenOp, WireOp, RegOp, RegResetOp, NodeOp, StopOp, SkipOp,
               PrintFOp, FPrintFOp, FFlushOp, AssertOp, AssumeOp, CoverOp,
               ConnectOp, MatchingConnectOp, PropertyAssertOp, PropAssignOp,
-              InstanceOp, InstanceChoiceOp, AttachOp, MemOp, InvalidValueOp,
-              SeqMemOp, CombMemOp, MemoryPortOp, MemoryDebugPortOp,
-              MemoryPortAccessOp, DomainDefineOp, RefDefineOp, RefForceOp,
-              RefForceInitialOp, RefReleaseOp, RefReleaseInitialOp,
-              LayerBlockOp, GenericIntrinsicOp, DomainCreateAnonOp,
-              DomainCreateOp>([&](auto op) { emitStatement(op); })
+              RegistryInsertOp, RegistryCreateOp, InstanceOp, InstanceChoiceOp,
+              AttachOp, MemOp, InvalidValueOp, SeqMemOp, CombMemOp,
+              MemoryPortOp, MemoryDebugPortOp, MemoryPortAccessOp,
+              DomainDefineOp, RefDefineOp, RefForceOp, RefForceInitialOp,
+              RefReleaseOp, RefReleaseInitialOp, LayerBlockOp,
+              GenericIntrinsicOp, DomainCreateAnonOp, DomainCreateOp>(
+            [&](auto op) { emitStatement(op); })
         .Default([&](auto op) {
           startStatement();
           ps << "// operation " << PPExtString(op->getName().getStringRef());
@@ -1295,6 +1298,28 @@ void Emitter::emitStatement(PropertyAssertOp op) {
     } else {
       emitExpression(op.getMessage());
     }
+  });
+  emitLocationAndNewLine(op);
+}
+
+void Emitter::emitStatement(RegistryCreateOp op) {
+  if (failed(requireVersion(missingSpecFIRVersion, op, "Registries")))
+    return;
+  auto name = circuitNamespace.newName("_registry");
+  addValueName(op.getResult(), name);
+  startStatement();
+  ps << "registry " << PPExtString(name) << " : ";
+  emitType(op.getType());
+  emitLocationAndNewLine(op);
+}
+
+void Emitter::emitStatement(RegistryInsertOp op) {
+  if (failed(requireVersion(missingSpecFIRVersion, op, "Registries")))
+    return;
+  startStatement();
+  ps.scopedBox(PP::ibox2, [&]() {
+    ps << "registry_insert" << PP::space;
+    interleaveComma(op.getOperands());
   });
   emitLocationAndNewLine(op);
 }

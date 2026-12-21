@@ -2095,3 +2095,63 @@ hw.module @SelfRefWire() {
   // CHECK: hw.wire
   %w = hw.wire %w : i1
 }
+
+// CHECK-LABEL: hw.module @array_get_over_array_inject_const
+// CHECK-NOT: hw.array_inject
+// CHECK: %[[C2:.+]] = hw.constant -2 : i2
+// CHECK-NEXT: %[[RES:.+]] = hw.array_get %arr[%[[C2]]] : !hw.array<4xi8>, i2
+// CHECK-NEXT: hw.output %[[RES]] : i8
+hw.module @array_get_over_array_inject_const(in %arr: !hw.array<4xi8>, in %val: i8, out o: i8) {
+  %c0_i2 = hw.constant 0 : i2
+  %c1_i2 = hw.constant 1 : i2
+  %c2_i2 = hw.constant 2 : i2
+  %c3_i2 = hw.constant 3 : i2
+  %inj0 = hw.array_inject %arr[%c0_i2], %val : !hw.array<4xi8>, i2
+  %inj1 = hw.array_inject %inj0[%c1_i2], %val : !hw.array<4xi8>, i2
+  %inj3 = hw.array_inject %inj1[%c3_i2], %val : !hw.array<4xi8>, i2
+  %get = hw.array_get %inj3[%c2_i2] : !hw.array<4xi8>, i2
+  hw.output %get : i8
+}
+
+// Walking past a disjoint inject to a matching constant-index inject folds
+// directly to the injected value.
+// CHECK-LABEL: hw.module @array_get_over_array_inject_match
+// CHECK-NOT: hw.array_inject
+// CHECK-NOT: hw.array_get
+// CHECK-NEXT: hw.output %v2 : i8
+hw.module @array_get_over_array_inject_match(in %arr: !hw.array<4xi8>, in %v0: i8, in %v2: i8, out o: i8) {
+  %c0_i2 = hw.constant 0 : i2
+  %c2_a = hw.constant 2 : i2
+  %c2_b = hw.constant 2 : i2
+  %inj2 = hw.array_inject %arr[%c2_a], %v2 : !hw.array<4xi8>, i2
+  %inj0 = hw.array_inject %inj2[%c0_i2], %v0 : !hw.array<4xi8>, i2
+  %get = hw.array_get %inj0[%c2_b] : !hw.array<4xi8>, i2
+  hw.output %get : i8
+}
+
+// Walking must stop at a dynamic-index array_inject.
+// CHECK-LABEL: hw.module @array_get_over_array_inject_dynamic
+// CHECK: %[[C2:.+]] = hw.constant -2 : i2
+// CHECK-NEXT: %[[INJ_DYN:.+]] = hw.array_inject %arr[%dyn], %v1 : !hw.array<4xi8>, i2
+// CHECK-NEXT: %[[RES:.+]] = hw.array_get %[[INJ_DYN]][%[[C2]]] : !hw.array<4xi8>, i2
+// CHECK-NEXT: hw.output %[[RES]] : i8
+hw.module @array_get_over_array_inject_dynamic(in %arr: !hw.array<4xi8>, in %dyn: i2, in %v0: i8, in %v1: i8, out o: i8) {
+  %c0_i2 = hw.constant 0 : i2
+  %c2_i2 = hw.constant 2 : i2
+  %inj_dyn = hw.array_inject %arr[%dyn], %v1 : !hw.array<4xi8>, i2
+  %inj0 = hw.array_inject %inj_dyn[%c0_i2], %v0 : !hw.array<4xi8>, i2
+  %get = hw.array_get %inj0[%c2_i2] : !hw.array<4xi8>, i2
+  hw.output %get : i8
+}
+
+// A cyclic array_inject chain in a graph region must not hang canonicalization.
+// CHECK-LABEL: hw.module @array_get_over_array_inject_cyclic
+// CHECK: hw.array_inject
+// CHECK: hw.array_get
+hw.module @array_get_over_array_inject_cyclic(in %val: i8, out o: i8) {
+  %c0_i2 = hw.constant 0 : i2
+  %c2_i2 = hw.constant 2 : i2
+  %inj = hw.array_inject %inj[%c0_i2], %val : !hw.array<4xi8>, i2
+  %get = hw.array_get %inj[%c2_i2] : !hw.array<4xi8>, i2
+  hw.output %get : i8
+}

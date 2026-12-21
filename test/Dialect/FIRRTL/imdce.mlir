@@ -1,4 +1,4 @@
-// RUN: circt-opt -pass-pipeline='builtin.module(firrtl-imdeadcodeelim)' --split-input-file --verify-diagnostics --allow-unregistered-dialect %s | FileCheck %s
+// RUN: circt-opt -pass-pipeline='builtin.module(firrtl.circuit(firrtl-imdeadcodeelim))' --split-input-file --verify-diagnostics --allow-unregistered-dialect %s | FileCheck %s
 firrtl.circuit "top" {
   // In `dead_module`, %source is connected to %dest through several dead operations such as
   // node, wire, reg or rgereset. %dest is also dead at any instantiation, so check that
@@ -720,5 +720,30 @@ firrtl.circuit "DeadAggregateCreate" {
     firrtl.matchingconnect %child_a, %a : !firrtl.uint<1>
     firrtl.matchingconnect %child_b, %b : !firrtl.uint<1>
     firrtl.matchingconnect %c, %a : !firrtl.uint<1>
+  }
+}
+
+// -----
+
+// Process multiple circuits.
+
+// CHECK-LABEL: firrtl.circuit "MultipleCircuitsA"
+firrtl.circuit "MultipleCircuitsA" {
+  // CHECK-NOT: @Dead
+  firrtl.module private @Dead() {}
+  firrtl.module @MultipleCircuitsA() {
+    firrtl.instance dead @Dead()
+    // (dummy wire to avoid warning about empty module)
+    firrtl.wire {annotations = [{class = "circt.test"}]} : !firrtl.uint
+  }
+}
+// CHECK-LABEL: firrtl.circuit "MultipleCircuitsB"
+firrtl.circuit "MultipleCircuitsB" {
+  // CHECK-NOT: @Dead
+  firrtl.module private @Dead() {}
+  firrtl.module @MultipleCircuitsB() {
+    firrtl.instance dead @Dead()
+    // (dummy wire to avoid warning about empty module)
+    firrtl.wire {annotations = [{class = "circt.test"}]} : !firrtl.uint
   }
 }

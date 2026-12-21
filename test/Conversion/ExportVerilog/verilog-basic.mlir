@@ -140,7 +140,7 @@ hw.module @Expressions(in %in8: i8, in %in4: i4, in %clock: i1,
   // CHECK-DAG: assign out1g = in4 !=? 4'h0;
   %cmp6 = comb.icmp wne %in4, %c0_i4 : i4
 
-  // CHECK-DAG: assign out4s = $unsigned($signed($signed(in4) >>> in4));
+  // CHECK-DAG: assign out4s = $unsigned($signed(in4) >>> in4);
   // CHECK-DAG: assign sext17 = {w3[15], w3};
   %36 = comb.extract %w3_use from 15 : (i16) -> i1
   %35 = comb.concat %36, %w3_use : i1, i16
@@ -468,6 +468,10 @@ hw.module @ExternMods(in %a_in: i8) {
   // CHECK:   .CFG("STRING")
   // CHECK: ) xyz3
   hw.instance "xyz3" @AParameterizedExtModule<CFG: none = #hw.param.verbatim<"\"STRING\"">>(in: %a_in: i8) -> (out: i1)
+  // CHECK: AParameterizedExtModule #(
+  // CHECK:   .CFG()
+  // CHECK: ) xyz4
+  hw.instance "xyz4" @AParameterizedExtModule<CFG: none = #hw.param.verbatim<"">>(in: %a_in: i8) -> (out: i1)
 }
 
 hw.module.extern @MyParameterizedExtModule<DEFAULT: i32, DEPTH: f64, FORMAT: none,
@@ -688,7 +692,7 @@ hw.module @VerbatimModule(in %signed: i1 {hw.exportPort = #hw<innerSym@symA>}, o
   %shortint = sv.interface.instance sym @symE : !sv.interface<@Interface>
   // CHECK: wire      [3:0] parameter_0;
   // CHECK: var logic [3:0] localparam_0;
-  // CHECK: Interface shortint();
+  // CHECK: Interface shortint_0();
   hw.output %signed : i1
 }
 sv.verbatim "VERB: module symA `{{0}}`" {symbols = [#hw.innerNameRef<@VerbatimModule::@symA>]}

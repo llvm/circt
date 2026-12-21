@@ -10,6 +10,7 @@
 // provided context. Context providers are:
 // - arc.model operations
 // - arc.sim.instantiate operations
+// - func.func used as initial/final of an arc.model
 // - Operations implementing FunctionOpInterface with a context-typed argument
 //
 // Any InferredContextOp nested under a context provider is resolved directly
@@ -76,6 +77,9 @@ private:
   /// Walk the region and wire-in the inferred context.
   void updateRegion(Region *region, SymbolTableCollection &symbolTable);
 
+  /// Initial, eval, and final functions of models, which provide context
+  /// derived from their storage argument.
+  llvm::SmallDenseSet<FunctionOpInterface> modelFunctionSet;
   /// Functions providing context.
   llvm::SmallDenseSet<FunctionOpInterface> hasContextSet;
   /// Functions needing a new context argument.
@@ -110,6 +114,14 @@ void InferContextPass::updateRegion(Region *region,
     inferredContextVal =
         AsContextOp::create(rewriter, instantiateOp->getLoc(), instanceArg);
     LLVM_DEBUG(llvm::dbgs() << "Updating body of instance\n";);
+  } else if (containingFn && modelFunctionSet.contains(containingFn)) {
+    // Model initial, eval, or final function: Context derived from the storage
+    // argument.
+    inferredContextVal = AsContextOp::create(rewriter, containingFn->getLoc(),
+                                             region->getArgument(0));
+    LLVM_DEBUG(llvm::dbgs()
+                   << "Updating body of model function \""
+                   << containingFn.getNameAttr().getValue() << "\"\n";);
   } else if (containingFn && (needsContextSet.contains(containingFn) ||
                               hasContextSet.contains(containingFn))) {
     // A function that has a new or pre-existing context argument.
@@ -260,9 +272,20 @@ void InferContextPass::runOnOperation() {
   // Functions containing instances.
   llvm::SmallDenseSet<FunctionOpInterface> hasInstancesSet;
 
+  modelFunctionSet.clear();
   hasContextSet.clear();
   needsContextSet.clear();
   callerGraph.clear();
+
+  // The initial, eval, and final functions of models provide a context.
+  for (auto modelOp : moduleOp.getOps<ModelOp>())
+    for (auto fnSym : {modelOp.getInitialFnAttr(), modelOp.getEvalFnAttr(),
+                       modelOp.getFinalFnAttr()})
+      if (fnSym)
+        if (auto fnOp =
+                symbolTable.lookupNearestSymbolFrom<FunctionOpInterface>(
+                    modelOp, fnSym))
+          modelFunctionSet.insert(fnOp);
 
   // Guards hasContextSet, needsContextSet and hasInstancesSet.
   std::mutex setMutex;
@@ -277,9 +300,10 @@ void InferContextPass::runOnOperation() {
         bool needsContext = false;
         bool hasInstances = false;
 
-        bool hasContext = llvm::any_of(funcOp.getArgumentTypes(), [](Type ty) {
-          return isa<ContextType>(ty);
-        });
+        bool hasContext = modelFunctionSet.contains(funcOp) ||
+                          llvm::any_of(funcOp.getArgumentTypes(), [](Type ty) {
+                            return isa<ContextType>(ty);
+                          });
 
         funcOp.getFunctionBody().walk<WalkOrder::PreOrder>(
             [&](Operation *op) -> WalkResult {

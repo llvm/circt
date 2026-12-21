@@ -416,6 +416,12 @@ void OneItemBuffersFromHost::connect() {
 void OneItemBuffersFromHostWritePort::connectImpl(
     const ChannelPort::ConnectOptions &options) {
   engine->connect();
+  // Keep the buffers across reconnects. The device issues the completion write
+  // independently of forwarding the data, so it may still be completing a
+  // transfer sent before a disconnect. Replacing the buffers would free memory
+  // it's about to write to. Until it does, pollWriteImpl() waits for it.
+  if (data_buffer && completion_buffer)
+    return;
   data_buffer = engine->hostMem->allocate(
       std::max(getFrameSizeBytes(), (size_t)512), {false, false});
   completion_buffer = engine->hostMem->allocate(512, {true, false});

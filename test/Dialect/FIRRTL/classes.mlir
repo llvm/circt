@@ -18,8 +18,11 @@ firrtl.circuit "Classes" {
   // CHECK-LABEL: firrtl.module @ModuleWithObjectPort(in %in: !firrtl.class<@StringPassThru(in in_str: !firrtl.string, out out_str: !firrtl.string)>)
   firrtl.module @ModuleWithObjectPort(in %in: !firrtl.class<@StringPassThru(in in_str: !firrtl.string, out out_str: !firrtl.string)>) {}
 
-  // CHECK-LABEL: firrtl.class @EmptyClass()
-  firrtl.class @EmptyClass() {}
+  // CHECK-LABEL: firrtl.class @EmptyClass() attributes {linkonce_odr} {
+  firrtl.class @EmptyClass() attributes {linkonce_odr} {}
+
+  // CHECK-LABEL: firrtl.class private @PrivateClass() {
+  firrtl.class private @PrivateClass() {}
 
   // CHECK-LABEL: firrtl.module @ModuleWithOutputObject(out %out: !firrtl.class<@EmptyClass()>)
   firrtl.module @ModuleWithOutputObject(out %out: !firrtl.class<@EmptyClass()>) {

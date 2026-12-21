@@ -773,6 +773,9 @@ def TupleCreateOp : RTGOp<"tuple_create", [
   let assemblyFormat = [{
     ($elements^ `:` qualified(type($elements)))? attr-dict
   }];
+
+  let hasFolder = 1;
+  let hasCanonicalizeMethod = 1;
 }
 
 def TupleExtractOp : RTGOp<"tuple_extract", [
@@ -787,6 +790,37 @@ def TupleExtractOp : RTGOp<"tuple_extract", [
   let assemblyFormat = [{
     $tuple `at` $index `:` qualified(type($tuple)) attr-dict
   }];
+
+  let hasFolder = 1;
+  let hasCanonicalizeMethod = 1;
+}
+
+//===- Opaque Environment Operations --------------------------------------===//
+
+def EnvBoxOp : RTGOp<"env_box", [Pure]> {
+  let summary = "erase a value's type into an opaque closure environment";
+
+  let arguments = (ins AnyType:$value);
+  let results = (outs EnvType:$env);
+
+  let assemblyFormat = "$value `:` type($value) attr-dict";
+  let hasFolder = 1;
+  let hasCanonicalizeMethod = 1;
+}
+
+def EnvUnboxOp : RTGOp<"env_unbox", [Pure]> {
+  let summary = "recover a typed value from an opaque closure environment";
+  let description = [{
+    The environment's dynamic type must match the result type. A mismatch is
+    invalid IR, and the compiler may assume this operation is always safe.
+  }];
+
+  let arguments = (ins EnvType:$env);
+  let results = (outs AnyType:$value);
+
+  let assemblyFormat = "$env `:` type($value) attr-dict";
+  let hasFolder = 1;
+  let hasCanonicalizeMethod = 1;
 }
 
 def StructCreateOp : RTGOp<"struct_create", [Pure]> {

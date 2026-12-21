@@ -2,13 +2,6 @@
 
 arc.model @Foo io !hw.modty<> storageBytes 42 {
 ^bb0(%arg0: !arc.storage):
-  // expected-error @below {{'arc.alloc_storage' op without allocated offset}}
-  arc.alloc_storage %arg0, 42
-}
-
-// -----
-arc.model @Foo io !hw.modty<> storageBytes 42 {
-^bb0(%arg0: !arc.storage):
   // ignore unnamed
   arc.alloc_state %arg0 : (!arc.storage) -> !arc.state<i1>
   // expected-error @below {{'arc.alloc_state' op without allocated offset}}

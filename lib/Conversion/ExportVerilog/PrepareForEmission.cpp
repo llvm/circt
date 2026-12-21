@@ -89,8 +89,8 @@ static void spillWiresForInstanceInputs(HWInstanceLike op) {
   SmallString<32> nameTmp{"_", op.getInstanceName(), "_"};
   auto namePrefixSize = nameTmp.size();
 
-  for (size_t opNum = 0, e = op->getNumOperands(); opNum != e; ++opNum) {
-    auto src = op->getOperand(opNum);
+  for (size_t opNum = 0, e = op.getInputs().size(); opNum != e; ++opNum) {
+    auto src = op.getInputs()[opNum];
 
     if (isSimpleReadOrPort(src))
       continue;
@@ -107,7 +107,7 @@ static void spillWiresForInstanceInputs(HWInstanceLike op) {
     auto connect = AssignOp::create(builder, newWire, src);
     newWireRead->moveBefore(op);
     connect->moveBefore(op);
-    op->setOperand(opNum, newWireRead);
+    op.getInputsMutable()[opNum].set(newWireRead);
   }
 }
 
@@ -213,7 +213,8 @@ static void lowerFunctionCallResults(Operation *op) {
   for (auto [i, result] : llvm::enumerate(op->getResults())) {
     if (result.hasOneUse()) {
       Operation *user = *result.getUsers().begin();
-      if (isa<BPAssignOp, AssignOp>(user)) {
+      if (isa<BPAssignOp, AssignOp>(user) &&
+          user->getBlock() == op->getBlock()) {
         // Move assign op after instance to resolve cyclic dependencies.
         user->moveAfter(op);
         continue;
@@ -1150,11 +1151,13 @@ static LogicalResult legalizeHWModule(Block &block,
             IndexedPartSelectInOutOp, IndexedPartSelectOp>(&op)) {
 
       // Check if the index expression is already a wire.
+      // Only nets are reused: the `keep` below must not land on a variable.
+      // Variables include registers, and `keep` on those blocks optimization.
       Value wireOp;
       Value readOp;
       if (auto maybeReadOp =
               op.getOperand(1).getDefiningOp<sv::ReadInOutOp>()) {
-        if (isa_and_nonnull<sv::WireOp, LogicOp, sv::VarOp>(
+        if (isa_and_nonnull<sv::WireOp>(
                 maybeReadOp.getInput().getDefiningOp())) {
           wireOp = maybeReadOp.getInput();
           readOp = maybeReadOp;

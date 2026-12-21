@@ -169,6 +169,15 @@ firrtl.module @VerbatimExpr() {
   %2 = firrtl.add %0, %1 : (!firrtl.uint<42>, !firrtl.uint<32>) -> !firrtl.uint<43>
 }
 
+// CHECK-LABEL: @VerbatimInnerRef
+firrtl.module @VerbatimInnerRef(in %in: !firrtl.uint<1> sym @in) {
+  %w = firrtl.wire sym @w : !firrtl.uint<1>
+  // CHECK: firrtl.verbatim.expr {{.+}} {symbols = [#hw.innerNameRef<@VerbatimInnerRef::@w>, @VerbatimExpr]}
+  %0 = firrtl.verbatim.expr "{{0}}" : () -> !firrtl.uint<1> {symbols = [#hw.innerNameRef<@VerbatimInnerRef::@w>, @VerbatimExpr]}
+  // CHECK: firrtl.verbatim.wire {{.+}} {symbols = [#hw.innerNameRef<@VerbatimInnerRef::@in>]}
+  %1 = firrtl.verbatim.wire "{{0}}" : () -> !firrtl.uint<1> {symbols = [#hw.innerNameRef<@VerbatimInnerRef::@in>]}
+}
+
 // CHECK-LABEL: @LowerToBind
 // CHECK: firrtl.instance foo sym @s1 {lowerToBind} @InstanceLowerToBind()
 firrtl.module @InstanceLowerToBind() {}

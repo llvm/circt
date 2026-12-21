@@ -10,6 +10,7 @@
 #define CIRCT_DIALECT_DATAPATH_DATAPATHOPS_H
 
 #include "mlir/IR/OpImplementation.h"
+#include "llvm/Support/Compiler.h"
 
 #include "circt/Dialect/Datapath/DatapathDialect.h"
 #include "circt/Dialect/HW/HWTypes.h"
@@ -51,7 +52,9 @@ public:
   SmallVector<Value> compressToHeight(OpBuilder &builder, size_t targetHeight);
 
   // Debug: print the tree structure
-  void dump() const;
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+  LLVM_DUMP_METHOD void dump() const;
+#endif
 
 private:
   // Column-wise bit storage - columns[i] contains all bits at bit position i

@@ -38,15 +38,17 @@ struct ModelInfo {
   size_t numStateBytes;
   llvm::SmallVector<StateInfo> states;
   mlir::FlatSymbolRefAttr initialFnSym;
+  mlir::FlatSymbolRefAttr evalFnSym;
   mlir::FlatSymbolRefAttr finalFnSym;
 
   ModelInfo(std::string name, size_t numStateBytes,
             llvm::SmallVector<StateInfo> states,
             mlir::FlatSymbolRefAttr initialFnSym,
+            mlir::FlatSymbolRefAttr evalFnSym,
             mlir::FlatSymbolRefAttr finalFnSym)
       : name(std::move(name)), numStateBytes(numStateBytes),
         states(std::move(states)), initialFnSym(initialFnSym),
-        finalFnSym(finalFnSym) {}
+        evalFnSym(evalFnSym), finalFnSym(finalFnSym) {}
 };
 
 struct ModelInfoAnalysis {
@@ -54,9 +56,9 @@ struct ModelInfoAnalysis {
   llvm::MapVector<ModelOp, ModelInfo> infoMap;
 };
 
-/// Collects information about states within the provided Arc model storage
-/// `storage`,  assuming default `offset`, and adds it to `states`.
-mlir::LogicalResult collectStates(mlir::Value storage, unsigned offset,
+/// Collects information about the states allocated in the provided Arc model
+/// and adds it to `states`.
+mlir::LogicalResult collectStates(ModelOp modelOp,
                                   llvm::SmallVector<StateInfo> &states);
 
 /// Collects information about all Arc models in the provided `module`,

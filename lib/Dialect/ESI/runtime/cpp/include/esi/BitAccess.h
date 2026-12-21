@@ -156,9 +156,11 @@ inline constexpr void copyBitsOut(uint8_t *dst, const uint8_t *src) {
 // time, so the generator emits per-element loops that call these `*Dyn`
 // overloads instead. They are otherwise bit-for-bit identical to their
 // templated counterparts; `bitOffset` / `width` simply move from template
-// parameters to ordinary arguments (so the per-bit loop is a real runtime
-// loop rather than a fully-unrolled one). Callers must ensure `width` is
-// non-zero and that `Storage` is wide enough to hold it.
+// parameters to ordinary arguments. When the run-time offset is
+// byte-aligned (as for arrays of byte-multiple elements), they move whole
+// bytes and only loop over bits for a trailing partial byte; otherwise they
+// loop over every bit. Callers must ensure `width` is non-zero and that
+// `Storage` is wide enough to hold it.
 // ---------------------------------------------------------------------------
 
 /// Runtime-offset form of `readUnsignedBits`.
@@ -168,7 +170,13 @@ inline Storage readUnsignedBitsDyn(const uint8_t *bytes, std::size_t bitOffset,
   static_assert(std::is_unsigned<Storage>::value,
                 "readUnsignedBitsDyn Storage must be unsigned");
   Storage result = 0;
-  for (std::size_t i = 0; i < width; ++i) {
+  std::size_t i = 0;
+  if ((bitOffset & 7) == 0) {
+    const uint8_t *src = bytes + (bitOffset >> 3);
+    for (; i + 8 <= width; i += 8)
+      result |= static_cast<Storage>(static_cast<Storage>(src[i >> 3]) << i);
+  }
+  for (; i < width; ++i) {
     std::size_t src = bitOffset + i;
     Storage bit = static_cast<Storage>((bytes[src >> 3] >> (src & 7)) & 1u);
     result |= static_cast<Storage>(bit << i);
@@ -198,7 +206,13 @@ inline void writeUnsignedBitsDyn(uint8_t *bytes, Storage value,
                                  std::size_t bitOffset, std::size_t width) {
   static_assert(std::is_unsigned<Storage>::value,
                 "writeUnsignedBitsDyn Storage must be unsigned");
-  for (std::size_t i = 0; i < width; ++i) {
+  std::size_t i = 0;
+  if ((bitOffset & 7) == 0) {
+    uint8_t *dst = bytes + (bitOffset >> 3);
+    for (; i + 8 <= width; i += 8)
+      dst[i >> 3] = static_cast<uint8_t>(value >> i);
+  }
+  for (; i < width; ++i) {
     std::size_t dst = bitOffset + i;
     std::size_t shift = dst & 7;
     uint8_t mask = static_cast<uint8_t>(1u << shift);
@@ -224,7 +238,13 @@ inline void writeSignedBitsDyn(uint8_t *bytes, Signed value,
 /// entry (only `1` bits are set) and hold at least `ceil(width / 8)` bytes.
 inline void copyBitsInDyn(const uint8_t *src, std::size_t srcBitOffset,
                           uint8_t *dst, std::size_t width) {
-  for (std::size_t i = 0; i < width; ++i) {
+  std::size_t i = 0;
+  if ((srcBitOffset & 7) == 0) {
+    const uint8_t *srcBytes = src + (srcBitOffset >> 3);
+    for (; i + 8 <= width; i += 8)
+      dst[i >> 3] = static_cast<uint8_t>(dst[i >> 3] | srcBytes[i >> 3]);
+  }
+  for (; i < width; ++i) {
     std::size_t s = srcBitOffset + i;
     uint8_t bit = static_cast<uint8_t>((src[s >> 3] >> (s & 7)) & 1u);
     dst[i >> 3] = static_cast<uint8_t>(dst[i >> 3] | (bit << (i & 7)));
@@ -235,7 +255,13 @@ inline void copyBitsInDyn(const uint8_t *src, std::size_t srcBitOffset,
 /// the affected bytes of `dst` are preserved.
 inline void copyBitsOutDyn(uint8_t *dst, std::size_t dstBitOffset,
                            const uint8_t *src, std::size_t width) {
-  for (std::size_t i = 0; i < width; ++i) {
+  std::size_t i = 0;
+  if ((dstBitOffset & 7) == 0) {
+    uint8_t *dstBytes = dst + (dstBitOffset >> 3);
+    for (; i + 8 <= width; i += 8)
+      dstBytes[i >> 3] = src[i >> 3];
+  }
+  for (; i < width; ++i) {
     std::size_t d = dstBitOffset + i;
     std::size_t shift = d & 7;
     uint8_t mask = static_cast<uint8_t>(1u << shift);

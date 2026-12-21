@@ -19,6 +19,7 @@
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/IR/Threading.h"
 #include "mlir/Pass/Pass.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/TypeSwitch.h"
 
 #include <memory>
@@ -39,7 +40,8 @@ namespace {
 using SymMappingTy =
     llvm::DenseMap<std::pair<ModuleOp, StringAttr>, StringAttr>;
 
-struct ModuleInfo {
+class ModuleInfo {
+public:
   ModuleInfo(mlir::ModuleOp module) : module(module) {
     block = std::make_unique<Block>();
   }
@@ -47,7 +49,10 @@ struct ModuleInfo {
   // Populate `symbolToClasses`.
   LogicalResult initialize();
 
-  // Update symbols based on the mapping and erase external classes.
+  void markDuplicate(ClassOp op) { duplicateClasses.insert(op.getOperation()); }
+
+  // Update symbols based on the mapping and erase external and duplicate
+  // classes.
   void postProcess(const SymMappingTy &symMapping);
 
   // A map from symbols to classes.
@@ -58,6 +63,9 @@ struct ModuleInfo {
 
   // A block to store original operations.
   std::unique_ptr<Block> block;
+
+private:
+  DenseSet<Operation *> duplicateClasses;
 };
 
 struct LinkModulesPass
@@ -95,8 +103,8 @@ void ModuleInfo::postProcess(const SymMappingTy &symMapping) {
       });
 
   module.walk<WalkOrder::PreOrder>([&](Operation *op) {
-    // External modules must be erased.
-    if (isa<ClassExternOp>(op)) {
+    // External and duplicate classes must be erased.
+    if (isa<ClassExternOp>(op) || duplicateClasses.contains(op)) {
       op->erase();
       // ClassExternFieldOp will be deleted as well.
       return WalkResult::skip();
@@ -126,26 +134,36 @@ void ModuleInfo::postProcess(const SymMappingTy &symMapping) {
   });
 }
 
-// Return a failure if classes cannot be resolved. Return true if
-// it's necessary to rename symbols.
-static FailureOr<bool> resolveClasses(StringAttr name,
-                                      ArrayRef<ClassLike> classes) {
+// Resolve classes and return the definition to keep, a null ClassOp if renaming
+// is needed, or failure if the classes cannot be linked.
+static FailureOr<ClassOp> resolveClasses(StringAttr name,
+                                         ArrayRef<ClassLike> classes) {
   bool existExternalClass = false;
   size_t countDefinition = 0;
   ClassOp classOp;
 
   for (auto op : classes) {
-    if (isa<ClassExternOp>(op))
+    if (isa<ClassExternOp>(op)) {
       existExternalClass = true;
-    else {
-      classOp = cast<ClassOp>(op);
-      ++countDefinition;
+      continue;
     }
+    auto definition = cast<ClassOp>(op);
+    if (!classOp)
+      classOp = definition;
+    else if (classOp.getLinkonceOdr() != definition.getLinkonceOdr()) {
+      auto diag = definition.emitError()
+                  << "cannot link class " << name
+                  << " with inconsistent linkonce_odr attributes";
+      diag.attachNote(classOp.getLoc()) << "previous definition is here";
+      return failure();
+    }
+    ++countDefinition;
   }
 
-  // There must be exactly one definition if the symbol was referred by an
-  // external class.
-  if (existExternalClass && countDefinition != 1) {
+  bool canDeduplicate = classOp && classOp.getLinkonceOdr();
+
+  if (existExternalClass &&
+      (countDefinition == 0 || (countDefinition != 1 && !canDeduplicate))) {
     SmallVector<Location> classExternLocs;
     SmallVector<Location> classLocs;
     for (auto op : classes)
@@ -167,10 +185,7 @@ static FailureOr<bool> resolveClasses(StringAttr name,
     return failure();
   }
 
-  if (!existExternalClass)
-    return countDefinition != 1;
-
-  assert(classOp && countDefinition == 1);
+  assert(classOp);
 
   // Raise errors if linked external modules are not compatible with the
   // definition.
@@ -183,7 +198,7 @@ static FailureOr<bool> resolveClasses(StringAttr name,
   };
 
   for (auto op : classes) {
-    if (op == classOp)
+    if (isa<ClassOp>(op))
       continue;
 
     if (classOp.getBodyBlock()->getNumArguments() !=
@@ -230,7 +245,9 @@ static FailureOr<bool> resolveClasses(StringAttr name,
         return emitError(op) << "definition has a field " << fieldName
                              << " but not found in this declaration";
   }
-  return false;
+  if (countDefinition > 1 && !canDeduplicate)
+    return ClassOp();
+  return classOp;
 }
 
 void LinkModulesPass::runOnOperation() {
@@ -254,8 +271,7 @@ void LinkModulesPass::runOnOperation() {
       })))
     return signalPassFailure();
 
-  // 2. Symbol resolution. Check that there is exactly single definition for
-  //    public symbols and rename private symbols if necessary.
+  // 2. Resolve symbols.
 
   // Global namespace to get unique names to symbols.
   Namespace nameSpace;
@@ -264,41 +280,50 @@ void LinkModulesPass::runOnOperation() {
 
   // Construct a global map from symbols to class operations.
   llvm::MapVector<StringAttr, SmallVector<ClassLike>> symbolToClasses;
-  for (const auto &info : modules)
+  DenseMap<ModuleOp, ModuleInfo *> moduleInfos;
+  for (auto &info : modules) {
+    moduleInfos.insert({info.module, &info});
     for (auto &[name, op] : info.symbolToClasses) {
       symbolToClasses[name].push_back(op);
       // Add names to avoid collision.
       (void)nameSpace.newName(name.getValue());
     }
+  }
 
   // Resolve symbols. We consider a symbol used as an external module to be
   // "public" thus we cannot rename such symbols when there is collision. We
-  // require a public symbol to have exactly one definition so otherwise raise
-  // an error.
+  // require one definition unless the definitions are linkonce_odr.
   for (auto &[name, classes] : symbolToClasses) {
-    // Check if it's legal to link classes. `resolveClasses` returns true if
-    // it's necessary to rename symbols.
-    auto result = resolveClasses(name, classes);
-    if (failed(result))
+    // Check if it's legal to link classes.
+    auto definitionToKeep = resolveClasses(name, classes);
+    if (failed(definitionToKeep))
       return signalPassFailure();
 
-    // We can resolve symbol collision for symbols not referred by external
-    // classes. Create a new name using `om.namespace` attributes as a
-    // suffix.
-    if (*result)
-      for (auto op : classes) {
-        auto enclosingModule = cast<mlir::ModuleOp>(op->getParentOp());
-        auto nameSpaceId =
-            enclosingModule->getAttrOfType<StringAttr>("om.namespace");
-        symMapping[{enclosingModule, name}] = StringAttr::get(
-            &getContext(),
-            nameSpace.newName(name.getValue(), nameSpaceId.getValue()));
+    for (auto op : classes) {
+      auto definition = dyn_cast<ClassOp>(op.getOperation());
+      if (!definition || definition == *definitionToKeep)
+        continue;
+
+      auto enclosingModule = cast<ModuleOp>(definition->getParentOp());
+      if (*definitionToKeep) {
+        moduleInfos.lookup(enclosingModule)->markDuplicate(definition);
+        continue;
       }
+
+      // We can resolve symbol collision for symbols not referred by external
+      // classes. Create a new name using `om.namespace` attributes as a
+      // suffix.
+      auto nameSpaceId =
+          enclosingModule->getAttrOfType<StringAttr>("om.namespace");
+      symMapping[{enclosingModule, name}] = StringAttr::get(
+          &getContext(),
+          nameSpace.newName(name.getValue(), nameSpaceId.getValue()));
+    }
   }
 
   // 3. Post-processing. Update class names and erase external classes.
 
-  // Rename private symbols and remove external classes.
+  // Rename private symbols and remove external and duplicate classes.
   parallelForEach(&getContext(), modules,
                   [&](auto &info) { info.postProcess(symMapping); });
 

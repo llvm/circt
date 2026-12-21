@@ -130,3 +130,62 @@ hw.module @Other(in %a: i2, in %b: i2, in %c: i2, out x: i2, out y: i2, out z: i
   hw.output %0, %1, %2, %3, %4, %5 : i2, i2, i2, i2, i2, i2
 }
 
+// CHECK-LABEL: hw.module @KnownBitsThroughCombConcatMux
+// Upper 2 bits of %mux are statically 0, so only the lower 2 bits require
+// `synth.aig.and_inv` gates after bit-blasting.
+// CHECK-COUNT-2: synth.aig.and_inv
+// CHECK-NOT: synth.aig.and_inv
+hw.module @KnownBitsThroughCombConcatMux(in %cond: i1, in %a: i2, in %b: i2, in %mask: i4, out f: i4) {
+  %c0_i2 = hw.constant 0 : i2
+  %za = comb.concat %c0_i2, %a : i2, i2
+  %zb = comb.concat %c0_i2, %b : i2, i2
+  %mux = comb.mux %cond, %za, %zb : i4
+  %res = synth.aig.and_inv %mux, %mask : i4
+  hw.output %res : i4
+}
+
+// Verify that lazy per-bit caching on a wide (>16-operand) `comb.concat` does
+// not eagerly bit-blast operands whose bit positions are masked to 0.
+// CHECK-LABEL: hw.module @WideConcatLazyExtract
+// CHECK-NOT: comb.extract %x2
+// CHECK-NOT: comb.extract %x19
+// CHECK: comb.concat %x19
+// CHECK-NOT: comb.extract %x2
+// CHECK-COUNT-4: synth.aig.and_inv
+// CHECK-NOT: synth.aig.and_inv
+// CHECK: hw.output
+hw.module @WideConcatLazyExtract(
+    in %x0: i2, in %x1: i2, in %x2: i2, in %x3: i2, in %x4: i2,
+    in %x5: i2, in %x6: i2, in %x7: i2, in %x8: i2, in %x9: i2,
+    in %x10: i2, in %x11: i2, in %x12: i2, in %x13: i2, in %x14: i2,
+    in %x15: i2, in %x16: i2, in %x17: i2, in %x18: i2, in %x19: i2,
+    in %m0: i2, in %m1: i2, out f: i40, out g: i2) {
+  %c0_i38 = hw.constant 0 : i38
+  %cat = comb.concat %x19, %x18, %x17, %x16, %x15, %x14, %x13, %x12, %x11, %x10,
+                     %x9, %x8, %x7, %x6, %x5, %x4, %x3, %x2, %x1, %x0
+      : i2, i2, i2, i2, i2, i2, i2, i2, i2, i2,
+        i2, i2, i2, i2, i2, i2, i2, i2, i2, i2
+  %mask = comb.concat %c0_i38, %m0 : i38, i2
+  %res = synth.aig.and_inv %cat, %mask : i40
+  %slice1 = comb.extract %cat from 2 : (i40) -> i2
+  %res_slice = synth.aig.and_inv %slice1, %m1 : i2
+  hw.output %res, %res_slice : i40, i2
+}
+
+// Verify chained `comb.extract` peeling and `comb.replicate` known-bit
+// propagation: bit 1 of %pair is statically 0, so replicating it twice yields
+// 2 known-zero bits and only 2 `synth.aig.and_inv` gates.
+// CHECK-LABEL: hw.module @ChainedExtractAndReplicateKnownBits
+// CHECK-COUNT-2: synth.aig.and_inv
+// CHECK-NOT: synth.aig.and_inv
+// CHECK: hw.output
+hw.module @ChainedExtractAndReplicateKnownBits(in %x: i8, in %mask: i4, out f: i4) {
+  %false = hw.constant false
+  %ext1 = comb.extract %x from 2 : (i8) -> i4
+  %ext2 = comb.extract %ext1 from 1 : (i4) -> i1
+  %pair = comb.concat %false, %ext2 : i1, i1
+  %rep = comb.replicate %pair : (i2) -> i4
+  %res = synth.aig.and_inv %rep, %mask : i4
+  hw.output %res : i4
+}
+

@@ -46,6 +46,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED YES)
 
 add_executable(ESIRuntimeCppTests
   ESIRuntimeTest.cpp
+  ESIRuntimeBitAccessTest.cpp
   ESIRuntimeValuesTest.cpp
   ESIRuntimeTypedPortsTest.cpp
   ESIRuntimeSegmentTest.cpp

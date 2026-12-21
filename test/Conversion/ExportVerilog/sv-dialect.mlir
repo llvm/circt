@@ -625,9 +625,44 @@ hw.module @PartSelectInoutInline(in %v:i40) {
   %c2_i3 = hw.constant 2 : i3
   %a = sv.indexed_part_select_inout %r[%c2_i3 : 40] : !sv.var<i42>, i3
   // CHECK: initial
+  // CHECK-NOT: begin
   // CHECK-NEXT:   r[3'h2 +: 40] = v;
   sv.initial {
     sv.bpassign %a, %v : !sv.var<i40>, i40
+  }
+}
+
+// CHECK-LABEL: module SingleDeclarationInitial(
+hw.module @SingleDeclarationInitial() {
+  // CHECK:      initial begin
+  // CHECK-NEXT:   localparam [41:0] param_x = 42'd11;
+  // CHECK-NEXT: end // initial
+  sv.initial {
+    %param_x = sv.localparam { value = 11 : i42 } : i42
+  }
+
+  // CHECK:      initial begin
+  // CHECK-NEXT:   automatic logic [7:0] local_var;
+  // CHECK-NEXT: end // initial
+  sv.initial {
+    %local_var = sv.var : !sv.var<i8>
+  }
+}
+
+// CHECK-LABEL: module SingleDeclarationAlways(
+hw.module @SingleDeclarationAlways(in %clock: i1) {
+  // CHECK:      always @(posedge clock) begin
+  // CHECK-NEXT:   localparam [7:0] local_param = 5;
+  // CHECK-NEXT: end // always @(posedge)
+  sv.always posedge %clock {
+    %local_param = sv.localparam { value = 5 : i8 } : i8
+  }
+
+  // CHECK:      always @(posedge clock) begin
+  // CHECK-NEXT:   automatic logic [7:0] local_var;
+  // CHECK-NEXT: end // always @(posedge)
+  sv.always posedge %clock {
+    %local_var = sv.var : !sv.var<i8>
   }
 }
 
@@ -1931,12 +1966,12 @@ hw.module @intrinsic(in %clk: i1, out io1: i1, out io2: i1, out io3: i1, out io4
   // CHECK: assign io1 = clk === 1'bx
 
   %1 = sv.constantStr "foo"
-  %2 = sv.system "test$plusargs"(%1) : (!hw.string) -> i1
+  %2 = sv.system "test$plusargs"(%1) : (!sv.string) -> i1
   // CHECK: assign io2 = $test$plusargs("foo")
 
   %_pargs = sv.wire  : !sv.net<i5>
   %3 = sv.read_inout %_pargs : !sv.net<i5>
-  %4 = sv.system "value$plusargs"(%1, %_pargs) : (!hw.string, !sv.net<i5>) -> i1
+  %4 = sv.system "value$plusargs"(%1, %_pargs) : (!sv.string, !sv.net<i5>) -> i1
   // CHECK: assign io3 = $value$plusargs("foo", [[tmp]])
   // CHECK: assign io4 = [[tmp]]
 
@@ -1947,7 +1982,7 @@ hw.module @intrinsic(in %clk: i1, out io1: i1, out io2: i1, out io3: i1, out io4
 hw.module @sformatf(in %a: i1, out o: i1) {
   // CHECK: assign o = $test$plusargs($sformatf("test%d", a))
   %0 = sv.sformatf "test%d" (%a) : i1
-  %1 = sv.system "test$plusargs"(%0) : (!hw.string) -> i1
+  %1 = sv.system "test$plusargs"(%0) : (!sv.string) -> i1
 
   hw.output %1 : i1
 }
@@ -1957,9 +1992,9 @@ hw.module @concat_str(out o: i1) {
   %foo = sv.constantStr "foo"
   %bar = sv.constantStr "bar"
   %baz = sv.constantStr "baz"
-  %cat = sv.concat_str (%foo, %bar, %baz) : !hw.string
+  %cat = sv.concat_str (%foo, %bar, %baz) : !sv.string
   // CHECK: assign o = $test$plusargs({"foo", "bar", "baz"})
-  %0 = sv.system "test$plusargs"(%cat) : (!hw.string) -> i1
+  %0 = sv.system "test$plusargs"(%cat) : (!sv.string) -> i1
   hw.output %0 : i1
 }
 

@@ -236,7 +236,6 @@ LogicalResult ExternalizeRegistersPass::externalizeReg(
 
   // Replace the register with newInput and newOutput
   auto newInput = module.appendInput(newInputName, regType).second;
-  result.replaceAllUsesWith(newInput);
   if (reset) {
     if (isAsync) {
       // Async reset
@@ -251,6 +250,9 @@ LogicalResult ExternalizeRegistersPass::externalizeReg(
     // No reset
     module.appendOutput(newOutputName, next);
   }
+  // Replace uses after appending the next-state logic so any self-looping
+  // register references in `next`, `reset`, or `resetValue` are updated too.
+  result.replaceAllUsesWith(newInput);
 
   return success();
 }

@@ -69,8 +69,6 @@ static LogicalResult addForkOps(Region &r, OpBuilder &rewriter) {
 
 /// Adds sink operations to any unused value in r.
 static LogicalResult addSinkOps(Region &r, OpBuilder &rewriter) {
-  BlockValues liveOuts;
-
   for (Block &block : r) {
     for (auto arg : block.getArguments()) {
       if (arg.use_empty())

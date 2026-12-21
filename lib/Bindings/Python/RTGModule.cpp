@@ -235,7 +235,7 @@ void circt::python::populateDialectRTGSubmodule(nb::module_ &m) {
           nb::arg("ctxt") = nullptr)
       .def(
           "lookup",
-          [](MlirAttribute self, MlirAttribute key) {
+          [](MlirAttribute self, MlirAttribute key) -> nb::object {
             auto val = rtgMapAttrLookup(self, key);
             if (mlirAttributeIsNull(val))
               return nb::none();

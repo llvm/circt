@@ -60,6 +60,9 @@ rtg.test @constants() {
   // Test map type inference
   // CHECK-NEXT: rtg.constant #rtg.map<0 : i32 -> 10 : i32, 1 : i32 -> 11 : i32, 2 : i32 -> 12 : i32> : !rtg.map<i32 -> i32>
   rtg.constant #rtg.map<1 : i32 -> 11 : i32, 0 : i32 -> 10 : i32, 2 : i32 -> 12 : i32>
+
+  // CHECK-NEXT: rtg.constant #rtg.env<7 : index> : !rtg.env
+  rtg.constant #rtg.env<7 : index> : !rtg.env
 }
 
 // CHECK-LABEL: rtg.sequence @ranomizedSequenceType
@@ -348,6 +351,16 @@ rtg.struct.decl @ArrayNested { children: !rtg.array<!rtg.struct<@Inner>> }
 // CHECK-NEXT:   "field name": i1
 // CHECK-NEXT: }
 rtg.struct.decl @Quoted { "field name": i1 }
+
+// CHECK-LABEL: func.func @environment_ops
+// CHECK: %[[ENV:.*]] = rtg.env_box {{.*}} : !rtg.tuple<index, i1>
+// CHECK-NEXT: %[[VALUE:.*]] = rtg.env_unbox {{.*}} : !rtg.tuple<index, i1>
+// CHECK-NEXT: return %[[ENV]] : !rtg.env
+func.func @environment_ops(%payload: !rtg.tuple<index, i1>, %env: !rtg.env) -> !rtg.env {
+  %boxed = rtg.env_box %payload : !rtg.tuple<index, i1>
+  %unboxed = rtg.env_unbox %env : !rtg.tuple<index, i1>
+  func.return %boxed : !rtg.env
+}
 
 // CHECK-LABEL: @memoryBlocks : !rtg.dict<mem_base_address: i32, mem_block: !rtg.isa.memory_block<32>, mem_size: index>
 rtg.target @memoryBlocks : !rtg.dict<mem_base_address: i32, mem_block: !rtg.isa.memory_block<32>, mem_size: index> {

@@ -1207,6 +1207,9 @@ om::ClassLike LowerClassesPass::createClass(FModuleLike moduleLike,
   } else {
     loweredClassOp = convertClass(moduleLike, builder, className + suffix,
                                   formalParamNames, hasContainingModule);
+    if (auto classOp = dyn_cast<firrtl::ClassOp>(moduleLike.getOperation()))
+      if (classOp.getLinkonceOdr())
+        cast<om::ClassOp>(loweredClassOp.getOperation()).setLinkonceOdr(true);
   }
 
   SymbolTable::setSymbolVisibility(
@@ -1795,6 +1798,34 @@ struct StringConstantOpConversion
     auto stringType = om::StringType::get(op.getContext());
     rewriter.replaceOpWithNewOp<om::ConstantOp>(
         op, stringType, StringAttr::get(op.getValue(), stringType));
+    return success();
+  }
+};
+
+struct RegistryCreateOpConversion
+    : public OpConversionPattern<firrtl::RegistryCreateOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(firrtl::RegistryCreateOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    auto type = getTypeConverter()->convertType<om::RegistryType>(op.getType());
+    if (!type)
+      return failure();
+    rewriter.replaceOpWithNewOp<om::RegistryCreateOp>(op, type, ValueRange{});
+    return success();
+  }
+};
+
+struct RegistryInsertOpConversion
+    : public OpConversionPattern<firrtl::RegistryInsertOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(firrtl::RegistryInsertOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.replaceOpWithNewOp<om::RegistryInsertOp>(op, adaptor.getRegistry(),
+                                                      adaptor.getElement());
     return success();
   }
 };
@@ -2408,6 +2439,21 @@ static void populateTypeConverter(TypeConverter &converter) {
       [convertOptionType](firrtl::OptionType type)
           -> std::optional<mlir::Type> { return convertOptionType(type); });
 
+  // Convert FIRRTL and OM Registry types to OM Registry types.
+  auto convertRegistryType =
+      [&converter](auto type) -> std::optional<mlir::Type> {
+    auto elementType = converter.convertType(type.getElementType());
+    if (!elementType)
+      return {};
+    return om::RegistryType::get(elementType.getContext(), elementType);
+  };
+  converter.addConversion(
+      [convertRegistryType](om::RegistryType type)
+          -> std::optional<mlir::Type> { return convertRegistryType(type); });
+  converter.addConversion(
+      [convertRegistryType](firrtl::RegistryType type)
+          -> std::optional<mlir::Type> { return convertRegistryType(type); });
+
   // Convert FIRRTL Bool type to OM
   converter.addConversion(
       [](BoolType type) { return IntegerType::get(type.getContext(), 1); });
@@ -2453,6 +2499,8 @@ static void populateRewritePatterns(
                                                  patterns.getContext());
   patterns.add<ObjectOpConversion>(converter, patterns.getContext());
   patterns.add<ObjectFieldOpConversion>(converter, patterns.getContext());
+  patterns.add<RegistryCreateOpConversion, RegistryInsertOpConversion>(
+      converter, patterns.getContext());
   patterns.add<ListCreateOpConversion>(converter, patterns.getContext());
   patterns.add<ListConcatOpConversion>(converter, patterns.getContext());
   patterns.add<OptionCreateOpConversion>(converter, patterns.getContext());

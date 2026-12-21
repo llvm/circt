@@ -125,7 +125,7 @@ void circt::synth::buildSynthOptimizationPipeline(
     // (6/8) and mockturtle(4/25) due to inefficient implementation of
     // CutRewriter.
     sopOptions.maxCutInputSize = 4;
-    sopOptions.maxCutsPerRoot = 4;
+    sopOptions.maxCutsPerRoot = 6;
     pm.addPass(synth::createSOPBalancing(sopOptions));
     pm.addPass(createStructuralHash());
   }

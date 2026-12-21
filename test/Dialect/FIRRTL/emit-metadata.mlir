@@ -97,21 +97,15 @@ firrtl.circuit "TestHarness" attributes {
 // CHECK-SAME:          ) {{.*}} {
 //
 // CHECK-NEXT:            %[[#name:]] = firrtl.string "Foo"
-// CHECK-NEXT:            %[[schema:.+]] = firrtl.object @RetimeModulesSchema(
-// CHECK-NEXT:            %[[#moduleName:]] = firrtl.object.subfield %[[schema]][moduleName_in]
-// CHECK-NEXT:            firrtl.propassign %[[#moduleName]], %[[#name]]
+// CHECK-NEXT:            %[[schema:.+]] = firrtl.object.create(%[[#name]])
 // CHECK-NEXT:            firrtl.propassign %Foo_field, %[[schema]]
 //
 // CHECK-NEXT:            %[[#name:]] = firrtl.string "Bar"
-// CHECK-NEXT:            %[[schema:.+]] = firrtl.object @RetimeModulesSchema(
-// CHECK-NEXT:            %[[#moduleName:]] = firrtl.object.subfield %[[schema]][moduleName_in]
-// CHECK-NEXT:            firrtl.propassign %[[#moduleName]], %[[#name]]
+// CHECK-NEXT:            %[[schema:.+]] = firrtl.object.create(%[[#name]])
 // CHECK-NEXT:            firrtl.propassign %Bar_field, %[[schema]]
 //
 // CHECK-NEXT:            %[[#name:]] = firrtl.string "Quz"
-// CHECK-NEXT:            %[[schema:.+]] = firrtl.object @RetimeModulesSchema(
-// CHECK-NEXT:            %[[#moduleName:]] = firrtl.object.subfield %[[schema]][moduleName_in]
-// CHECK-NEXT:            firrtl.propassign %[[#moduleName]], %[[#name]]
+// CHECK-NEXT:            %[[schema:.+]] = firrtl.object.create(%[[#name]])
 // CHECK-NEXT:            firrtl.propassign %Quz_field, %[[schema]]
 //
 // CHECK-NEXT:          }
@@ -344,61 +338,31 @@ firrtl.circuit "BasicBlackboxes" attributes {
 // CHECK-NEXT:            %[[#defname:]] = firrtl.string "TestBlackbox"
 // CHECK-NEXT:            %[[#inDutVal:]] = firrtl.bool false
 // CHECK-NEXT:            %[[#libsList:]] = firrtl.list.create %[[#defname]] : !firrtl.list<string>
-// CHECK-NEXT:            %[[object:.+]] = firrtl.object @SitestBlackBoxModulesSchema
-// CHECK-NEXT:            %[[#moduleName:]] = firrtl.object.subfield %[[object]][moduleName_in]
-// CHECK-NEXT:            firrtl.propassign %[[#moduleName]], %[[#defname:]] : !firrtl.string
-// CHECK-NEXT:            %[[#inDut:]] = firrtl.object.subfield %[[object]][inDut_in]
-// CHECK-NEXT:            firrtl.propassign %[[#inDut]], %[[#inDutVal]] : !firrtl.bool
-// CHECK-NEXT:            %[[#libraries:]] = firrtl.object.subfield %[[object]][libraries_in]
-// CHECK-NEXT:            firrtl.propassign %[[#libraries]], %[[#libsList]] : !firrtl.list<string>
+// CHECK-NEXT:            %[[object:.+]] = firrtl.object.create(%[[#defname]], %[[#inDutVal]], %[[#libsList]])
 // CHECK-NEXT:            firrtl.propassign %TestBlackbox_field, %[[object]]
 //
 // CHECK-NEXT:            %[[#defname:]] = firrtl.string "DUTBlackbox2"
 // CHECK-NEXT:            %[[#inDutVal:]] = firrtl.bool true
 // CHECK-NEXT:            %[[#libsList:]] = firrtl.list.create %[[#defname]] : !firrtl.list<string>
-// CHECK-NEXT:            %[[object:.+]] = firrtl.object @SitestBlackBoxModulesSchema
-// CHECK-NEXT:            %[[#moduleName:]] = firrtl.object.subfield %[[object]][moduleName_in]
-// CHECK-NEXT:            firrtl.propassign %[[#moduleName]], %[[#defname:]] : !firrtl.string
-// CHECK-NEXT:            %[[#inDut:]] = firrtl.object.subfield %[[object]][inDut_in]
-// CHECK-NEXT:            firrtl.propassign %[[#inDut]], %[[#inDutVal]] : !firrtl.bool
-// CHECK-NEXT:            %[[#libraries:]] = firrtl.object.subfield %[[object]][libraries_in]
-// CHECK-NEXT:            firrtl.propassign %[[#libraries]], %[[#libsList]] : !firrtl.list<string>
+// CHECK-NEXT:            %[[object:.+]] = firrtl.object.create(%[[#defname]], %[[#inDutVal]], %[[#libsList]])
 // CHECK-NEXT:            firrtl.propassign %DUTBlackbox_0_field, %[[object]]
 //
 // CHECK-NEXT:            %[[#defname:]] = firrtl.string "DUTBlackbox1"
 // CHECK-NEXT:            %[[#inDutVal:]] = firrtl.bool true
 // CHECK-NEXT:            %[[#libsList:]] = firrtl.list.create %[[#defname]] : !firrtl.list<string>
-// CHECK-NEXT:            %[[object:.+]] = firrtl.object @SitestBlackBoxModulesSchema
-// CHECK-NEXT:            %[[#moduleName:]] = firrtl.object.subfield %[[object]][moduleName_in]
-// CHECK-NEXT:            firrtl.propassign %[[#moduleName]], %[[#defname:]] : !firrtl.string
-// CHECK-NEXT:            %[[#inDut:]] = firrtl.object.subfield %[[object]][inDut_in]
-// CHECK-NEXT:            firrtl.propassign %[[#inDut]], %[[#inDutVal]] : !firrtl.bool
-// CHECK-NEXT:            %[[#libraries:]] = firrtl.object.subfield %[[object]][libraries_in]
-// CHECK-NEXT:            firrtl.propassign %[[#libraries]], %[[#libsList]] : !firrtl.list<string>
+// CHECK-NEXT:            %[[object:.+]] = firrtl.object.create(%[[#defname]], %[[#inDutVal]], %[[#libsList]])
 // CHECK-NEXT:            firrtl.propassign %DUTBlackbox_1_field, %[[object]]
 //
 // CHECK-NEXT:            %[[#defname:]] = firrtl.string "LayerBlackboxInDesign"
 // CHECK-NEXT:            %[[#inDutVal:]] = firrtl.bool true
 // CHECK-NEXT:            %[[#libsList:]] = firrtl.list.create %[[#defname]] : !firrtl.list<string>
-// CHECK-NEXT:            %[[object:.+]] = firrtl.object @SitestBlackBoxModulesSchema
-// CHECK-NEXT:            %[[#moduleName:]] = firrtl.object.subfield %[[object]][moduleName_in]
-// CHECK-NEXT:            firrtl.propassign %[[#moduleName]], %[[#defname:]] : !firrtl.string
-// CHECK-NEXT:            %[[#inDut:]] = firrtl.object.subfield %[[object]][inDut_in]
-// CHECK-NEXT:            firrtl.propassign %[[#inDut]], %[[#inDutVal]] : !firrtl.bool
-// CHECK-NEXT:            %[[#libraries:]] = firrtl.object.subfield %[[object]][libraries_in]
-// CHECK-NEXT:            firrtl.propassign %[[#libraries]], %[[#libsList]] : !firrtl.list<string>
+// CHECK-NEXT:            %[[object:.+]] = firrtl.object.create(%[[#defname]], %[[#inDutVal]], %[[#libsList]])
 // CHECK-NEXT:            firrtl.propassign %LayerBlackboxInDesign_field, %[[object]]
 //
 // CHECK-NEXT:            %[[#defname:]] = firrtl.string "LayerBlackbox"
 // CHECK-NEXT:            %[[#inDutVal:]] = firrtl.bool false
 // CHECK-NEXT:            %[[#libsList:]] = firrtl.list.create %[[#defname]] : !firrtl.list<string>
-// CHECK-NEXT:            %[[object:.+]] = firrtl.object @SitestBlackBoxModulesSchema
-// CHECK-NEXT:            %[[#moduleName:]] = firrtl.object.subfield %[[object]][moduleName_in]
-// CHECK-NEXT:            firrtl.propassign %[[#moduleName]], %[[#defname:]] : !firrtl.string
-// CHECK-NEXT:            %[[#inDut:]] = firrtl.object.subfield %[[object]][inDut_in]
-// CHECK-NEXT:            firrtl.propassign %[[#inDut]], %[[#inDutVal]] : !firrtl.bool
-// CHECK-NEXT:            %[[#libraries:]] = firrtl.object.subfield %[[object]][libraries_in]
-// CHECK-NEXT:            firrtl.propassign %[[#libraries]], %[[#libsList]] : !firrtl.list<string>
+// CHECK-NEXT:            %[[object:.+]] = firrtl.object.create(%[[#defname]], %[[#inDutVal]], %[[#libsList]])
 // CHECK-NEXT:            firrtl.propassign %LayerBlackbox_field, %[[object]]
 //
 // CHECK-NEXT:            %[[#defname:]] = firrtl.string "InlineBlackboxWithLibs"
@@ -406,13 +370,7 @@ firrtl.circuit "BasicBlackboxes" attributes {
 // CHECK-NEXT:            %[[#lib1:]] = firrtl.string "lib1"
 // CHECK-NEXT:            %[[#lib2:]] = firrtl.string "lib2"
 // CHECK-NEXT:            %[[#libsList:]] = firrtl.list.create %[[#lib1]], %[[#lib2]] : !firrtl.list<string>
-// CHECK-NEXT:            %[[object:.+]] = firrtl.object @SitestBlackBoxModulesSchema
-// CHECK-NEXT:            %[[#moduleName:]] = firrtl.object.subfield %[[object]][moduleName_in]
-// CHECK-NEXT:            firrtl.propassign %[[#moduleName]], %[[#defname:]] : !firrtl.string
-// CHECK-NEXT:            %[[#inDut:]] = firrtl.object.subfield %[[object]][inDut_in]
-// CHECK-NEXT:            firrtl.propassign %[[#inDut]], %[[#inDutVal]] : !firrtl.bool
-// CHECK-NEXT:            %[[#libraries:]] = firrtl.object.subfield %[[object]][libraries_in]
-// CHECK-NEXT:            firrtl.propassign %[[#libraries]], %[[#libsList]] : !firrtl.list<string>
+// CHECK-NEXT:            %[[object:.+]] = firrtl.object.create(%[[#defname]], %[[#inDutVal]], %[[#libsList]])
 // CHECK-NEXT:            firrtl.propassign %InlineBlackboxWithLibs_field, %[[object]]
 //
 // CHECK-NEXT:            %[[#defname:]] = firrtl.string "BlackboxWithLibs"
@@ -421,13 +379,7 @@ firrtl.circuit "BasicBlackboxes" attributes {
 // CHECK-NEXT:            %[[#lib4:]] = firrtl.string "lib4"
 // CHECK-NEXT:            %[[#lib5:]] = firrtl.string "lib5"
 // CHECK-NEXT:            %[[#libsList:]] = firrtl.list.create %[[#defname]], %[[#lib3]], %[[#lib4]], %[[#lib5]] : !firrtl.list<string>
-// CHECK-NEXT:            %[[object:.+]] = firrtl.object @SitestBlackBoxModulesSchema
-// CHECK-NEXT:            %[[#moduleName:]] = firrtl.object.subfield %[[object]][moduleName_in]
-// CHECK-NEXT:            firrtl.propassign %[[#moduleName]], %[[#defname:]] : !firrtl.string
-// CHECK-NEXT:            %[[#inDut:]] = firrtl.object.subfield %[[object]][inDut_in]
-// CHECK-NEXT:            firrtl.propassign %[[#inDut]], %[[#inDutVal]] : !firrtl.bool
-// CHECK-NEXT:            %[[#libraries:]] = firrtl.object.subfield %[[object]][libraries_in]
-// CHECK-NEXT:            firrtl.propassign %[[#libraries]], %[[#libsList]] : !firrtl.list<string>
+// CHECK-NEXT:            %[[object:.+]] = firrtl.object.create(%[[#defname]], %[[#inDutVal]], %[[#libsList]])
 // CHECK-NEXT:            firrtl.propassign %BlackboxWithLibs_field, %[[object]]
 //
 // CHECK-NOT:             firrtl.object
@@ -594,63 +546,30 @@ firrtl.circuit "Foo" {
 // CHECK-NEXT:            firrtl.propassign %extraPorts, %extraPorts_in
 // CHECK-NEXT:            firrtl.propassign %preExtInstName, %preExtInstName_in
 
-// CHECK-LABEL:         firrtl.class @MemoryMetadata({{.*$}}
-// CHECK-NEXT:            %0 = firrtl.string "m_ext"
-// CHECK-NEXT:            %1 = firrtl.path instance distinct[[[#memId]]]<>
-// CHECK-NEXT:            %2 = firrtl.list.create %0
-// CHECK-NEXT:            %3 = firrtl.list.create %1
-// CHECK-NEXT:            %[[memoryObject:.+]] = firrtl.object @MemorySchema
-// CHECK-NEXT:            %4 = firrtl.string "user_input"
-// CHECK-NEXT:            %5 = firrtl.string "input"
-// CHECK-NEXT:            %6 = firrtl.integer 5
-// CHECK-NEXT:            %[[extraPortsObject:.+]] = firrtl.object @ExtraPortsMemorySchema
-// CHECK-NEXT:            %7 = firrtl.object.subfield %[[extraPortsObject]][name_in]
-// CHECK-NEXT:            firrtl.propassign %7, %4
-// CHECK-NEXT:            %8 = firrtl.object.subfield %[[extraPortsObject]][direction_in]
-// CHECK-NEXT:            firrtl.propassign %8, %5
-// CHECK-NEXT:            %9 = firrtl.object.subfield %[[extraPortsObject]][width_in]
-// CHECK-NEXT:            firrtl.propassign %9, %6
-// CHECK-NEXT:            %10 = firrtl.list.create %[[extraPortsObject]]
-// CHECK-NEXT:            %11 = firrtl.string "m_ext"
-// CHECK-NEXT:            %12 = firrtl.object.subfield %[[memoryObject]][name_in]
-// CHECK-NEXT:            firrtl.propassign %12, %11
-// CHECK-NEXT:            %13 = firrtl.integer 16
-// CHECK-NEXT:            %14 = firrtl.object.subfield %[[memoryObject]][depth_in]
-// CHECK-NEXT:            firrtl.propassign %14, %13
-// CHECK-NEXT:            %15 = firrtl.integer 8
-// CHECK-NEXT:            %16 = firrtl.object.subfield %[[memoryObject]][width_in]
-// CHECK-NEXT:            firrtl.propassign %16, %15
-// CHECK-NEXT:            %17 = firrtl.integer 1
-// CHECK-NEXT:            %18 = firrtl.object.subfield %[[memoryObject]][maskBits_in]
-// CHECK-NEXT:            firrtl.propassign %18, %17
-// CHECK-NEXT:            %19 = firrtl.integer 2
-// CHECK-NEXT:            %20 = firrtl.object.subfield %[[memoryObject]][readPorts_in]
-// CHECK-NEXT:            firrtl.propassign %20, %19
-// CHECK-NEXT:            %21 = firrtl.integer 3
-// CHECK-NEXT:            %22 = firrtl.object.subfield %[[memoryObject]][writePorts_in]
-// CHECK-NEXT:            firrtl.propassign %22, %21
-// CHECK-NEXT:            %23 = firrtl.integer 4
-// CHECK-NEXT:            %24 = firrtl.object.subfield %[[memoryObject]][readwritePorts_in]
-// CHECK-NEXT:            firrtl.propassign %24, %23
-// CHECK-NEXT:            %25 = firrtl.integer 1
-// CHECK-NEXT:            %26 = firrtl.object.subfield %[[memoryObject]][writeLatency_in]
-// CHECK-NEXT:            firrtl.propassign %26, %25
-// CHECK-NEXT:            %27 = firrtl.integer 1
-// CHECK-NEXT:            %28 = firrtl.object.subfield %[[memoryObject]][readLatency_in]
-// CHECK-NEXT:            firrtl.propassign %28, %27
-// CHECK-NEXT:            %29 = firrtl.string "Undefined"
-// CHECK-NEXT:            %30 = firrtl.object.subfield %[[memoryObject]][ruwBehavior_in]
-// CHECK-NEXT:            firrtl.propassign %30, %29
-// CHECK-NEXT:            %31 = firrtl.object.subfield %[[memoryObject]][hierarchy_in]
-// CHECK-NEXT:            firrtl.propassign %31, %3
-// CHECK-NEXT:            %32 = firrtl.bool true
-// CHECK-NEXT:            %33 = firrtl.object.subfield %[[memoryObject]][inDut_in]
-// CHECK-NEXT:            firrtl.propassign %33, %32
-// CHECK-NEXT:            %34 = firrtl.object.subfield %[[memoryObject]][extraPorts_in]
-// CHECK-NEXT:            firrtl.propassign %34, %10
-// CHECK-NEXT:            %35 = firrtl.object.subfield %[[memoryObject]][preExtInstName_in]
-// CHECK-NEXT:            firrtl.propassign %35, %2
-// CHECK-NEXT:            firrtl.propassign %[[memoryObject]]_field, %[[memoryObject]]
+// CHECK-LABEL:         firrtl.class @MemoryMetadata(
+// CHECK-SAME:            out %[[memoryField:[^: ]+]]:
+// CHECK-NEXT:            %[[instName:.+]] = firrtl.string "m_ext"
+// CHECK-NEXT:            %[[instPath:.+]] = firrtl.path instance distinct[[[#memId]]]<>
+// CHECK-NEXT:            %[[instNames:.+]] = firrtl.list.create %[[instName]]
+// CHECK-NEXT:            %[[hierarchy:.+]] = firrtl.list.create %[[instPath]]
+// CHECK-NEXT:            %[[portName:.+]] = firrtl.string "user_input"
+// CHECK-NEXT:            %[[portDirection:.+]] = firrtl.string "input"
+// CHECK-NEXT:            %[[portWidth:.+]] = firrtl.integer 5
+// CHECK-NEXT:            %[[extraPortsObject:.+]] = firrtl.object.create(%[[portName]], %[[portDirection]], %[[portWidth]])
+// CHECK-NEXT:            %[[extraPorts:.+]] = firrtl.list.create %[[extraPortsObject]]
+// CHECK-NEXT:            %[[memName:.+]] = firrtl.string "m_ext"
+// CHECK-NEXT:            %[[depth:.+]] = firrtl.integer 16
+// CHECK-NEXT:            %[[width:.+]] = firrtl.integer 8
+// CHECK-NEXT:            %[[maskBits:.+]] = firrtl.integer 1
+// CHECK-NEXT:            %[[readPorts:.+]] = firrtl.integer 2
+// CHECK-NEXT:            %[[writePorts:.+]] = firrtl.integer 3
+// CHECK-NEXT:            %[[readwritePorts:.+]] = firrtl.integer 4
+// CHECK-NEXT:            %[[memWriteLatency:.+]] = firrtl.integer 1
+// CHECK-NEXT:            %[[memReadLatency:.+]] = firrtl.integer 1
+// CHECK-NEXT:            %[[ruwBehavior:.+]] = firrtl.string "Undefined"
+// CHECK-NEXT:            %[[inDut:.+]] = firrtl.bool true
+// CHECK-NEXT:            %[[memoryObject:.+]] = firrtl.object.create(%[[memName]], %[[depth]], %[[width]], %[[maskBits]], %[[readPorts]], %[[writePorts]], %[[readwritePorts]], %[[memWriteLatency]], %[[memReadLatency]], %[[ruwBehavior]], %[[hierarchy]], %[[inDut]], %[[extraPorts]], %[[instNames]])
+// CHECK-NEXT:            firrtl.propassign %[[memoryField]], %[[memoryObject]]
 
 // (2) Memory JSON -------------------------------------------------------------
 
@@ -720,16 +639,10 @@ firrtl.circuit "Foo" {
 
 // (1) OM Info -----------------------------------------------------------------
 // CHECK-LABEL:         firrtl.class @MemoryMetadata({{.*$}}
-// CHECK:                 %[[memoryObject:.+]] = firrtl.object @MemorySchema
-// CHECK:                 %[[#zero:]] = firrtl.integer 0
-// CHECK-NEXT:            %[[#r:]] = firrtl.object.subfield %[[memoryObject]][readPorts_in]
-// CHECK-NEXT:            firrtl.propassign %[[#r]], %[[#zero]]
-// CHECK-NEXT:            %[[#zero:]] = firrtl.integer 0
-// CHECK-NEXT:            %[[#w:]] = firrtl.object.subfield %[[memoryObject]][writePorts_in]
-// CHECK-NEXT:            firrtl.propassign %[[#w]], %[[#zero]]
-// CHECK-NEXT:            %[[#zero:]] = firrtl.integer 0
-// CHECK-NEXT:            %[[#rw:]] = firrtl.object.subfield %[[memoryObject]][readwritePorts_in]
-// CHECK-NEXT:            firrtl.propassign %[[#rw]], %[[#zero]]
+// CHECK:                 %[[#r:]] = firrtl.integer 0
+// CHECK-NEXT:            %[[#w:]] = firrtl.integer 0
+// CHECK-NEXT:            %[[#rw:]] = firrtl.integer 0
+// CHECK:                 firrtl.object.create({{.*}}, %[[#r]], %[[#w]], %[[#rw]],
 
 // (2) Memory JSON -------------------------------------------------------------
 // CHECK-LABEL:         emit.file "metadata{{/|\\\\}}seq_mems.json"
@@ -780,17 +693,11 @@ firrtl.circuit "Foo" {
 
 // (1) OM Info -----------------------------------------------------------------
 // CHECK-LABEL:         firrtl.class @MemoryMetadata({{.*$}}
-// CHECK:                 %[[memoryObject:.+]] = firrtl.object @MemorySchema
-// CHECK:                 firrtl.object.subfield %[[memoryObject]][maskBits_in]
-// CHECK:                 %[[#one:]] = firrtl.integer 1
-// CHECK-NEXT:            %[[#r:]] = firrtl.object.subfield %[[memoryObject]][readPorts_in]
-// CHECK-NEXT:            firrtl.propassign %[[#r]], %[[#one]]
-// CHECK-NEXT:            %[[#zero:]] = firrtl.integer 0
-// CHECK-NEXT:            %[[#w:]] = firrtl.object.subfield %[[memoryObject]][writePorts_in]
-// CHECK-NEXT:            firrtl.propassign %[[#w]], %[[#zero]]
-// CHECK-NEXT:            %[[#zero:]] = firrtl.integer 0
-// CHECK-NEXT:            %[[#rw:]] = firrtl.object.subfield %[[memoryObject]][readwritePorts_in]
-// CHECK-NEXT:            firrtl.propassign %[[#rw]], %[[#zero]]
+// CHECK:                 %[[#mask:]] = firrtl.integer 1{{$}}
+// CHECK-NEXT:            %[[#r:]] = firrtl.integer 1
+// CHECK-NEXT:            %[[#w:]] = firrtl.integer 0
+// CHECK-NEXT:            %[[#rw:]] = firrtl.integer 0
+// CHECK:                 firrtl.object.create({{.*}}, %[[#mask]], %[[#r]], %[[#w]], %[[#rw]],
 
 // (2) Memory JSON -------------------------------------------------------------
 // CHECK-LABEL:         emit.file "metadata{{/|\\\\}}seq_mems.json"
@@ -848,13 +755,9 @@ firrtl.circuit "Foo" {
 // CHECK-LABEL:         firrtl.class @MemoryMetadata({{.*$}}
 // CHECK:                 %[[#memIdPath:]] = firrtl.path instance distinct[[[#memId]]]<>
 // CHECK:                 firrtl.list.create %[[#memIdPath]]
-// CHECK:                 %[[memoryObject:.+]] = firrtl.object @MemorySchema
-// CHECK:                 %[[#a:]] = firrtl.integer 9001
-// CHECK-NEXT:            %[[#writeLatency:]] = firrtl.object.subfield %[[memoryObject]][writeLatency_in]
-// CHECK-NEXT:            firrtl.propassign %[[#writeLatency]], %[[#a]]
-// CHECK-NEXT:            %[[#b:]] = firrtl.integer 42
-// CHECK-NEXT:            %[[#readLatency:]] = firrtl.object.subfield %[[memoryObject]][readLatency_in]
-// CHECK-NEXT:            firrtl.propassign %[[#readLatency]], %[[#b]]
+// CHECK:                 %[[#writeLatency:]] = firrtl.integer 9001
+// CHECK-NEXT:            %[[#readLatency:]] = firrtl.integer 42
+// CHECK:                 firrtl.object.create({{.*}}, %[[#writeLatency]], %[[#readLatency]],
 
 // (2) Memory JSON -------------------------------------------------------------
 // CHECK-LABEL:         emit.file "metadata{{/|\\\\}}seq_mems.json"
@@ -955,19 +858,13 @@ firrtl.circuit "Foo" {
 //
 // CHECK-LABEL:         firrtl.class @MemoryMetadata({{.*$}}
 // CHECK:                 %[[#pathList:]] = firrtl.list.create : !firrtl.list<path>
-// CHECK:                 %[[memoryObject:.+]] = firrtl.object @MemorySchema(
-// CHECK:                 %[[#memPaths:]] = firrtl.object.subfield %[[memoryObject]][hierarchy_in]
-// CHECK-NEXT:            firrtl.propassign %[[#memPaths]], %[[#pathList]]
+// CHECK:                 firrtl.object.create({{.*}}, %[[#pathList]],
 //
 // CHECK:                 %[[#pathList:]] = firrtl.list.create : !firrtl.list<path>
-// CHECK:                 %[[memoryObject:.+]] = firrtl.object @MemorySchema(
-// CHECK:                 %[[#memPaths:]] = firrtl.object.subfield %[[memoryObject]][hierarchy_in]
-// CHECK-NEXT:            firrtl.propassign %[[#memPaths]], %[[#pathList]]
+// CHECK:                 firrtl.object.create({{.*}}, %[[#pathList]],
 //
 // CHECK:                 %[[#pathList:]] = firrtl.list.create : !firrtl.list<path>
-// CHECK:                 %[[memoryObject:.+]] = firrtl.object @MemorySchema(
-// CHECK:                 %[[#memPaths:]] = firrtl.object.subfield %[[memoryObject]][hierarchy_in]
-// CHECK-NEXT:            firrtl.propassign %[[#memPaths]], %[[#pathList]]
+// CHECK:                 firrtl.object.create({{.*}}, %[[#pathList]],
 
 // (2) Memory JSON -------------------------------------------------------------
 // CHECK-LABEL:         emit.file "metadata{{/|\\\\}}seq_mems.json"
@@ -1078,16 +975,12 @@ firrtl.circuit "Foo" {
 // CHECK:                 %[[#memIdPath:]] = firrtl.path instance distinct[[[#m1Id]]]<>
 // CHECK:                 %[[#unresolvablePath:]] = firrtl.path reference distinct[[[#]]]<>
 // CHECK:                 %[[#pathList:]] = firrtl.list.create %[[#memIdPath]], %[[#unresolvablePath]] : !firrtl.list<path>
-// CHECK:                 %[[memoryObject:.+]] = firrtl.object @MemorySchema(
-// CHECK:                 %[[#memPaths:]] = firrtl.object.subfield %[[memoryObject]][hierarchy_in]
-// CHECK-NEXT:            firrtl.propassign %[[#memPaths]], %[[#pathList]]
+// CHECK:                 firrtl.object.create({{.*}}, %[[#pathList]],
 //
 // CHECK:                 %[[#unresolvablePath:]] = firrtl.path reference distinct[[[#]]]<>
 // CHECK:                 %[[#memIdPath:]] = firrtl.path instance distinct[[[#m2_1Id]]]<>
 // CHECK:                 %[[#pathList:]] = firrtl.list.create %[[#unresolvablePath]], %[[#memIdPath]] : !firrtl.list<path>
-// CHECK:                 %[[memoryObject:.+]] = firrtl.object @MemorySchema(
-// CHECK:                 %[[#memPaths:]] = firrtl.object.subfield %[[memoryObject]][hierarchy_in]
-// CHECK-NEXT:            firrtl.propassign %[[#memPaths]], %[[#pathList]]
+// CHECK:                 firrtl.object.create({{.*}}, %[[#pathList]],
 
 // (2) Memory JSON -------------------------------------------------------------
 // CHECK-LABEL:         emit.file "metadata{{/|\\\\}}seq_mems.json"
@@ -1149,8 +1042,8 @@ firrtl.circuit "Foo" {
 
 //------------------------------------------------------------------ (1) OM Info
 // CHECK-LABEL:         firrtl.class @MemoryMetadata({{.*$}}
-// CHECK-COUNT-2:         %{{.+}} = firrtl.object @MemorySchema(
-// CHECK-NOT:             %{{.+}} = firrtl.object @MemorySchema(
+// CHECK-COUNT-2:         firrtl.object.create({{.*}} -> !firrtl.class<@MemorySchema(
+// CHECK-NOT:             firrtl.object.create({{.*}} -> !firrtl.class<@MemorySchema(
 
 //-------------------------------------------------------------- (2) Memory JSON
 // CHECK-LABEL:         emit.file "metadata{{/|\\\\}}seq_mems.json"
@@ -1196,10 +1089,8 @@ firrtl.circuit "RUWOld" {
 
 //------------------------------------------------------------------ (1) OM Info
 // CHECK-LABEL:         firrtl.class @MemoryMetadata({{.*$}}
-// CHECK:                 %[[memoryObject:.+]] = firrtl.object @MemorySchema
-// CHECK:                 %[[#a:]] = firrtl.string "Old"
-// CHECK-NEXT:            %[[#ruw:]] = firrtl.object.subfield %[[memoryObject]][ruwBehavior_in]
-// CHECK-NEXT:            firrtl.propassign %[[#ruw]], %[[#a]]
+// CHECK:                 %[[#ruw:]] = firrtl.string "Old"
+// CHECK:                 firrtl.object.create({{.*}}, %[[#ruw]],
 
 //-------------------------------------------------------------- (2) Memory JSON
 // CHECK-LABEL:         emit.file "metadata{{/|\\\\}}seq_mems.json"
@@ -1239,10 +1130,8 @@ firrtl.circuit "RUWNew" {
 
 //------------------------------------------------------------------ (1) OM Info
 // CHECK-LABEL:         firrtl.class @MemoryMetadata({{.*$}}
-// CHECK:                 %[[memoryObject:.+]] = firrtl.object @MemorySchema
-// CHECK:                 %[[#a:]] = firrtl.string "New"
-// CHECK-NEXT:            %[[#ruw:]] = firrtl.object.subfield %[[memoryObject]][ruwBehavior_in]
-// CHECK-NEXT:            firrtl.propassign %[[#ruw]], %[[#a]]
+// CHECK:                 %[[#ruw:]] = firrtl.string "New"
+// CHECK:                 firrtl.object.create({{.*}}, %[[#ruw]],
 
 //-------------------------------------------------------------- (2) Memory JSON
 // CHECK-LABEL:         emit.file "metadata{{/|\\\\}}seq_mems.json"

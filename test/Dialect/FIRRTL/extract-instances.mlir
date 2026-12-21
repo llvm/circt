@@ -60,7 +60,7 @@ firrtl.circuit "ExtractBlackBoxesSimple" attributes {annotations = [{class = "fi
   // CHECK:  firrtl.class @SiFive_Metadata(
   // CHECK-SAME: out %[[extractedInstances_field_0]]: !firrtl.class<@ExtractInstancesMetadata
   // CHECK-SAME: {
-  // CHECK:    %extract_instances_metadata = firrtl.object @ExtractInstancesMetadata(out [[bb_0_field:.+]]: !firrtl.class<@ExtractInstancesSchema
+  // CHECK:    %extract_instances_metadata = firrtl.object.create() : () -> !firrtl.class<@ExtractInstancesMetadata(out [[bb_0_field:.+]]: !firrtl.class<@ExtractInstancesSchema
   // CHECK:    firrtl.propassign %[[extractedInstances_field_0]], %extract_instances_metadata : !firrtl.class<@ExtractInstancesMetadata
   // CHECK:  }
 
@@ -74,18 +74,10 @@ firrtl.circuit "ExtractBlackBoxesSimple" attributes {annotations = [{class = "fi
   // CHECK:  firrtl.class @ExtractInstancesMetadata(out %[[bb_0_field]]: !firrtl.class<@ExtractInstancesSchema
   // CHECK-SAME: {
   // CHECK:    %[[V0:.+]] = firrtl.string "bb_0"
-  // CHECK:    %[[bb_0:.+]] = firrtl.object @ExtractInstancesSchema
-  // CHECK:    %[[V1:.+]] = firrtl.object.subfield %[[bb_0]][name_in]
-  // CHECK:    firrtl.propassign %[[V1]], %[[V0]] : !firrtl.string
-  // CHECK:    %[[V2:.+]] = firrtl.path instance distinct[0]<>
-  // CHECK:    %[[V3:.+]] = firrtl.object.subfield %[[bb_0]][path_in]
-  // CHECK:    firrtl.propassign %[[V3]], %[[V2]] : !firrtl.path
-  // CHECK:    %[[V4:.+]] = firrtl.object.subfield %[[bb_0]][filename_in]
-  // CHECK:    %[[V5:.+]] = firrtl.string "BlackBoxes.txt"
-  // CHECK:    firrtl.propassign %[[V4]], %[[V5]] : !firrtl.string
-  // CHECK:    %[[V6:.+]] = firrtl.object.subfield %bb_0[inst_name_in]
-  // CHECK:    %[[V7:.+]] = firrtl.string "bb"
-  // CHECK;    firrtl.propassign %[[V6]], %[[V7]] : !firrtl.string
+  // CHECK-NEXT: %[[V2:.+]] = firrtl.path instance distinct[0]<>
+  // CHECK-NEXT: %[[V5:.+]] = firrtl.string "BlackBoxes.txt"
+  // CHECK-NEXT: %[[V7:.+]] = firrtl.string "bb"
+  // CHECK-NEXT: %[[bb_0:.+]] = firrtl.object.create(%[[V0]], %[[V2]], %[[V5]], %[[V7]])
   // CHECK:    firrtl.propassign %[[bb_0_field]], %[[bb_0]]
   // CHECK:  }
 
@@ -612,8 +604,8 @@ firrtl.circuit "ExtractClockGatesComposed" attributes {annotations = [
     %dut_clock, %dut_en = firrtl.instance dut @DUTModule(in clock: !firrtl.clock, in en: !firrtl.uint<1>)
     firrtl.connect %dut_clock, %clock : !firrtl.clock, !firrtl.clock
     firrtl.connect %dut_en, %en : !firrtl.uint<1>, !firrtl.uint<1>
-    %sifive_metadata = firrtl.object @SiFive_Metadata()
-    // CHECK:  firrtl.object @SiFive_Metadata(
+    %sifive_metadata = firrtl.object.create() : () -> !firrtl.class<@SiFive_Metadata()>
+    // CHECK:  firrtl.object.create() : () -> !firrtl.class<@SiFive_Metadata(
     // CHECK-SAME: out extractedInstances_field0: !firrtl.class<@ExtractInstancesMetadata
     // CHECK-SAME: (out mem_wiring_0_field0: !firrtl.class<@ExtractInstancesSchema(in name_in: !firrtl.string, out name: !firrtl.string, in path_in: !firrtl.path, out path: !firrtl.path, in filename_in: !firrtl.string, out filename: !firrtl.string, in inst_name_in: !firrtl.string, out inst_name: !firrtl.string)>
     // CHECK-SAME: out clock_gate_0_field1: !firrtl.class<@ExtractInstancesSchema(in name_in: !firrtl.string, out name: !firrtl.string, in path_in: !firrtl.path, out path: !firrtl.path, in filename_in: !firrtl.string, out filename: !firrtl.string, in inst_name_in: !firrtl.string, out inst_name: !firrtl.string)>

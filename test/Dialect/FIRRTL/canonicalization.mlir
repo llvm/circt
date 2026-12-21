@@ -2522,6 +2522,23 @@ firrtl.module @MuxCanon10528(in %cond: !firrtl.uint<1>, out %out: !firrtl.clock)
   // CHECK: firrtl.matchingconnect %out, %[[CLK]]
 }
 
+// CHECK-LABEL: firrtl.module @MuxZeroWidthEnum
+firrtl.module @MuxZeroWidthEnum(
+  in %cond: !firrtl.uint<1>,
+  in %a: !firrtl.enum<A>,
+  in %b: !firrtl.enum<A>,
+  out %out0: !firrtl.enum<A>,
+  out %out1: !firrtl.enum<A>
+) {
+  // A zero-width enum has no constant form.
+  // CHECK: firrtl.mux(%cond, %a, %b)
+  // CHECK: firrtl.int.mux2cell(%cond, %a, %b)
+  %0 = firrtl.mux(%cond, %a, %b) : (!firrtl.uint<1>, !firrtl.enum<A>, !firrtl.enum<A>) -> !firrtl.enum<A>
+  %1 = firrtl.int.mux2cell(%cond, %a, %b) : (!firrtl.uint<1>, !firrtl.enum<A>, !firrtl.enum<A>) -> !firrtl.enum<A>
+  firrtl.matchingconnect %out0, %0 : !firrtl.enum<A>
+  firrtl.matchingconnect %out1, %1 : !firrtl.enum<A>
+}
+
 // CHECK-LABEL: firrtl.module @MuxShorten
 firrtl.module @MuxShorten(
   in %c1: !firrtl.uint<1>, in %c2: !firrtl.uint<1>,
@@ -2842,6 +2859,17 @@ firrtl.module @constReg(in %clock: !firrtl.clock,
   firrtl.connect %out, %r1 : !firrtl.uint<1>, !firrtl.uint<1>
   // CHECK:  %[[C11:.+]] = firrtl.constant 1 : !firrtl.uint<1>
   // CHECK:  firrtl.matchingconnect %out, %[[C11]]
+}
+
+// Do not forward through a wire when the source has a different type.
+// CHECK-LABEL: firrtl.module @SingleConnectWithTypeAlias
+firrtl.module @SingleConnectWithTypeAlias(in %in: !firrtl.uint<1>) {
+  // CHECK-NEXT: %w = firrtl.wire : !firrtl.alias<Bit, uint<1>>
+  // CHECK-NEXT: firrtl.matchingconnect %w, %in
+  // CHECK-NEXT: %n = firrtl.node interesting_name %w : !firrtl.alias<Bit, uint<1>>
+  %w = firrtl.wire : !firrtl.alias<Bit, uint<1>>
+  firrtl.matchingconnect %w, %in : !firrtl.alias<Bit, uint<1>>, !firrtl.uint<1>
+  %n = firrtl.node interesting_name %w : !firrtl.alias<Bit, uint<1>>
 }
 
 // CHECK-LABEL: firrtl.module @SingleConnectInWhen

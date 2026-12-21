@@ -14,6 +14,7 @@ include "circt/Dialect/MSFT/MSFTAttributes.td"
 include "circt/Dialect/MSFT/MSFTOpInterfaces.td"
 include "mlir/IR/SymbolInterfaces.td"
 include "circt/Dialect/HW/HWAttributesNaming.td"
+include "circt/Dialect/HW/HWOpInterfaces.td"
 include "circt/Dialect/HW/HWTypes.td"
 
 def DeclPhysicalRegionOp : MSFTOp<"physical_region",
@@ -137,7 +138,9 @@ def InstanceHierarchyOp : MSFTOp<"instance.hierarchy",
 def DynamicInstanceOp : MSFTOp<"instance.dynamic",
                                [ParentOneOf<["circt::msft::InstanceHierarchyOp",
                                              "circt::msft::DynamicInstanceOp"]>,
-                                NoTerminator]> {
+                                NoTerminator,
+                                DeclareOpInterfaceMethods<
+                                    InnerRefUserOpInterface>]> {
 
   let summary = "A module instance in the instance hierarchy";
   let description = [{

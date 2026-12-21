@@ -45,10 +45,10 @@
 
 static_assert(sizeof(void *) == 8, "Unsupported architecture");
 static_assert(sizeof(struct ArcState) == 32, "Unexpected ArcState size");
-static_assert(sizeof(struct ArcRuntimeModelInfo) == 32,
+static_assert(sizeof(struct ArcRuntimeModelInfo) == 56,
               "Unexpected ArcRuntimeModelInfo size");
 
-/// Allocate and initialize the state for a new instance of the given
+/// Allocate the zero-initialized state for a new instance of the given
 /// hardware model.
 ///
 /// After the end of simulation, the state must be deallocated by calling
@@ -63,12 +63,34 @@ arcRuntimeAllocateInstance(const struct ArcRuntimeModelInfo *model,
 /// Destroy and deallocate the state of a model instance.
 ARC_RUNTIME_EXPORT void arcRuntimeDeleteInstance(struct ArcState *instance);
 
-/// Pre-Eval hook. Must be called by the driver once before every `eval` step.
-ARC_RUNTIME_EXPORT void arcRuntimeOnEval(struct ArcState *instance);
+/// Run the model's initial procedures and start tracing.
+///
+/// Must be called once before the first `arcRuntimeEval`. Further calls have
+/// no effect. Returns the instance's termination status.
+ARC_RUNTIME_EXPORT uint64_t arcRuntimeInitialize(struct ArcState *instance);
 
-/// Must be called by the driver after the model's `initial` function and
-/// before the first `onEval` call.
-ARC_RUNTIME_EXPORT void arcRuntimeOnInitialized(struct ArcState *instance);
+/// Evaluate one step of the model.
+///
+/// Must be called after `arcRuntimeInitialize` and before
+/// `arcRuntimeFinalize`. Does nothing if the simulation has already been
+/// terminated. Returns the instance's termination status.
+ARC_RUNTIME_EXPORT uint64_t arcRuntimeEval(struct ArcState *instance);
+
+/// Run the model until it terminates or goes quiescent.
+///
+/// Repeatedly advances the simulation time to the model's next scheduled
+/// wakeup and evaluates the model, until the simulation is terminated or the
+/// model schedules no further wakeup. Must be called after
+/// `arcRuntimeInitialize` and before `arcRuntimeFinalize`. Does nothing if the
+/// simulation has already been terminated. Returns the instance's termination
+/// status.
+ARC_RUNTIME_EXPORT uint64_t arcRuntimeRun(struct ArcState *instance);
+
+/// Run the model's final procedures and finish tracing.
+///
+/// Must be called after `arcRuntimeInitialize`. Further calls have no effect.
+/// Returns the instance's termination status.
+ARC_RUNTIME_EXPORT uint64_t arcRuntimeFinalize(struct ArcState *instance);
 
 /// Return the API version of the runtime library.
 ARC_RUNTIME_EXPORT uint64_t arcRuntimeGetAPIVersion();

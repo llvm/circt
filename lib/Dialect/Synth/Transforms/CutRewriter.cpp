@@ -70,6 +70,7 @@ uint32_t LogicNetwork::getOrCreateIndex(Value value) {
   if (inserted) {
     indexToValue.push_back(value);
     gates.emplace_back(); // Will be filled in later
+    fanouts.push_back(0);
   }
   return it->second;
 }
@@ -114,6 +115,8 @@ uint32_t LogicNetwork::addGate(Operation *op, LogicNetworkGate::Kind kind,
                                Value result, ArrayRef<Signal> operands) {
   const uint32_t index = getOrCreateIndex(result);
   gates[index] = LogicNetworkGate(op, kind, operands);
+  for (const Signal &operand : operands)
+    ++fanouts[operand.getIndex()];
   return index;
 }
 
@@ -123,6 +126,7 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
       block->getArguments().size() + block->getOperations().size();
   indexToValue.reserve(estimatedSize);
   gates.reserve(estimatedSize);
+  fanouts.reserve(estimatedSize);
 
   auto handleSingleInputGate = [&](Operation *op, Value result,
                                    const Signal &inputSignal) {
@@ -141,7 +145,15 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
       addPrimaryInput(arg);
   }
 
+  auto recordOpaqueOpFanouts = [&](Operation *op) {
+    for (Value operand : op->getOperands()) {
+      if (operand.getType().isInteger(1) && hasIndex(operand))
+        ++fanouts[getIndex(operand)];
+    }
+  };
+
   auto handleOtherResults = [&](Operation *op) {
+    recordOpaqueOpFanouts(op);
     for (Value result : op->getResults()) {
       if (result.getType().isInteger(1) && !hasIndex(result))
         addPrimaryInput(result);
@@ -166,6 +178,7 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
       const Signal lhsSignal = getInvertibleSignal(logicOp, 0);
       const Signal rhsSignal = getInvertibleSignal(logicOp, 1);
       addGate(logicOp, kind, {lhsSignal, rhsSignal});
+      return success();
     }
     // Variadic gates with >2 inputs are treated as primary
     // inputs for now.
@@ -241,6 +254,7 @@ LogicalResult LogicNetwork::buildFromBlock(Block *block) {
                 handleOtherResults(choiceOp);
                 return success();
               }
+              recordOpaqueOpFanouts(choiceOp);
               addGate(choiceOp, LogicNetworkGate::Choice, choiceOp.getResult(),
                       {});
               return success();
@@ -261,9 +275,12 @@ void LogicNetwork::clear() {
   valueToIndex.clear();
   indexToValue.clear();
   gates.clear();
+  fanouts.clear();
   // Re-add the constant nodes (index 0 = const0, index 1 = const1)
   gates.emplace_back(nullptr, LogicNetworkGate::Constant);
   gates.emplace_back(nullptr, LogicNetworkGate::Constant);
+  fanouts.push_back(0);
+  fanouts.push_back(0);
   // Placeholders for constants in indexToValue
   indexToValue.push_back(Value()); // const0
   indexToValue.push_back(Value()); // const1
@@ -687,6 +704,63 @@ Cut Cut::getTrivialCut(uint32_t index) {
 }
 
 //===----------------------------------------------------------------------===//
+// MatchBinding
+//===----------------------------------------------------------------------===//
+
+MatchBinding::MatchBinding(ArrayRef<unsigned> patternInputToCutInput,
+                           unsigned inputNegation, unsigned outputNegation)
+    : patternInputToCutInput(patternInputToCutInput.begin(),
+                             patternInputToCutInput.end()),
+      inputNegation(inputNegation), outputNegation(outputNegation) {
+  for (unsigned cutInput : patternInputToCutInput) {
+    (void)cutInput;
+    assert(cutInput < patternInputToCutInput.size() &&
+           "cut input index out of range");
+  }
+}
+
+MatchBinding MatchBinding::getIdentity(unsigned numInputs) {
+  SmallVector<unsigned, 6> identity(numInputs);
+  for (auto [idx, mapped] : llvm::enumerate(identity))
+    mapped = idx;
+  return MatchBinding(identity, /*inputNegation=*/0, /*outputNegation=*/0);
+}
+
+unsigned
+MatchBinding::getPatternInputForCutInput(unsigned cutInputIndex) const {
+  const auto *it = llvm::find(patternInputToCutInput, cutInputIndex);
+  assert(it != patternInputToCutInput.end() && "cut input not bound");
+  return it - patternInputToCutInput.begin();
+}
+
+static MatchBinding computeMatchBinding(const NPNClass &cutNPN,
+                                        const NPNClass &patternNPN) {
+  assert(cutNPN.truthTable == patternNPN.truthTable &&
+         "NPN classes must share a canonical representative");
+  assert(cutNPN.inputPermutation.size() == patternNPN.inputPermutation.size() &&
+         "NPN classes must have the same number of inputs");
+
+  unsigned numInputs = cutNPN.inputPermutation.size();
+  SmallVector<unsigned, 6> patternInputToCutInput(numInputs);
+  unsigned inputNegation = 0;
+  for (unsigned canonicalInput = 0; canonicalInput < numInputs;
+       ++canonicalInput) {
+    unsigned patternInput = patternNPN.inputPermutation[canonicalInput];
+    unsigned cutInput = cutNPN.inputPermutation[canonicalInput];
+    patternInputToCutInput[patternInput] = cutInput;
+
+    bool negateInput =
+        ((cutNPN.inputNegation ^ patternNPN.inputNegation) >> canonicalInput) &
+        1u;
+    if (negateInput)
+      inputNegation |= 1u << patternInput;
+  }
+
+  return MatchBinding(patternInputToCutInput, inputNegation,
+                      cutNPN.outputNegation ^ patternNPN.outputNegation);
+}
+
+//===----------------------------------------------------------------------===//
 // MatchedPattern
 //===----------------------------------------------------------------------===//
 
@@ -707,7 +781,12 @@ const CutRewritePattern *MatchedPattern::getPattern() const {
 
 double MatchedPattern::getArea() const {
   assert(pattern && "Pattern must be set to get area");
-  return area;
+  return areaFlow;
+}
+
+ArrayRef<DelayType> MatchedPattern::getDelays() const {
+  assert(pattern && "Pattern must be set to get delays");
+  return match.getDelays();
 }
 
 //===----------------------------------------------------------------------===//
@@ -1347,96 +1426,106 @@ std::optional<MatchedPattern> CutRewriter::patternMatchCut(const Cut &cut) {
     return {};
 
   const auto &network = cutEnumerator.getLogicNetwork();
-  const CutRewritePattern *bestPattern = nullptr;
+  std::optional<MatchedPattern> bestMatch;
   SmallVector<DelayType, 4> inputArrivalTimes;
-  SmallVector<DelayType, 1> bestArrivalTimes;
-  double bestArea = 0.0;
+  MatchBinding identityBinding = MatchBinding::getIdentity(cut.getInputSize());
   inputArrivalTimes.reserve(cut.getInputSize());
-  bestArrivalTimes.reserve(cut.getOutputSize(network));
 
   // Compute arrival times for each input.
   if (failed(cut.getInputArrivalTimes(cutEnumerator, inputArrivalTimes)))
     return {};
 
-  auto computeArrivalTimeAndPickBest =
-      [&](const CutRewritePattern *pattern, const MatchResult &matchResult,
-          llvm::function_ref<unsigned(unsigned)> mapIndex) {
-        SmallVector<DelayType, 1> outputArrivalTimes;
-        // Compute the maximum delay for each output from inputs.
-        for (unsigned outputIndex = 0, outputSize = cut.getOutputSize(network);
-             outputIndex < outputSize; ++outputIndex) {
-          // Compute the arrival time for this output.
-          DelayType outputArrivalTime = 0;
-          auto delays = matchResult.getDelays();
-          for (unsigned inputIndex = 0, inputSize = cut.getInputSize();
-               inputIndex < inputSize; ++inputIndex) {
-            // Map pattern input i to cut input through NPN transformations
-            unsigned cutOriginalInput = mapIndex(inputIndex);
-            outputArrivalTime =
-                std::max(outputArrivalTime,
-                         delays[outputIndex * inputSize + inputIndex] +
-                             inputArrivalTimes[cutOriginalInput]);
-          }
+  // Compute the area-flow contribution from the cut inputs so that cuts
+  // covering internal logic nodes account for the area of their inputs.
+  double inputAreaFlow = 0.0;
+  for (uint32_t inputIndex : cut.inputs) {
+    if (isAlwaysCutInput(network, inputIndex))
+      continue;
+    const CutSet *cutSet = cutEnumerator.getCutSet(inputIndex);
+    if (!cutSet)
+      continue;
+    const Cut *bestInputCut = cutSet->getBestMatchedCut();
+    if (!bestInputCut)
+      continue;
+    const std::optional<MatchedPattern> &matched =
+        bestInputCut->getMatchedPattern();
+    if (!matched)
+      continue;
+    uint32_t fanout = std::max(1u, network.getFanout(inputIndex));
+    inputAreaFlow += matched->getArea() / static_cast<double>(fanout);
+  }
 
-          outputArrivalTimes.push_back(outputArrivalTime);
+  auto computeArrivalTimeAndPickBest = [&](const CutRewritePattern *pattern,
+                                           MatchResult matchResult,
+                                           MatchBinding binding) {
+    matchResult.setBinding(std::move(binding));
+    double areaFlow = matchResult.area + inputAreaFlow;
+    SmallVector<DelayType, 1> outputArrivalTimes;
+    // Compute the maximum delay for each output from inputs.
+    for (unsigned outputIndex = 0, outputSize = cut.getOutputSize(network);
+         outputIndex < outputSize; ++outputIndex) {
+      // Compute the arrival time for this output.
+      DelayType outputArrivalTime = 0;
+      auto delays = matchResult.getDelays();
+      for (unsigned inputIndex = 0, inputSize = cut.getInputSize();
+           inputIndex < inputSize; ++inputIndex) {
+        // Delays are in pattern pin order; arrivals are in cut input order.
+        unsigned cutOriginalInput =
+            matchResult.getBinding().getCutInputForPatternInput(inputIndex);
+        outputArrivalTime = std::max(
+            outputArrivalTime, delays[outputIndex * inputSize + inputIndex] +
+                                   inputArrivalTimes[cutOriginalInput]);
+      }
+
+      outputArrivalTimes.push_back(outputArrivalTime);
+    }
+
+    // Update the arrival time
+    if (!bestMatch || compareDelayAndArea(
+                          options.strategy, areaFlow, outputArrivalTimes,
+                          bestMatch->getArea(), bestMatch->getArrivalTimes())) {
+      LLVM_DEBUG({
+        llvm::dbgs() << "== Matched Pattern ==============\n";
+        llvm::dbgs() << "Matching cut: \n";
+        cut.dump(llvm::dbgs(), network);
+        llvm::dbgs() << "Found better pattern: " << pattern->getPatternName();
+        llvm::dbgs() << " with area flow: " << areaFlow;
+        llvm::dbgs() << " and input arrival times: ";
+        for (auto arrivalTime : inputArrivalTimes)
+          llvm::dbgs() << " " << arrivalTime;
+        llvm::dbgs() << " and arrival times: ";
+
+        for (auto arrivalTime : outputArrivalTimes) {
+          llvm::dbgs() << " " << arrivalTime;
         }
+        llvm::dbgs() << "\n";
+        llvm::dbgs() << "== Matched Pattern End ==============\n";
+      });
 
-        // Update the arrival time
-        if (!bestPattern ||
-            compareDelayAndArea(options.strategy, matchResult.area,
-                                outputArrivalTimes, bestArea,
-                                bestArrivalTimes)) {
-          LLVM_DEBUG({
-            llvm::dbgs() << "== Matched Pattern ==============\n";
-            llvm::dbgs() << "Matching cut: \n";
-            cut.dump(llvm::dbgs(), network);
-            llvm::dbgs() << "Found better pattern: "
-                         << pattern->getPatternName();
-            llvm::dbgs() << " with area: " << matchResult.area;
-            llvm::dbgs() << " and input arrival times: ";
-            for (unsigned i = 0; i < inputArrivalTimes.size(); ++i) {
-              llvm::dbgs() << " " << inputArrivalTimes[i];
-            }
-            llvm::dbgs() << " and arrival times: ";
-
-            for (auto arrivalTime : outputArrivalTimes) {
-              llvm::dbgs() << " " << arrivalTime;
-            }
-            llvm::dbgs() << "\n";
-            llvm::dbgs() << "== Matched Pattern End ==============\n";
-          });
-
-          bestArrivalTimes = std::move(outputArrivalTimes);
-          bestArea = matchResult.area;
-          bestPattern = pattern;
-        }
-      };
+      bestMatch.emplace(pattern, std::move(outputArrivalTimes), areaFlow,
+                        std::move(matchResult));
+    }
+  };
 
   for (auto &[patternNPN, pattern] : getMatchingPatternsFromTruthTable(cut)) {
     assert(patternNPN.truthTable.numInputs == cut.getInputSize() &&
            "Pattern input size must match cut input size");
-    auto matchResult = pattern->match(cutEnumerator, cut);
+    auto &cutNPN = cut.getNPNClass(options.npnTable);
+    MatchBinding binding = computeMatchBinding(cutNPN, patternNPN);
+    auto matchResult = pattern->match(cutEnumerator, cut, binding);
     if (!matchResult)
       continue;
-    auto &cutNPN = cut.getNPNClass(options.npnTable);
-
-    // Get the input mapping from pattern's NPN class to cut's NPN class
-    SmallVector<unsigned> inputMapping;
-    cutNPN.getInputPermutation(patternNPN, inputMapping);
-    computeArrivalTimeAndPickBest(pattern, *matchResult,
-                                  [&](unsigned i) { return inputMapping[i]; });
+    computeArrivalTimeAndPickBest(pattern, std::move(*matchResult),
+                                  std::move(binding));
   }
 
   for (const CutRewritePattern *pattern : patterns.nonNPNPatterns) {
-    if (auto matchResult = pattern->match(cutEnumerator, cut))
-      computeArrivalTimeAndPickBest(pattern, *matchResult,
-                                    [&](unsigned i) { return i; });
+    if (auto matchResult = pattern->match(cutEnumerator, cut, identityBinding))
+      computeArrivalTimeAndPickBest(pattern, std::move(*matchResult),
+                                    identityBinding);
   }
 
-  if (!bestPattern)
-    return {}; // No matching pattern found
-
-  return MatchedPattern(bestPattern, std::move(bestArrivalTimes), bestArea);
+  return bestMatch;
 }
 
 LogicalResult CutRewriter::runBottomUpRewrite(Operation *top) {
@@ -1483,8 +1572,8 @@ LogicalResult CutRewriter::runBottomUpRewrite(Operation *top) {
     auto *rootOp = network.getGate(bestCut->getRootIndex()).getOperation();
     rewriter.setInsertionPoint(rootOp);
     const auto &matchedPattern = bestCut->getMatchedPattern();
-    auto result = matchedPattern->getPattern()->rewrite(rewriter, cutEnumerator,
-                                                        *bestCut);
+    auto result = matchedPattern->getPattern()->rewrite(
+        rewriter, cutEnumerator, *bestCut, *matchedPattern);
     if (failed(result))
       return failure();
 

@@ -3,6 +3,7 @@ add_circt_dialect_library(CIRCTArcTransforms
   AllocateState.cpp
   ArcCanonicalizer.cpp
   Dedup.cpp
+  ExtractModelFunctions.cpp
   FindInitialVectors.cpp
   GenerateDriver.cpp
   InferContext.cpp
@@ -13,7 +14,7 @@ add_circt_dialect_library(CIRCTArcTransforms
   LatencyRetiming.cpp
   LowerArcsToFuncs.cpp
   LowerArrays.cpp
-  LowerClocksToFuncs.cpp
+  LowerContextOps.cpp
   LowerCoroutines.cpp
   LowerLUT.cpp
   LowerProcesses.cpp

@@ -41,3 +41,24 @@ hw.module @balance(in %a: i1, in %b: i1, in %c: i1, in %d: i1, in %e: i1, in %f:
     hw.output %5 : i1
 }
 
+// Cuts computing a constant are replaced by the constant. The ISOP of constant
+// true is a single cube without literals, and constant false has no cubes.
+// CHECK-LABEL: hw.module @constant_true
+hw.module @constant_true(in %a: i1, out o: i1) {
+    // CHECK-NOT: synth.aig
+    // CHECK: %[[TRUE:.*]] = hw.constant true
+    // CHECK-NEXT: hw.output %[[TRUE]]
+    %0 = synth.aig.and_inv %a, not %a : i1
+    %1 = synth.aig.and_inv not %0 : i1
+    hw.output %1 : i1
+}
+
+// CHECK-LABEL: hw.module @constant_false
+hw.module @constant_false(in %a: i1, out o: i1) {
+    // CHECK-NOT: synth.aig
+    // CHECK: %[[FALSE:.*]] = hw.constant false
+    // CHECK-NEXT: hw.output %[[FALSE]]
+    %0 = synth.aig.and_inv %a, not %a : i1
+    %1 = synth.aig.and_inv %0, %a : i1
+    hw.output %1 : i1
+}

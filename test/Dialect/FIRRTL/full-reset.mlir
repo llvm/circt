@@ -834,10 +834,10 @@ firrtl.circuit "NLA" {
       in %reset: !firrtl.asyncreset [{class = "circt.FullResetAnnotation", resetType = "async"}]
   ) {
     // CHECK:      %old = firrtl.regreset sym @old
-    // CHECK-SAME:   {circt.nonlocal = @path, class = "oldNLA"}
+    // CHECK-SAME:   {circt.nonlocal = @path_old, class = "oldNLA"}
     %old_r = firrtl.mem sym @old Undefined {
       annotations = [
-        {circt.nonlocal = @path, class = "oldNLA"}
+        {circt.nonlocal = @path_old, class = "oldNLA"}
       ],
       depth = 4 : i64,
       name = "old",
@@ -847,10 +847,10 @@ firrtl.circuit "NLA" {
     } : !firrtl.bundle<addr: uint<2>, en: uint<1>, clk: clock, data flip: uint<32>>
     // CHECK:      %new = firrtl.reg
     // CHECK-NOT:    sym
-    // CHECK-SAME:   {circt.nonlocal = @path, class = "newNLA"}
+    // CHECK-SAME:   {circt.nonlocal = @path_new, class = "newNLA"}
     %new_r = firrtl.mem Undefined {
       annotations = [
-        {circt.nonlocal = @path, class = "newNLA"}
+        {circt.nonlocal = @path_new, class = "newNLA"}
       ],
       depth = 4 : i64,
       name = "new",

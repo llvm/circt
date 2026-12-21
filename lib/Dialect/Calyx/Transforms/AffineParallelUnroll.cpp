@@ -335,6 +335,7 @@ struct AffineParallelUnrollPass
     : public circt::calyx::impl::AffineParallelUnrollBase<
           AffineParallelUnrollPass> {
   void getDependentDialects(DialectRegistry &registry) const override {
+    registry.insert<mlir::affine::AffineDialect>();
     registry.insert<mlir::scf::SCFDialect>();
     registry.insert<mlir::memref::MemRefDialect>();
   }

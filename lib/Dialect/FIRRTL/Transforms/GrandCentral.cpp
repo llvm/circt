@@ -2174,7 +2174,7 @@ void GrandCentralPass::runOnOperation() {
                        "(including companion):\n";
               });
 
-              for (auto &node : llvm::depth_first(companionNode)) {
+              for (auto *node : llvm::depth_first(companionNode)) {
                 auto mod = node->getModule();
 
                 // Check to see if we should change the output directory of a

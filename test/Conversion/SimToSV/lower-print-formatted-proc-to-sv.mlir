@@ -59,7 +59,7 @@ hw.module @all_format_fragments(
     // CHECK-NEXT: %[[STR:.+]] = sv.constantStr "literal string"
     // CHECK-NEXT: %[[SIGNED:.+]] = sv.system "signed"(%[[IVAL]]) : (i16) -> i16
     // CHECK-NEXT: %[[TIME:.+]] = sv.system.time : i64
-    // CHECK-NEXT: sv.write "dec=%6d hex=%04X oct=%-06o bin=%8b char=%c exp=%10.3e flt=%-8.2f gen=%.4g time=%0t path=%m esc=%M pct=%%%s"(%[[SIGNED]], %[[IVAL]], %[[IVAL]], %[[IVAL]], %[[CH]], %[[FVAL]], %[[FVAL]], %[[FVAL]], %[[TIME]], %[[STR]]) : i16, i16, i16, i16, i8, f64, f64, f64, i64, !hw.string
+    // CHECK-NEXT: sv.write "dec=%6d hex=%04X oct=%-06o bin=%8b char=%c exp=%10.3e flt=%-8.2f gen=%.4g time=%0t path=%m esc=%M pct=%%%s"(%[[SIGNED]], %[[IVAL]], %[[IVAL]], %[[IVAL]], %[[CH]], %[[FVAL]], %[[FVAL]], %[[FVAL]], %[[TIME]], %[[STR]]) : i16, i16, i16, i16, i8, f64, f64, f64, i64, !sv.string
     sim.proc.print %msg
   }
 }
@@ -68,14 +68,14 @@ hw.module @all_format_fragments(
 hw.module @dynamic_string_concat(in %clk : i1) {
   hw.triggered posedge %clk {
     %dynBase = sv.sformatf "dyn"
-    %dyn = "builtin.unrealized_conversion_cast"(%dynBase) : (!hw.string) -> !sim.dstring
+    %dyn = "builtin.unrealized_conversion_cast"(%dynBase) : (!sv.string) -> !sim.dstring
     %lhs = sim.string.literal "hello"
     %str = sim.string.concat (%lhs, %dyn)
     %fmt = sim.fmt.string %str specifierWidth 12 : !sim.dstring
     // CHECK: %[[DYN:.+]] = sv.sformatf "dyn"
     // CHECK-NEXT: %[[LHS:.+]] = sv.constantStr "hello"
-    // CHECK-NEXT: %[[STR:.+]] = sv.concat_str(%[[LHS]], %[[DYN]]) : !hw.string
-    // CHECK-NEXT: sv.write "%12s"(%[[STR]]) : !hw.string
+    // CHECK-NEXT: %[[STR:.+]] = sv.concat_str(%[[LHS]], %[[DYN]]) : !sv.string
+    // CHECK-NEXT: sv.write "%12s"(%[[STR]]) : !sv.string
     sim.proc.print %fmt
   }
 }
@@ -163,7 +163,7 @@ hw.module @print_to_file(in %clk : i1, in %idx : i8) {
     // CHECK: ^bb0(%[[IDX:.+]]: i8):
     // CHECK-NEXT: %[[UNSIGNED:.+]] = sv.system "unsigned"(%[[IDX]]) : (i8) -> i8
     // CHECK-NEXT: %[[FILENAME:.+]] = sv.sformatf "trace_%02d.log"(%[[UNSIGNED]]) : i8
-    // CHECK-NEXT: %[[FD:.+]] = sv.func.call.procedural @"__circt_lib_logging::FileDescriptor::get"(%[[FILENAME]]) : (!hw.string) -> i32
+    // CHECK-NEXT: %[[FD:.+]] = sv.func.call.procedural @"__circt_lib_logging::FileDescriptor::get"(%[[FILENAME]]) : (!sv.string) -> i32
     // CHECK-NEXT: sv.fwrite %[[FD]], "value=%02x"(%[[IDX]]) : i8
     sim.proc.print %msg to %file
     // CHECK-NEXT: sv.fflush fd %[[FD]]
@@ -179,7 +179,7 @@ hw.module @print_to_literal_file(in %clk : i1) {
     %file = sim.get_file %fileName
     %msg = sim.fmt.literal "value"
     // CHECK: %[[FILENAME:.+]] = sv.constantStr "static.log"
-    // CHECK-NEXT: %[[FD:.+]] = sv.func.call.procedural @"__circt_lib_logging::FileDescriptor::get"(%[[FILENAME]]) : (!hw.string) -> i32
+    // CHECK-NEXT: %[[FD:.+]] = sv.func.call.procedural @"__circt_lib_logging::FileDescriptor::get"(%[[FILENAME]]) : (!sv.string) -> i32
     // CHECK-NEXT: sv.fwrite %[[FD]], "value"
     sim.proc.print %msg to %file
     // CHECK-NEXT: sv.fflush fd %[[FD]]
@@ -202,7 +202,7 @@ hw.module @print_to_file_under_condition(in %clk : i1, in %idx : i8, in %en : i1
       // CHECK: ^bb0(%[[IDX:.+]]: i8, %[[EN:.+]]: i1):
       // CHECK-NEXT: %[[UNSIGNED:.+]] = sv.system "unsigned"(%[[IDX]]) : (i8) -> i8
       // CHECK-NEXT: %[[FILENAME:.+]] = sv.sformatf "trace_%02d.log"(%[[UNSIGNED]]) : i8
-      // CHECK-NEXT: %[[FD:.+]] = sv.func.call.procedural @"__circt_lib_logging::FileDescriptor::get"(%[[FILENAME]]) : (!hw.string) -> i32
+      // CHECK-NEXT: %[[FD:.+]] = sv.func.call.procedural @"__circt_lib_logging::FileDescriptor::get"(%[[FILENAME]]) : (!sv.string) -> i32
       // CHECK-NEXT: scf.if %[[EN]] {
       // CHECK-NEXT:   sv.fwrite %[[FD]], "enabled"
       sim.proc.print %msg to %file
@@ -219,7 +219,7 @@ hw.module @format_to_string_static(in %clk: i1) {
     %str = sim.string.format_to_string %lit
     %fmt = sim.fmt.string %str : !sim.dstring
     // CHECK: %[[STR:.+]] = sv.constantStr "hello"
-    // CHECK-NEXT: sv.write "%s"(%[[STR]]) : !hw.string
+    // CHECK-NEXT: sv.write "%s"(%[[STR]]) : !sv.string
     sim.proc.print %fmt
   }
 }
@@ -235,7 +235,7 @@ hw.module @format_to_string_dynamic(in %clk: i1, in %val: i8) {
     %fmt = sim.fmt.string %str : !sim.dstring
     // CHECK: ^bb0(%[[VAL:.+]]: i8):
     // CHECK-NEXT: %[[STR:.+]] = sv.sformatf "v=%02x"(%[[VAL]]) : i8
-    // CHECK-NEXT: sv.write "%s"(%[[STR]]) : !hw.string
+    // CHECK-NEXT: sv.write "%s"(%[[STR]]) : !sv.string
     sim.proc.print %fmt
   }
 }
@@ -247,7 +247,7 @@ hw.module @format_to_string_hier_path_only(in %clk: i1) {
     %str = sim.string.format_to_string %fmtin
     %fmt = sim.fmt.string %str : !sim.dstring
     // CHECK: %[[STR:.+]] = sv.sformatf "%m"
-    // CHECK-NEXT: sv.write "%s"(%[[STR]]) : !hw.string
+    // CHECK-NEXT: sv.write "%s"(%[[STR]]) : !sv.string
     sim.proc.print %fmt
   }
 }
@@ -266,7 +266,7 @@ hw.module @format_to_string_hier_path_with_arg(in %clk: i1, in %val: i8) {
     // CHECK: ^bb0(%[[VAL:.+]]: i8):
     // CHECK-NEXT: %[[UNSIGNED:.+]] = sv.system "unsigned"(%[[VAL]]) : (i8) -> i8
     // CHECK-NEXT: %[[STR:.+]] = sv.sformatf "path=%m val=%d"(%[[UNSIGNED]]) : i8
-    // CHECK-NEXT: sv.write "%s"(%[[STR]]) : !hw.string
+    // CHECK-NEXT: sv.write "%s"(%[[STR]]) : !sv.string
     sim.proc.print %fmt
   }
 }

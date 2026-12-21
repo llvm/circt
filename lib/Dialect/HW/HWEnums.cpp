@@ -12,6 +12,7 @@
 
 #include "circt/Dialect/HW/HWEnums.h"
 #include "mlir/IR/BuiltinAttributes.h"
+#include "mlir/IR/OpImplementation.h"
 
 using namespace circt;
 using namespace hw;

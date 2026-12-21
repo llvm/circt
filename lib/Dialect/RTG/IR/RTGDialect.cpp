@@ -17,22 +17,35 @@
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/DialectImplementation.h"
+#include "mlir/Transforms/InliningUtils.h"
 
 using namespace circt;
 using namespace rtg;
+
+namespace {
+struct RTGInlinerInterface : public mlir::DialectInlinerInterface {
+  using mlir::DialectInlinerInterface::DialectInlinerInterface;
+
+  bool isLegalToInline(mlir::Operation *, mlir::Region *, bool,
+                       mlir::IRMapping &) const final {
+    return true;
+  }
+
+  bool isLegalToInline(mlir::Region *, mlir::Region *, bool,
+                       mlir::IRMapping &) const final {
+    return true;
+  }
+};
+} // namespace
 
 //===----------------------------------------------------------------------===//
 // Dialect specification.
 //===----------------------------------------------------------------------===//
 
 void RTGDialect::initialize() {
+  addInterfaces<RTGInlinerInterface>();
   registerAttributes();
   registerTypes();
-  // Register operations.
-  addOperations<
-#define GET_OP_LIST
-#include "circt/Dialect/RTG/IR/RTG.cpp.inc"
-      >();
 }
 
 /// Registered hook to materialize a single constant operation from a given

@@ -16,6 +16,7 @@
 #include "circt/Dialect/Emit/EmitOps.h"
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/SV/SVOps.h"
+#include "circt/Dialect/SV/SVTypes.h"
 #include "circt/Dialect/Seq/SeqOps.h"
 #include "circt/Dialect/Sim/SimDialect.h"
 #include "circt/Dialect/Sim/SimOps.h"
@@ -78,7 +79,7 @@ struct SimTypeConverter : public TypeConverter {
       return IntegerType::get(type.getContext(), 32);
     });
     addConversion([&](DynamicStringType type) -> Type {
-      return hw::StringType::get(type.getContext());
+      return sv::StringType::get(type.getContext());
     });
   }
 };
@@ -700,7 +701,7 @@ LogicalResult appendFormatFragmentToSVFormat(Value fragment,
         }
         args.push_back(mlir::UnrealizedConversionCastOp::create(
                            builder, fmt.getLoc(),
-                           hw::StringType::get(builder.getContext()),
+                           sv::StringType::get(builder.getContext()),
                            fmt.getValue())
                            .getResult(0));
         return success();

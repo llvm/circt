@@ -2,6 +2,7 @@
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.add},cse))" | FileCheck %s --check-prefix=ALLOW_ADD
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.icmp}))" | FileCheck %s --check-prefix=ALLOW_ICMP
 // RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux,comb.add,comb.mul,comb.sub max-emulation-unknown-bits=7},cse))" | FileCheck %s --check-prefix=ALLOW_ARITH
+// RUN: circt-opt %s --pass-pipeline="builtin.module(hw.module(convert-comb-to-synth{additional-legal-ops=comb.xor,comb.or,comb.and,comb.mux adder-architecture=ripple-carry},cse))" | FileCheck %s --check-prefix=PASS_ARCH
 
 // CHECK-LABEL: @parity
 hw.module @parity(in %arg0: i4, out out: i1) {
@@ -125,6 +126,35 @@ hw.module @add_brent_kung(in %lhs: i4, in %rhs: i4, out out: i4) {
   // CHECK-NEXT: hw.output %[[RES]] : i4
   %0 = comb.add %lhs, %rhs {synth.test.arch = "BRENT-KUNG"} : i4
   hw.output %0 : i4
+}
+
+// Testing optimisations when lowering parallel prefix adds with constant bits
+// CHECK-LABEL: @dec_sklanskey
+hw.module @dec_sklanskey(in %lhs: i3, out out: i3) {
+  // CHECK-NEXT: %[[LHS0:.+]] = comb.extract %lhs from 0 : (i3) -> i1
+  // CHECK-NEXT: %[[LHS1:.+]] = comb.extract %lhs from 1 : (i3) -> i1
+  // CHECK-NEXT: %[[LHS2:.+]] = comb.extract %lhs from 2 : (i3) -> i1
+  // CHECK-NEXT: %[[TRUE:.+]] = hw.constant true
+  // Generate & Propagate Signals
+  // CHECK-NEXT: %[[P0:.+]] = comb.xor %[[LHS0]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[G0:.+]] = comb.and %[[LHS0]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[P1:.+]] = comb.xor %[[LHS1]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[G1:.+]] = comb.and %[[LHS1]], %[[TRUE]] : i1
+  // CHECK-NEXT: %[[P2:.+]] = comb.xor %[[LHS2]], %[[TRUE]] : i1
+  // CHECK-NEXT: comb.and %[[LHS2]], %[[TRUE]] : i1
+  // Reduction Tree
+  // CHECK-NEXT: %[[G10PRE:.+]] = comb.and %[[TRUE]], %[[G0]] : i1
+  // CHECK-NEXT: %[[G10:.+]] = comb.or %[[G1]], %[[G10PRE]] : i1
+  // CHECK-NEXT: comb.and %[[TRUE]], %[[TRUE]] : i1
+  // CHECK-NEXT: comb.and %[[TRUE]], %[[G10]] : i1
+  // Sum Completion
+  // CHECK-NEXT: %[[S1:.+]] = comb.xor %[[P1]], %[[G0]] : i1
+  // CHECK-NEXT: %[[S2:.+]] = comb.xor %[[P2]], %[[G10]] : i1
+  // CHECK-NEXT: %[[RES:.+]] = comb.concat %[[S2]], %[[S1]], %[[P0]] : i1, i1, i1
+  // CHECK-NEXT: hw.output %[[RES]] : i3
+  %c-1_i3 = hw.constant -1 : i3
+  %0 = comb.add %lhs, %c-1_i3 {synth.test.arch = "SKLANSKEY"} : i3
+  hw.output %0 : i3
 }
 
 // CHECK-LABEL: @add_17
@@ -740,4 +770,172 @@ hw.module @divmods_dynamic(in %lhs: i4, in %rhs: i4, out out_div: i4, out out_mo
   %div = comb.divs %lhs, %rhs : i4
   %mod = comb.mods %lhs, %rhs : i4
   hw.output %div, %mod : i4, i4
+}
+
+// By default, an 8-bit adder lowers to a Sklansky prefix tree (2-input XORs),
+// whereas adder-architecture=ripple-carry lowers it to a 3-input XOR + majority
+// chain. An op-level synth.test.arch attribute still overrides the pass option.
+// PASS_ARCH-LABEL: @add_8_pass_arch
+// PASS_ARCH: comb.xor bin %{{.+}}, %{{.+}} : i1
+// PASS_ARCH: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// CHECK-LABEL: @icmp_8_pass_arch
+// CHECK-NOT: synth.aig.and_inv
+// CHECK: hw.output
+// PASS_ARCH-LABEL: @icmp_8_pass_arch
+// PASS_ARCH: synth.aig.and_inv not
+// PASS_ARCH: comb.or bin
+// PASS_ARCH-LABEL: @add_8_op_overrides_pass_arch
+// PASS_ARCH-NOT: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// PASS_ARCH: hw.output
+hw.module @add_8_pass_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+  %0 = comb.add %lhs, %rhs : i8
+  hw.output %0 : i8
+}
+
+hw.module @icmp_8_pass_arch(in %lhs: i8, in %rhs: i8, out out: i1) {
+  %0 = comb.icmp ult %lhs, %rhs : i8
+  hw.output %0 : i1
+}
+
+hw.module @add_8_op_overrides_pass_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+  %0 = comb.add %lhs, %rhs {synth.test.arch = "SKLANSKEY"} : i8
+  hw.output %0 : i8
+}
+
+// An unrecognized synth.test.arch attribute falls back to the pass option
+// (and to the width heuristic when the pass option is default) instead of
+// crashing.
+// CHECK-LABEL: @add_8_invalid_op_arch
+// CHECK-NOT: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// CHECK: hw.output
+// PASS_ARCH-LABEL: @add_8_invalid_op_arch
+// PASS_ARCH: comb.xor bin %{{.+}}, %{{.+}}, %{{.+}} : i1
+// PASS_ARCH: hw.output
+hw.module @add_8_invalid_op_arch(in %lhs: i8, in %rhs: i8, out out: i8) {
+  %0 = comb.add %lhs, %rhs {synth.test.arch = "UNKNOWN"} : i8
+  hw.output %0 : i8
+}
+
+// CHECK-LABEL: @barrel_shifts
+// CHECK-NOT: comb.shl
+// CHECK-NOT: comb.shru
+// CHECK-NOT: comb.shrs
+// CHECK-DAG: comb.extract %amt from 0 : (i3) -> i1
+// CHECK-DAG: comb.extract %amt from 1 : (i3) -> i1
+// CHECK-DAG: comb.extract %amt from 2 : (i3) -> i1
+// CHECK: comb.mux
+// ALLOW_ICMP-LABEL: @barrel_shifts
+// ALLOW_ICMP-NOT: comb.icmp {{.*}} : i8
+// ALLOW_ICMP: comb.icmp ult %amt, %{{.+}} : i3
+hw.module @barrel_shifts(in %lhs: i8, in %amt: i3, out shl_out: i8, out shru_out: i8, out shrs_out: i8) {
+  %c0_i5 = hw.constant 0 : i5
+  %rhs = comb.concat %c0_i5, %amt : i5, i3
+  %shl = comb.shl %lhs, %rhs : i8
+  %shru = comb.shru %lhs, %rhs : i8
+  %shrs = comb.shrs %lhs, %rhs : i8
+  hw.output %shl, %shru, %shrs : i8, i8, i8
+}
+
+// Verify that a non-zero constant MSB chunk at a bit position >= maxShiftAmount
+// folds the shift directly to its out-of-bounds value without comparators or
+// multiplexers.
+// CHECK-LABEL: @barrel_shifts_oob_msb
+// CHECK-NOT: comb.shl
+// CHECK-NOT: comb.shru
+// CHECK-NOT: comb.shrs
+// CHECK-NOT: comb.mux
+// CHECK: %[[C0:.+]] = hw.constant 0 : i8
+// CHECK: %[[SIGN:.+]] = comb.extract %lhs from 7 : (i8) -> i1
+// CHECK: %[[REP:.+]] = comb.replicate %[[SIGN]] : (i1) -> i8
+// CHECK: hw.output %[[C0]], %[[C0]], %[[REP]] : i8, i8, i8
+// ALLOW_ICMP-LABEL: @barrel_shifts_oob_msb
+// ALLOW_ICMP-NOT: comb.icmp
+// ALLOW_ICMP-NOT: comb.mux
+hw.module @barrel_shifts_oob_msb(in %lhs: i8, in %amt: i3, out shl_out: i8, out shru_out: i8, out shrs_out: i8) {
+  %c1_i5 = hw.constant 1 : i5
+  %rhs = comb.concat %c1_i5, %amt : i5, i3
+  %shl = comb.shl %lhs, %rhs : i8
+  %shru = comb.shru %lhs, %rhs : i8
+  %shrs = comb.shrs %lhs, %rhs : i8
+  hw.output %shl, %shru, %shrs : i8, i8, i8
+}
+
+// Verify that trailing constant-zero LSB chunks are peeled from the bounds
+// check using ceiling division (`(amt << 2) <u 7` <=> `amt <u 2`).
+// CHECK-LABEL: @barrel_shifts_lsb_peel
+// CHECK-NOT: comb.shrs
+// ALLOW_ICMP-LABEL: @barrel_shifts_lsb_peel
+// ALLOW_ICMP-NOT: comb.icmp {{.*}} : i8
+// ALLOW_ICMP: %[[C2:.+]] = hw.constant -2 : i2
+// ALLOW_ICMP: comb.icmp ult %amt, %[[C2]] : i2
+hw.module @barrel_shifts_lsb_peel(in %lhs: i8, in %amt: i2, out shrs_out: i8) {
+  %c0_i4 = hw.constant 0 : i4
+  %c0_i2 = hw.constant 0 : i2
+  %rhs = comb.concat %c0_i4, %amt, %c0_i2 : i4, i2, i2
+  %shrs = comb.shrs %lhs, %rhs : i8
+  hw.output %shrs : i8
+}
+
+// Verify constant shift amounts fold directly to slices and padding without
+// comparators or multiplexers.
+// CHECK-LABEL: @const_shifts
+// CHECK-NEXT: %[[L_EXT:.+]] = comb.extract %lhs from 0 : (i8) -> i6
+// CHECK-NEXT: %[[C0_I2:.+]] = hw.constant 0 : i2
+// CHECK-NEXT: %[[L_RES:.+]] = comb.concat %[[L_EXT]], %[[C0_I2]] : i6, i2
+// CHECK-NEXT: %[[RU_EXT:.+]] = comb.extract %lhs from 2 : (i8) -> i6
+// CHECK-NEXT: %[[RU_RES:.+]] = comb.concat %[[C0_I2]], %[[RU_EXT]] : i2, i6
+// CHECK-NEXT: %[[SIGN:.+]] = comb.extract %lhs from 7 : (i8) -> i1
+// CHECK-NEXT: %[[RS_EXT:.+]] = comb.extract %lhs from 2 : (i8) -> i5
+// CHECK-NEXT: %[[RS_PAD:.+]] = comb.replicate %[[SIGN]] : (i1) -> i3
+// CHECK-NEXT: %[[RS_RES:.+]] = comb.concat %[[RS_PAD]], %[[RS_EXT]] : i3, i5
+// CHECK-NEXT: %[[C0_I8:.+]] = hw.constant 0 : i8
+// CHECK-NEXT: %[[RS_OOB:.+]] = comb.replicate %[[SIGN]] : (i1) -> i8
+// CHECK-NEXT: hw.output %lhs, %[[L_RES]], %[[RU_RES]], %[[RS_RES]], %[[C0_I8]], %[[RS_OOB]] : i8, i8, i8, i8, i8, i8
+hw.module @const_shifts(in %lhs: i8, out s0: i8, out shl2: i8, out shru2: i8, out shrs2: i8, out shl8: i8, out shrs7: i8) {
+  %c0 = hw.constant 0 : i8
+  %c2 = hw.constant 2 : i8
+  %c7 = hw.constant 7 : i8
+  %c8 = hw.constant 8 : i8
+  %s0 = comb.shl %lhs, %c0 : i8
+  %shl2 = comb.shl %lhs, %c2 : i8
+  %shru2 = comb.shru %lhs, %c2 : i8
+  %shrs2 = comb.shrs %lhs, %c2 : i8
+  %shl8 = comb.shl %lhs, %c8 : i8
+  %shrs7 = comb.shrs %lhs, %c7 : i8
+  hw.output %s0, %shl2, %shru2, %shrs2, %shl8, %shrs7 : i8, i8, i8, i8, i8, i8
+}
+
+// Verify non-power-of-two width retains the narrowed bounds check.
+// CHECK-LABEL: @barrel_shifts_non_pow2
+// CHECK-NOT: comb.shl
+// ALLOW_ICMP-LABEL: @barrel_shifts_non_pow2
+// ALLOW_ICMP-NOT: comb.icmp {{.*}} : i6
+// ALLOW_ICMP: %[[C6:.+]] = hw.constant -2 : i3
+// ALLOW_ICMP: comb.icmp ult %amt, %[[C6]] : i3
+hw.module @barrel_shifts_non_pow2(in %lhs: i6, in %amt: i3, out shl_out: i6) {
+  %c0_i3 = hw.constant 0 : i3
+  %rhs = comb.concat %c0_i3, %amt : i3, i3
+  %shl = comb.shl %lhs, %rhs : i6
+  hw.output %shl : i6
+}
+
+// Verify replicate peeling in shift amount bit extraction.
+// CHECK-LABEL: @barrel_shifts_replicate_peel
+// CHECK-NOT: comb.shl
+// CHECK-NOT: comb.extract %rep
+// CHECK: comb.mux %b
+hw.module @barrel_shifts_replicate_peel(in %lhs: i4, in %b: i1, out shl_out: i4) {
+  %c0_i2 = hw.constant 0 : i2
+  %rep = comb.replicate %b : (i1) -> i2
+  %rhs = comb.concat %c0_i2, %rep : i2, i2
+  %shl = comb.shl %lhs, %rhs : i4
+  hw.output %shl : i4
+}
+
+// Verify i1 signed right shift folds directly to %lhs without crashing.
+// CHECK-LABEL: @i1_shrs
+// CHECK-NEXT: hw.output %lhs : i1
+hw.module @i1_shrs(in %lhs: i1, in %rhs: i1, out out: i1) {
+  %shrs = comb.shrs %lhs, %rhs : i1
+  hw.output %shrs : i1
 }

@@ -2233,6 +2233,9 @@ ParseResult ClassOp::parse(OpAsmParser &parser, OperationState &result) {
 }
 
 LogicalResult ClassOp::verify() {
+  if (getLinkonceOdr() && getVisibility() != SymbolTable::Visibility::Public)
+    return emitOpError("linkonce_odr requires public visibility");
+
   for (auto operand : getBodyBlock()->getArguments()) {
     auto type = operand.getType();
     if (!isa<PropertyType>(type)) {
@@ -2613,9 +2616,7 @@ InstanceOp::cloneWithErasedPorts(const llvm::BitVector &erasures) {
       getAnnotations().getValue(), newPortAnnotations, getLayers(),
       getLowerToBind(), getDoNotPrint(), getInnerSymAttr());
 
-  if (auto outputFile = (*this)->getAttr("output_file"))
-    clone->setAttr("output_file", outputFile);
-
+  clone->setDiscardableAttrs(getOperation()->getDiscardableAttrDictionary());
   return clone;
 }
 
@@ -2718,9 +2719,7 @@ FInstanceLike InstanceOp::cloneWithInsertedPorts(
       getAnnotations().getValue(), newPortAnnos, getLayers(), getLowerToBind(),
       getDoNotPrint(), getInnerSymAttr());
 
-  if (auto outputFile = (*this)->getAttr("output_file"))
-    clone->setAttr("output_file", outputFile);
-
+  clone->setDiscardableAttrs(getOperation()->getDiscardableAttrDictionary());
   return clone;
 }
 
@@ -3292,9 +3291,7 @@ FInstanceLike InstanceChoiceOp::cloneWithInsertedPorts(
       ArrayAttr::get(context, newPortAnnos), getLayers(), getInnerSymAttr(),
       getInstanceMacroAttr());
 
-  if (auto outputFile = (*this)->getAttr("output_file"))
-    clone->setAttr("output_file", outputFile);
-
+  clone->setDiscardableAttrs(getOperation()->getDiscardableAttrDictionary());
   return clone;
 }
 
@@ -3331,9 +3328,7 @@ InstanceChoiceOp::cloneWithErasedPorts(const llvm::BitVector &erasures) {
       getAnnotationsAttr(), ArrayAttr::get(getContext(), newPortAnnotations),
       getLayers(), getInnerSymAttr(), getInstanceMacroAttr());
 
-  if (auto outputFile = (*this)->getAttr("output_file"))
-    clone->setAttr("output_file", outputFile);
-
+  clone->setDiscardableAttrs(getOperation()->getDiscardableAttrDictionary());
   return clone;
 }
 
@@ -4158,6 +4153,12 @@ void ObjectOp::getAsmResultNames(OpAsmSetValueNameFn setNameFn) {
 //===----------------------------------------------------------------------===//
 // ObjectCreateOp
 //===----------------------------------------------------------------------===//
+
+void ObjectCreateOp::build(OpBuilder &builder, OperationState &state,
+                           ClassLike klass, StringRef name, ValueRange inputs) {
+  build(builder, state, klass.getInstanceType(),
+        StringAttr::get(builder.getContext(), name), inputs);
+}
 
 LogicalResult ObjectCreateOp::verify() {
   unsigned inputIndex = 0;
@@ -5044,6 +5045,14 @@ void ListCreateOp::print(OpAsmPrinter &p) {
   p.printOperands(getElements());
   p.printOptionalAttrDict((*this)->getAttrs());
   p << " : " << getType();
+}
+
+LogicalResult RegistryInsertOp::verify() {
+  auto flow = foldFlow(getRegistry());
+  if (!isValidSrc(flow))
+    return emitOpError("registry has ")
+           << toString(flow) << ", expected source or duplex flow";
+  return success();
 }
 
 LogicalResult ListCreateOp::verify() {
@@ -6271,6 +6280,39 @@ FIRRTLType TailPrimOp::inferReturnType(FIRRTLType input, int64_t amount,
 // VerbatimExprOp
 //===----------------------------------------------------------------------===//
 
+/// Verify that every inner reference in a verbatim op's symbols resolves.
+static LogicalResult verifyVerbatimSymbols(Operation *op, ArrayAttr symbols,
+                                           hw::InnerRefNamespace &ns) {
+  for (auto symbol : symbols)
+    if (auto innerRef = dyn_cast<hw::InnerRefAttr>(symbol))
+      if (!ns.lookup(innerRef))
+        return op->emitError() << "inner symbol reference " << innerRef
+                               << " could not be found";
+  return success();
+}
+
+/// Verify that every symbol reference in a verbatim op's symbols resolves.
+static LogicalResult
+verifyVerbatimFlatSymbolRefs(Operation *op, ArrayAttr symbols,
+                             SymbolTableCollection &symbolTable) {
+  for (auto symbol : symbols)
+    if (auto flatRef = dyn_cast<FlatSymbolRefAttr>(symbol))
+      if (!symbolTable.lookupNearestSymbolFrom(op, flatRef))
+        return op->emitOpError("references nonexistent symbol '")
+               << flatRef.getValue() << "'";
+  return success();
+}
+
+LogicalResult VerbatimExprOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
+  return verifyVerbatimSymbols(getOperation(), getSymbols(), ns);
+}
+
+LogicalResult
+VerbatimExprOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  return verifyVerbatimFlatSymbolRefs(getOperation(), getSymbols(),
+                                      symbolTable);
+}
+
 void VerbatimExprOp::getAsmResultNames(
     function_ref<void(Value, StringRef)> setNameFn) {
   // If the text is macro like, then use a pretty name.  We only take the
@@ -6289,6 +6331,16 @@ void VerbatimExprOp::getAsmResultNames(
 //===----------------------------------------------------------------------===//
 // VerbatimWireOp
 //===----------------------------------------------------------------------===//
+
+LogicalResult VerbatimWireOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
+  return verifyVerbatimSymbols(getOperation(), getSymbols(), ns);
+}
+
+LogicalResult
+VerbatimWireOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  return verifyVerbatimFlatSymbolRefs(getOperation(), getSymbols(),
+                                      symbolTable);
+}
 
 void VerbatimWireOp::getAsmResultNames(
     function_ref<void(Value, StringRef)> setNameFn) {

@@ -287,6 +287,68 @@ rtg.test @testIndexToRegister() {
   func.call @dummy7(%31) : (!rtgtest.ireg) -> ()
 }
 
+// Tuple operations are the first aggregate cases in the ADT tests.
+// CHECK-LABEL: func.func @tuple_create_constant
+func.func @tuple_create_constant() -> !rtg.tuple<index, i1> {
+  %x = index.constant 4
+  %y = index.bool.constant true
+  // CHECK-NEXT: %{{.*}} = rtg.constant #rtg.tuple<4 : index, true> : !rtg.tuple<index, i1>
+  %tuple = rtg.tuple_create %x, %y : index, i1
+  func.return %tuple : !rtg.tuple<index, i1>
+}
+
+// CHECK-LABEL: func.func @tuple_extract_constant
+func.func @tuple_extract_constant() -> i1 {
+  %tuple = rtg.constant #rtg.tuple<3 : index, true> : !rtg.tuple<index, i1>
+  // CHECK-NEXT: %{{.*}} = rtg.constant true
+  %value = rtg.tuple_extract %tuple at 1 : !rtg.tuple<index, i1>
+  func.return %value : i1
+}
+
+// CHECK-LABEL: func.func @tuple_extract_from_create
+// CHECK-SAME: ([[FIRST:%.*]]: index, [[SECOND:%.*]]: i1)
+func.func @tuple_extract_from_create(%first: index, %second: i1) -> i1 {
+  %tuple = rtg.tuple_create %first, %second : index, i1
+  // CHECK: return [[SECOND]] : i1
+  %value = rtg.tuple_extract %tuple at 1 : !rtg.tuple<index, i1>
+  func.return %value : i1
+}
+
+// CHECK-LABEL: func.func @tuple_recreate_from_extracts
+// CHECK-SAME: ([[TUPLE:%.*]]: !rtg.tuple<index, i1>)
+func.func @tuple_recreate_from_extracts(%tuple: !rtg.tuple<index, i1>) -> !rtg.tuple<index, i1> {
+  %first = rtg.tuple_extract %tuple at 0 : !rtg.tuple<index, i1>
+  %second = rtg.tuple_extract %tuple at 1 : !rtg.tuple<index, i1>
+  %recreated = rtg.tuple_create %first, %second : index, i1
+  // CHECK: return [[TUPLE]] : !rtg.tuple<index, i1>
+  func.return %recreated : !rtg.tuple<index, i1>
+}
+
+// CHECK-LABEL: func.func @tuple_recreate_from_three_extracts
+// CHECK-SAME: ([[TUPLE:%.*]]: !rtg.tuple<index, i1, i8>)
+func.func @tuple_recreate_from_three_extracts(%tuple: !rtg.tuple<index, i1, i8>) -> !rtg.tuple<index, i1, i8> {
+  %first = rtg.tuple_extract %tuple at 0 : !rtg.tuple<index, i1, i8>
+  %second = rtg.tuple_extract %tuple at 1 : !rtg.tuple<index, i1, i8>
+  %third = rtg.tuple_extract %tuple at 2 : !rtg.tuple<index, i1, i8>
+  %recreated = rtg.tuple_create %first, %second, %third : index, i1, i8
+  // CHECK: return [[TUPLE]] : !rtg.tuple<index, i1, i8>
+  func.return %recreated : !rtg.tuple<index, i1, i8>
+}
+
+// Rebuilding only a prefix must not be replaced by the larger source tuple.
+// CHECK-LABEL: func.func @tuple_prefix_not_reduced
+// CHECK-SAME: ([[TUPLE:%.*]]: !rtg.tuple<index, i1, i8>)
+func.func @tuple_prefix_not_reduced(%tuple: !rtg.tuple<index, i1, i8>) -> !rtg.tuple<index, i1> {
+  %first = rtg.tuple_extract %tuple at 0 : !rtg.tuple<index, i1, i8>
+  %second = rtg.tuple_extract %tuple at 1 : !rtg.tuple<index, i1, i8>
+  %prefix = rtg.tuple_create %first, %second : index, i1
+  // CHECK-NEXT: [[FIRST:%.+]] = rtg.tuple_extract [[TUPLE]] at 0 : !rtg.tuple<index, i1, i8>
+  // CHECK-NEXT: [[SECOND:%.+]] = rtg.tuple_extract [[TUPLE]] at 1 : !rtg.tuple<index, i1, i8>
+  // CHECK-NEXT: [[PREFIX:%.+]] = rtg.tuple_create [[FIRST]], [[SECOND]] : index, i1
+  // CHECK-NEXT: return [[PREFIX]] : !rtg.tuple<index, i1>
+  func.return %prefix : !rtg.tuple<index, i1>
+}
+
 rtg.struct.decl @Point { x: index, y: i1 }
 
 // CHECK-LABEL: func.func @struct_create_constant
@@ -362,4 +424,65 @@ func.func @construct_and_match_variant(%payload: index) -> index {
   }
   // CHECK-NEXT: return %arg0 : index
   func.return %matched : index
+}
+
+// Folders: box first, then unbox.
+// CHECK-LABEL: func.func @env_box_constant
+func.func @env_box_constant() -> !rtg.env {
+  // CHECK-NEXT: %[[ENV:.*]] = rtg.constant #rtg.env<5 : index> : !rtg.env
+  // CHECK-NEXT: return %[[ENV]] : !rtg.env
+  %value = index.constant 5
+  %env = rtg.env_box %value : index
+  func.return %env : !rtg.env
+}
+
+// CHECK-LABEL: func.func @env_unbox_constant
+func.func @env_unbox_constant() -> index {
+  // CHECK-NEXT: %[[VALUE:.*]] = rtg.constant 7 : index
+  // CHECK-NEXT: return %[[VALUE]] : index
+  %env = rtg.constant #rtg.env<7 : index> : !rtg.env
+  %value = rtg.env_unbox %env : index
+  func.return %value : index
+}
+
+// A constant environment with a mismatched dynamic type must not fold away.
+// CHECK-LABEL: func.func @env_unbox_constant_mismatched_type
+func.func @env_unbox_constant_mismatched_type() -> i32 {
+  // CHECK-NEXT: %[[ENV:.*]] = rtg.constant #rtg.env<7 : index> : !rtg.env
+  // CHECK-NEXT: %[[VALUE:.*]] = rtg.env_unbox %[[ENV]] : i32
+  // CHECK-NEXT: return %[[VALUE]] : i32
+  %env = rtg.constant #rtg.env<7 : index> : !rtg.env
+  %value = rtg.env_unbox %env : i32
+  func.return %value : i32
+}
+
+// Canonicalizers: simplify round trips, then check a mismatched round trip.
+// CHECK-LABEL: func.func @env_unbox_box(
+// CHECK-SAME: %[[INPUT:.*]]: index
+func.func @env_unbox_box(%value: index) -> index {
+  // CHECK-NEXT: return %[[INPUT]] : index
+  %env = rtg.env_box %value : index
+  %unboxed = rtg.env_unbox %env : index
+  func.return %unboxed : index
+}
+
+// CHECK-LABEL: func.func @env_box_unbox(
+// CHECK-SAME: %[[ENV:.*]]: !rtg.env
+func.func @env_box_unbox(%env: !rtg.env) -> !rtg.env {
+  // CHECK-NEXT: return %[[ENV]] : !rtg.env
+  %value = rtg.env_unbox %env : index
+  %boxed = rtg.env_box %value : index
+  func.return %boxed : !rtg.env
+}
+
+// A mismatched unbox is invalid at elaboration time and must not fold away.
+// CHECK-LABEL: func.func @env_unbox_mismatched_type(
+// CHECK-SAME: %[[INPUT:.*]]: index
+func.func @env_unbox_mismatched_type(%value: index) -> i32 {
+  // CHECK: %[[ENV:.*]] = rtg.env_box %[[INPUT]] : index
+  // CHECK-NEXT: %[[VALUE:.*]] = rtg.env_unbox %[[ENV]] : i32
+  // CHECK-NEXT: return %[[VALUE]] : i32
+  %env = rtg.env_box %value : index
+  %unboxed = rtg.env_unbox %env : i32
+  func.return %unboxed : i32
 }

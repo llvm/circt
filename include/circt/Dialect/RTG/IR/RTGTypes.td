@@ -252,6 +252,15 @@ def TupleType : RTGTypeDef<"Tuple"> {
   let assemblyFormat = "(`<` $fieldTypes^ `>`)?";
 }
 
+def EnvType : RTGTypeDef<"Env"> {
+  let summary = "opaque closure environment";
+  let description = [{
+    An opaque, type-erased environment value used by closure wrappers.
+  }];
+
+  let mnemonic = "env";
+}
+
 def StringType : RTGTypeDef<"String"> {
   let summary = "a string type";
 

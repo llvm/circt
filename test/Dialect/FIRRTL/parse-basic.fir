@@ -1803,6 +1803,8 @@ circuit PropEqReferences :
     input ref : AnyRef
     output classEq : Bool
     output anyRefEq : Bool
+    output classAnyRefEq : Bool
+    output anyRefClassEq : Bool
 
     ; CHECK: [[CLASS_EQ:%.+]] = firrtl.prop.eq %obj, %obj : !firrtl.class<@Foo()>
     ; CHECK: firrtl.propassign %classEq, [[CLASS_EQ]]
@@ -1811,6 +1813,16 @@ circuit PropEqReferences :
     ; CHECK: [[ANYREF_EQ:%.+]] = firrtl.prop.eq %ref, %ref : !firrtl.anyref
     ; CHECK: firrtl.propassign %anyRefEq, [[ANYREF_EQ]]
     propassign anyRefEq, prop_eq(ref, ref)
+
+    ; CHECK: [[CLASS_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Foo()>
+    ; CHECK-NEXT: [[CLASS_ANYREF_EQ:%.+]] = firrtl.prop.eq [[CLASS_REF]], %ref : !firrtl.anyref
+    ; CHECK-NEXT: firrtl.propassign %classAnyRefEq, [[CLASS_ANYREF_EQ]]
+    propassign classAnyRefEq, prop_eq(obj, ref)
+
+    ; CHECK: [[CLASS_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Foo()>
+    ; CHECK-NEXT: [[ANYREF_CLASS_EQ:%.+]] = firrtl.prop.eq %ref, [[CLASS_REF]] : !firrtl.anyref
+    ; CHECK-NEXT: firrtl.propassign %anyRefClassEq, [[ANYREF_CLASS_EQ]]
+    propassign anyRefClassEq, prop_eq(ref, obj)
 
 ;// -----
 FIRRTL version 5.0.0
@@ -2702,9 +2714,30 @@ circuit WireDomains:
 ;// -----
 FIRRTL version 7.0.0
 circuit RegistryType:
+  ; CHECK-LABEL: firrtl.class private @Item
+  class Item:
+    output items: Registry<Integer>
+    ; CHECK: [[CLASS_ITEMS:%.+]] = firrtl.registry.create : !firrtl.registry<integer>
+    ; CHECK: firrtl.propassign %items, [[CLASS_ITEMS]] : !firrtl.registry<integer>
+    registry local : Registry<Integer>
+    propassign items, local
+
   ; CHECK-LABEL: firrtl.domain @RegistryDomain
   ; CHECK-SAME:    #firrtl.domain.field<"clockGates", !firrtl.registry<path>>
   domain RegistryDomain:
     clockGates: Registry<Path>
 
+  ; CHECK-LABEL: firrtl.module @RegistryType
   public module RegistryType:
+    input ref: AnyRef
+    input obj: Inst<Item>
+    output objects: Registry<AnyRef>
+    ; CHECK: [[ITEMS:%.+]] = firrtl.registry.create : !firrtl.registry<anyref>
+    ; CHECK: firrtl.propassign %objects, [[ITEMS]] : !firrtl.registry<anyref>
+    registry local : Registry<AnyRef>
+    propassign objects, local
+    ; CHECK: firrtl.registry.insert [[ITEMS]], %ref
+    registry_insert local, ref
+    ; CHECK: [[OBJECT_REF:%.+]] = firrtl.object.anyref_cast %obj : !firrtl.class<@Item(out items: !firrtl.registry<integer>)>
+    ; CHECK-NEXT: firrtl.registry.insert [[ITEMS]], [[OBJECT_REF]] : !firrtl.registry<anyref>
+    registry_insert local, obj

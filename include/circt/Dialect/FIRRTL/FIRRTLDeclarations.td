@@ -770,11 +770,26 @@ def ObjectCreateOp : FIRRTLOp<"object.create", [
   }];
   let arguments = (ins StrAttr:$name, Variadic<PropertyType>:$inputs);
   let results = (outs ClassType:$result);
+  let builders = [
+    OpBuilder<(ins "ClassLike":$klass, "StringRef":$name,
+                   CArg<"ValueRange", "{}">:$inputs)>
+  ];
   let hasVerifier = 1;
   let assemblyFormat = [{
     `(` $inputs `)` `` custom<ImplicitSSAName>(attr-dict) `:`
     functional-type($inputs, $result)
   }];
+}
+
+def RegistryCreateOp : FIRRTLOp<"registry.create", [
+    ParentOneOf<["FModuleOp", "ClassOp"]>]> {
+  let summary = "Create an empty registry";
+  let description = [{
+    Creates a fresh, empty registry. A registry is an unordered, append-only
+    collection that retains duplicate values.
+  }];
+  let results = (outs Res<RegistryType, "", [MemAlloc]>:$result);
+  let assemblyFormat = "attr-dict `:` qualified(type($result))";
 }
 
 def DomainCreateAnonOp

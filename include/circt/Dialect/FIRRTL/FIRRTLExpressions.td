@@ -1040,7 +1040,9 @@ def Mux4CellIntrinsicOp : PrimOp<"int.mux4cell"> {
 //===----------------------------------------------------------------------===//
 
 def VerbatimExprOp : FIRRTLOp<"verbatim.expr",
-                              [Pure, HasCustomSSAName]> {
+    [Pure, HasCustomSSAName,
+     DeclareOpInterfaceMethods<InnerRefUserOpInterface>,
+     DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
   let summary = "Expression that expands to a value given SystemVerilog text";
   let description = [{
     This operation produces a typed value expressed by a string of
@@ -1073,7 +1075,9 @@ def VerbatimExprOp : FIRRTLOp<"verbatim.expr",
 }
 
 def VerbatimWireOp : FIRRTLOp<"verbatim.wire",
-                              [Pure, HasCustomSSAName]> {
+    [Pure, HasCustomSSAName,
+     DeclareOpInterfaceMethods<InnerRefUserOpInterface>,
+     DeclareOpInterfaceMethods<SymbolUserOpInterface>]> {
   let summary = "Expression with wire semantics that expands to a value given "
                 "SystemVerilog text";
   let description = [{

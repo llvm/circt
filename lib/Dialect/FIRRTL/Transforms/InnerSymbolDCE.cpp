@@ -10,10 +10,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "circt/Dialect/FIRRTL/FIRRTLOpInterfaces.h"
+#include "circt/Dialect/FIRRTL/FIRRTLOps.h"
 #include "circt/Dialect/FIRRTL/Passes.h"
 #include "circt/Dialect/HW/HWAttributes.h"
 #include "circt/Dialect/HW/InnerSymbolTable.h"
-#include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Threading.h"
 #include "mlir/Pass/Pass.h"
 #include "llvm/Support/Debug.h"
@@ -114,13 +114,11 @@ void InnerSymbolDCEPass::removeInnerSyms(FModuleLike mod) {
 }
 
 void InnerSymbolDCEPass::runOnOperation() {
-  // Run on the top-level ModuleOp to include any VerbatimOps that aren't
-  // wrapped in a CircuitOp.
-  ModuleOp topModule = getOperation();
+  CircuitOp circuit = getOperation();
 
-  // Traverse the entire IR once.
+  // Traverse the entire circuit once.
   SmallVector<FModuleLike> modules;
-  topModule.walk([&](Operation *op) {
+  circuit.walk([&](Operation *op) {
     // Find all InnerRefAttrs.
     for (NamedAttribute namedAttr : op->getAttrs())
       findInnerRefs(namedAttr.getValue());
@@ -134,4 +132,6 @@ void InnerSymbolDCEPass::runOnOperation() {
   // dead code.
   parallelForEach(&getContext(), modules,
                   [&](FModuleLike mod) { removeInnerSyms(mod); });
+
+  innerRefs.clear();
 }

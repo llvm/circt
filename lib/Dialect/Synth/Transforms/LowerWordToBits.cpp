@@ -22,6 +22,7 @@
 #include "mlir/Pass/Pass.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/KnownBits.h"
@@ -129,6 +130,14 @@ private:
   /// Cache for lowered values (multi-bit -> vector of single-bit values)
   llvm::MapVector<Value, SmallVector<Value>> loweredValues;
 
+  /// Lazy per-bit cache and cumulative LSB-first operand prefix widths for wide
+  /// `comb.concat` operations.
+  struct CachedConcatInfo {
+    SmallVector<size_t> prefixWidths;
+    SmallVector<Value> bits;
+  };
+  llvm::DenseMap<Value, CachedConcatInfo> cachedConcats;
+
   /// Cache for computed known bits information
   llvm::MapVector<Value, llvm::KnownBits> knownBits;
 
@@ -159,23 +168,24 @@ const llvm::KnownBits &BitBlaster::computeKnownBits(Value value) {
     return insertKnownBits(value, llvm::KnownBits(width));
 
   llvm::KnownBits result(width);
-  if (auto logicOp = dyn_cast<BooleanLogicOpInterface>(op))
+  if (auto logicOp = dyn_cast<BooleanLogicOpInterface>(op)) {
     result =
         logicOp.computeKnownBits([&](unsigned i) -> const llvm::KnownBits & {
           return computeKnownBits(logicOp.getInput(i));
         });
-  else if (auto choice = dyn_cast<ChoiceOp>(op)) {
+  } else if (auto choice = dyn_cast<ChoiceOp>(op)) {
     result = computeKnownBits(choice.getInputs().front());
     for (auto input : choice.getInputs().drop_front()) {
-      auto known = computeKnownBits(input);
+      const llvm::KnownBits &known = computeKnownBits(input);
       result.One |= known.One;
       result.Zero |= known.Zero;
     }
   } else {
-    // For other operations, use the standard known bits computation
-    // TODO: This is not optimal as it has a depth limit and does not check
-    // cached results.
-    result = comb::computeKnownBits(value);
+    // Delegate Comb and HW operations to `comb::computeKnownBits` using our
+    // memoized `knownBits` table to avoid depth limits and redundant work.
+    result = comb::computeKnownBits(
+        value, [&](Value operand) { return computeKnownBits(operand); },
+        [&](Value v) { return knownBits.contains(v); });
   }
 
   return insertKnownBits(value, std::move(result));
@@ -185,6 +195,9 @@ Value BitBlaster::extractBit(Value value, size_t index) {
   if (hw::getBitWidth(value.getType()) <= 1)
     return value;
 
+  if (auto *it = loweredValues.find(value); it != loweredValues.end())
+    return it->second[index];
+
   auto *op = value.getDefiningOp();
 
   // If the value is a block argument, extract the bit.
@@ -193,6 +206,37 @@ Value BitBlaster::extractBit(Value value, size_t index) {
 
   return TypeSwitch<Operation *, Value>(op)
       .Case<comb::ConcatOp>([&](comb::ConcatOp op) {
+        if (op.getNumOperands() > 16) {
+          auto it = cachedConcats.find(value);
+          if (it == cachedConcats.end()) {
+            int64_t totalWidth = hw::getBitWidth(value.getType());
+            assert(totalWidth >= 0 && "expected a type with known bitwidth");
+            CachedConcatInfo info;
+            info.bits.resize(static_cast<size_t>(totalWidth));
+            info.prefixWidths.reserve(op.getNumOperands());
+            size_t cumWidth = 0;
+            for (Value operand : llvm::reverse(op.getOperands())) {
+              int64_t opWidth = hw::getBitWidth(operand.getType());
+              assert(opWidth >= 0 && "expected a type with known bitwidth");
+              cumWidth += static_cast<size_t>(opWidth);
+              info.prefixWidths.push_back(cumWidth);
+            }
+            it = cachedConcats.try_emplace(value, std::move(info)).first;
+          }
+          if (Value cached = it->second.bits[index])
+            return cached;
+          const SmallVector<size_t> &prefixWidths = it->second.prefixWidths;
+          const size_t *upper = llvm::upper_bound(prefixWidths, index);
+          assert(upper != prefixWidths.end() && "index out of bounds");
+          size_t revIdx = static_cast<size_t>(upper - prefixWidths.begin());
+          size_t offset = revIdx > 0 ? prefixWidths[revIdx - 1] : 0;
+          Value operand = op.getOperand(op.getNumOperands() - 1 - revIdx);
+          Value bit = extractBit(operand, index - offset);
+          // Re-lookup `value` because recursive `extractBit` calls may grow
+          // `cachedConcats` and invalidate `it`.
+          cachedConcats[value].bits[index] = bit;
+          return bit;
+        }
         for (auto operand : llvm::reverse(op.getOperands())) {
           auto width = hw::getBitWidth(operand.getType());
           assert(width >= 0 && "operand has zero width");
@@ -203,8 +247,13 @@ Value BitBlaster::extractBit(Value value, size_t index) {
         llvm_unreachable("index out of bounds");
       })
       .Case<comb::ExtractOp>([&](comb::ExtractOp ext) {
-        return extractBit(ext.getInput(),
-                          static_cast<size_t>(ext.getLowBit()) + index);
+        Value input = ext.getInput();
+        size_t bitIdx = static_cast<size_t>(ext.getLowBit()) + index;
+        while (auto innerExt = input.getDefiningOp<comb::ExtractOp>()) {
+          bitIdx += static_cast<size_t>(innerExt.getLowBit());
+          input = innerExt.getInput();
+        }
+        return extractBit(input, bitIdx);
       })
       .Case<comb::ReplicateOp>([&](comb::ReplicateOp op) {
         return extractBit(op.getInput(),

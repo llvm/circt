@@ -12,6 +12,7 @@
 #include "circt/Dialect/FIRRTL/FIRRTLInstanceGraph.h"
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/Support/Compiler.h"
 
 namespace circt {
 namespace firrtl {
@@ -55,7 +56,9 @@ public:
 
   LogicalResult run();
 
-  void dump() const;
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+  LLVM_DUMP_METHOD void dump() const;
+#endif
 
 private:
   // -- The plan data model --------------------------------------------
@@ -274,7 +277,9 @@ private:
     return clone ? clone : inst;
   }
 
-  void dumpPlan() const;
+#if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
+  LLVM_DUMP_METHOD void dumpPlan() const;
+#endif
 
   // -- plan() dispatched handlers ---------------------------------------
 
