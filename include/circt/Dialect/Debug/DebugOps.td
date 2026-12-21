@@ -15,6 +15,7 @@ include "mlir/Interfaces/InferTypeOpInterface.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
 include "mlir/IR/EnumAttr.td"
 include "mlir/IR/OpBase.td"
+include "mlir/IR/SymbolInterfaces.td"
 
 class DebugOp<string mnemonic, list<Trait> traits = []> :
   Op<DebugDialect, mnemonic, traits>;
@@ -47,9 +48,8 @@ def ScopeOp : DebugOp<"scope"> {
     hierarchy. They can also be used to model things like control flow scopes,
     call stacks, and other source-language concepts.
 
-    The `scope` operand of any debug dialect operation must be defined locally
-    by a `dbg.scope` operation. It cannot be a block argument. (This is intended
-    as a temporary restriction, to be lifted in the future.)
+    A local `dbg.scope`, `dbg.instance`, or `dbg.current_scope` operation
+    supplies the optional parent scope.
   }];
   let arguments = (ins
     StrAttr:$instanceName,
@@ -59,6 +59,60 @@ def ScopeOp : DebugOp<"scope"> {
   let results = (outs ScopeType:$result);
   let assemblyFormat = [{
     $instanceName `,` $moduleName (`scope` $scope^)? attr-dict
+  }];
+}
+
+
+def CurrentScopeOp : DebugOp<"current_scope", [Pure]> {
+  let summary = "Return the implicit scope of the enclosing module";
+  let results = (outs ScopeType:$result);
+  let assemblyFormat = "attr-dict";
+}
+
+
+def ModuleOp : DebugOp<"module", [SymbolName, SymbolVisibility, Symbol]> {
+  let summary = "Describe a source module independently of its hardware module";
+  let description = [{
+    The symbol identifies the source module even after inlining removes its
+    hardware definition. The `name` entry gives the source module name.
+
+    ```mlir
+    dbg.module @LeafInfo {name = "SourceLeaf"}
+    ```
+  }];
+  let arguments = (ins
+    SymbolNameAttr:$sym_name,
+    OptionalAttr<StrAttr>:$sym_visibility,
+    DictionaryAttr:$metadata
+  );
+  let assemblyFormat = "$sym_name $metadata prop-dict attr-dict";
+  let hasVerifier = 1;
+}
+
+
+def InstanceOp : DebugOp<"instance", [SymbolUserOpInterface]> {
+  let summary = "Define the debug scope of a source instance";
+  let description = [{
+    Like `dbg.scope`, this operation creates a child scope. The symbol
+    reference points to a `dbg.module` shared by instances of the same
+    source module.
+
+    ```mlir
+    %left = dbg.instance "left", @LeafInfo
+    dbg.variable "x", %x scope %left : i8
+    ```
+  }];
+  let arguments = (ins
+    StrAttr:$instanceName,
+    FlatSymbolRefAttr:$moduleRef,
+    Optional<ScopeType>:$scope
+  );
+  let results = (outs ScopeType:$result);
+  let assemblyFormat = [{
+    $instanceName `,` $moduleRef (`scope` $scope^)? attr-dict
+  }];
+  let extraClassDeclaration = [{
+    mlir::LogicalResult verifySymbolUses(mlir::SymbolTableCollection &symbolTable);
   }];
 }
 
