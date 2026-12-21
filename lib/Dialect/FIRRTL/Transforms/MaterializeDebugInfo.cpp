@@ -9,6 +9,7 @@
 #include "circt/Dialect/Debug/DebugOps.h"
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
 #include "circt/Dialect/FIRRTL/FIRRTLTypes.h"
+#include "circt/Dialect/FIRRTL/FIRRTLUtils.h"
 #include "circt/Dialect/FIRRTL/Passes.h"
 #include "circt/Support/Naming.h"
 #include "mlir/IR/Attributes.h"
@@ -31,6 +32,7 @@ struct MaterializeDebugInfoPass
     : public circt::firrtl::impl::MaterializeDebugInfoBase<
           MaterializeDebugInfoPass> {
   void runOnOperation() override;
+  DenseSet<Value> describedRoots;
   void materializeVariable(OpBuilder &builder, StringAttr name, Value value);
   Value convertToDebugAggregates(OpBuilder &builder, Value value);
 };
@@ -39,6 +41,19 @@ struct MaterializeDebugInfoPass
 void MaterializeDebugInfoPass::runOnOperation() {
   auto module = getOperation();
   auto builder = OpBuilder::atBlockBegin(module.getBodyBlock());
+
+  // Collect the FieldRef roots of the FIRRTL values that existing Debug ops
+  // point at, for example those converted from the frontend's intrinsics.
+  describedRoots.clear();
+  module.walk([&](Operation *op) {
+    if (!isa<debug::DebugDialect>(op->getDialect()))
+      return;
+    for (auto operand : op->getOperands())
+      if (type_isa<FIRRTLBaseType>(operand.getType()))
+        describedRoots.insert(
+            getFieldRefFromValue(operand, /*lookThroughCasts=*/true)
+                .getValue());
+  });
 
   // Create DI variables for each port.
   for (const auto &[port, value] :
@@ -60,7 +75,7 @@ void MaterializeDebugInfoPass::runOnOperation() {
 void MaterializeDebugInfoPass::materializeVariable(OpBuilder &builder,
                                                    StringAttr name,
                                                    Value value) {
-  if (!name || isUselessName(name.getValue()))
+  if (describedRoots.contains(value) || !name || isUselessName(name.getValue()))
     return;
   if (name.getValue().starts_with("_"))
     return;
