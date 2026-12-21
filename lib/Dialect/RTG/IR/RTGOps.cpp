@@ -649,9 +649,162 @@ LogicalResult SetCreateOp::verify() {
   return success();
 }
 
+OpFoldResult SetCreateOp::fold(FoldAdaptor adaptor) {
+  DenseSet<TypedAttr> elements;
+  for (Attribute element : adaptor.getElements()) {
+    auto typed = dyn_cast_if_present<TypedAttr>(element);
+    if (!typed)
+      return {};
+    elements.insert(typed);
+  }
+  return SetAttr::get(cast<SetType>(getSet().getType()), &elements);
+}
+
+LogicalResult SetCreateOp::canonicalize(SetCreateOp op,
+                                        PatternRewriter &rewriter) {
+  DenseSet<Value> seen;
+  SmallVector<Value> elements;
+  for (Value element : op.getElements())
+    if (seen.insert(element).second)
+      elements.push_back(element);
+
+  if (elements.size() == op.getElements().size())
+    return failure();
+
+  rewriter.modifyOpInPlace(op, [&] { op->setOperands(elements); });
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// SetDifferenceOp
+//===----------------------------------------------------------------------===//
+
+OpFoldResult SetDifferenceOp::fold(FoldAdaptor adaptor) {
+  SetType resultType = cast<SetType>(getOutput().getType());
+  if (getOriginal() == getDiff()) {
+    DenseSet<TypedAttr> empty;
+    return SetAttr::get(resultType, &empty);
+  }
+
+  auto original = dyn_cast_if_present<SetAttr>(adaptor.getOriginal());
+  auto diff = dyn_cast_if_present<SetAttr>(adaptor.getDiff());
+  if (diff && diff.getElements()->empty())
+    return getOriginal();
+  if (original && original.getElements()->empty())
+    return original;
+  if (!original || !diff)
+    return {};
+
+  DenseSet<TypedAttr> elements(*original.getElements());
+  for (TypedAttr element : *diff.getElements())
+    elements.erase(element);
+  return SetAttr::get(resultType, &elements);
+}
+
+//===----------------------------------------------------------------------===//
+// SetUnionOp
+//===----------------------------------------------------------------------===//
+
+OpFoldResult SetUnionOp::fold(FoldAdaptor adaptor) {
+  DenseSet<TypedAttr> elements;
+  for (Attribute attr : adaptor.getSets()) {
+    auto set = dyn_cast_if_present<SetAttr>(attr);
+    if (!set)
+      return {};
+    elements.insert(set.getElements()->begin(), set.getElements()->end());
+  }
+  return SetAttr::get(cast<SetType>(getResult().getType()), &elements);
+}
+
+LogicalResult SetUnionOp::canonicalize(SetUnionOp op,
+                                       PatternRewriter &rewriter) {
+  DenseSet<Value> seen;
+  SmallVector<Value> sets;
+  for (Value set : op.getSets()) {
+    auto constant = set.getDefiningOp<ConstantOp>();
+    auto setAttr =
+        constant ? dyn_cast<SetAttr>(constant.getValueAttr()) : SetAttr{};
+    if (setAttr && setAttr.getElements()->empty())
+      continue;
+    if (!seen.insert(set).second)
+      continue;
+    sets.push_back(set);
+  }
+
+  if (sets.size() == op.getSets().size())
+    return failure();
+  if (sets.empty()) {
+    // Let SetCreateOp's folder materialize the empty set constant.
+    rewriter.replaceOpWithNewOp<SetCreateOp>(op, op.getResult().getType(),
+                                             ValueRange{});
+    return success();
+  }
+  if (sets.size() == 1) {
+    rewriter.replaceOp(op, sets.front());
+    return success();
+  }
+
+  rewriter.modifyOpInPlace(op, [&] { op->setOperands(sets); });
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// SetSizeOp
+//===----------------------------------------------------------------------===//
+
+OpFoldResult SetSizeOp::fold(FoldAdaptor adaptor) {
+  auto set = dyn_cast_if_present<SetAttr>(adaptor.getSet());
+  if (!set)
+    return {};
+  return IntegerAttr::get(IndexType::get(getContext()),
+                          static_cast<int64_t>(set.getElements()->size()));
+}
+
 //===----------------------------------------------------------------------===//
 // SetCartesianProductOp
 //===----------------------------------------------------------------------===//
+
+OpFoldResult SetCartesianProductOp::fold(FoldAdaptor adaptor) {
+  SmallVector<SetAttr> inputs;
+  bool allConstant = true;
+  bool hasEmptyInput = false;
+  for (Attribute attr : adaptor.getInputs()) {
+    if (!attr) {
+      allConstant = false;
+      continue;
+    }
+    auto set = dyn_cast<SetAttr>(attr);
+    if (!set)
+      return {};
+    hasEmptyInput |= set.getElements()->empty();
+    inputs.push_back(set);
+  }
+
+  SetType resultType = cast<SetType>(getResult().getType());
+  if (hasEmptyInput) {
+    DenseSet<TypedAttr> empty;
+    return SetAttr::get(resultType, &empty);
+  }
+  if (!allConstant || inputs.empty())
+    return {};
+
+  DenseSet<TypedAttr> elements;
+  SmallVector<TypedAttr> tupleElements;
+  auto addTuples = [&](auto &&self, size_t inputIndex) -> void {
+    if (inputIndex == inputs.size()) {
+      elements.insert(
+          cast<TypedAttr>(TupleAttr::get(getContext(), tupleElements)));
+      return;
+    }
+    for (TypedAttr element : *inputs[inputIndex].getElements()) {
+      tupleElements.push_back(element);
+      self(self, inputIndex + 1);
+      tupleElements.pop_back();
+    }
+  };
+  addTuples(addTuples, 0);
+  return SetAttr::get(resultType, &elements);
+}
 
 LogicalResult SetCartesianProductOp::inferReturnTypes(
     MLIRContext *context, std::optional<Location> loc, ValueRange operands,
@@ -668,6 +821,37 @@ LogicalResult SetCartesianProductOp::inferReturnTypes(
     elementTypes.push_back(cast<SetType>(operand.getType()).getElementType());
   inferredReturnTypes.push_back(
       SetType::get(rtg::TupleType::get(context, elementTypes)));
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// SetConvertToBagOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult SetConvertToBagOp::canonicalize(SetConvertToBagOp op,
+                                              PatternRewriter &rewriter) {
+  auto constant = op.getInput().getDefiningOp<ConstantOp>();
+  if (!constant)
+    return failure();
+  auto set = dyn_cast<SetAttr>(constant.getValueAttr());
+  if (!set)
+    return failure();
+
+  SmallVector<Value> elements;
+  for (TypedAttr element : *set.getElements())
+    elements.push_back(ConstantOp::create(rewriter, op.getLoc(), element));
+
+  SmallVector<Value> multiples;
+  if (!elements.empty()) {
+    Value one = ConstantOp::create(
+        rewriter, op.getLoc(),
+        IntegerAttr::get(IndexType::get(rewriter.getContext()), 1));
+    multiples.assign(elements.size(), one);
+  }
+
+  auto bag = BagCreateOp::create(rewriter, op.getLoc(),
+                                 op.getResult().getType(), elements, multiples);
+  rewriter.replaceOp(op, bag.getResult());
   return success();
 }
 
