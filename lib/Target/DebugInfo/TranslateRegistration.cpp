@@ -83,6 +83,10 @@ void registerHGLDDTranslation() {
 void registerTranslations() {
   registerDumpTranslation();
   registerHGLDDTranslation();
+  static TranslateFromMLIRRegistration reg(
+      "emit-uhdi", "emit Unified Hardware Debug Info",
+      [](ModuleOp op, raw_ostream &output) { return emitUHDI(op, output); },
+      registerDialects);
 }
 
 } // namespace debug

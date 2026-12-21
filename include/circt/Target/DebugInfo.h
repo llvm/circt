@@ -56,6 +56,10 @@ LogicalResult emitHGLDD(Operation *module, llvm::raw_ostream &os,
 LogicalResult emitSplitHGLDD(Operation *module,
                              const EmitHGLDDOptions &options = {});
 
+/// Emit Unified Hardware Debug Info (UHDI). Run ExportVerilog first to
+/// capture the final Verilog names and locations.
+LogicalResult emitUHDI(Operation *module, llvm::raw_ostream &os);
+
 } // namespace debug
 } // namespace circt
 
