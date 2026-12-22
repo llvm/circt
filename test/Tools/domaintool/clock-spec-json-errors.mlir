@@ -1,4 +1,4 @@
-// RUN: domaintool --split-input-file --verify-diagnostics --module Foo %s
+// RUN: domaintool --split-input-file --verify-diagnostics --module Foo %s | FileCheck %s
 
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'source_out'}}
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'relationship_out'}}
@@ -258,6 +258,15 @@ om.class @Foo_Class(
   %2 = om.list_create %1 : !om.frozenpath
   om.class.fields %0 : !om.class.type<@ClockDomain_out>
 }
+
+// -----
+
+// This is a successful test intermixed with these failing tests.  This is
+// testing that any accumulation of state in the handler doesn't leak into later
+// `--split-input-file` chunks.
+//
+// CHECK: "clocks": []
+om.class @Foo_Class(%basepath: !om.frozenbasepath) { om.class.fields }
 
 // -----
 

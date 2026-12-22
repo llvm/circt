@@ -191,23 +191,24 @@ LogicalResult DomainTool::processSourceMgr(llvm::SourceMgr &sourceMgr,
         associationsList->getElements());
   }
 
-  // Accumulate domain information into registered handlers.  Pass each object
-  // map to each handler that claims they can support that domain kind.
+  SmallVector<std::unique_ptr<Handler>> handlers;
+  for (auto factory : HandlerRegistry::get().getHandlerFactories())
+    handlers.push_back(factory());
+
+  // Accumulate domain information into handlers.  Pass each object map to each
+  // handler that claims they can support that domain kind.
   for (auto &[type, objectMap] : byType)
-    for (auto &handler : HandlerRegistry::get().getHandlers())
+    for (auto &handler : handlers)
       if (handler->shouldHandle(type))
         if (failed(handler->handle(objectMap)))
           return failure();
 
   // Now that the domain handlers have seen all the domains they care about,
   // tell them to take some action (likely generating files or writing to
-  // stdout).  Reset the handler after emission.
-  for (auto &handler : HandlerRegistry::get().getHandlers()) {
-
+  // stdout).
+  for (auto &handler : handlers)
     if (failed(handler->emit(output)))
       return failure();
-    handler->clear();
-  }
 
   return success();
 }

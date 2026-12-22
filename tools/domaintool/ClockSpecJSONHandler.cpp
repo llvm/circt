@@ -486,15 +486,6 @@ public:
     return success();
   }
 
-  void clear() override {
-    clocks.clear();
-    asyncPorts.clear();
-    staticPorts.clear();
-    syncPorts.clear();
-    domainRelationships.clear();
-    syncEquivalenceClasses = EquivalenceClasses<StringAttr>();
-  };
-
 private:
   /// Populate clock relationships based on equivalence class leaders.  If a
   /// domain's leader is not itself, it has a sync (or rational, treated the
@@ -539,8 +530,12 @@ private:
   EquivalenceClasses<StringAttr> syncEquivalenceClasses;
 };
 
+static std::unique_ptr<Handler> createClockSpecJSONHandler() {
+  return std::make_unique<ClockSpecJSON>();
+}
+
 static bool registeredClockSpecJSONHandler = [] {
-  HandlerRegistry::get().registerHandler(std::make_unique<ClockSpecJSON>());
+  HandlerRegistry::get().registerHandler(createClockSpecJSONHandler);
   return true;
 }();
 
