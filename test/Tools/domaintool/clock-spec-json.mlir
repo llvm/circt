@@ -1,5 +1,5 @@
-// RUN: domaintool --module Foo %s | FileCheck %s --check-prefixes=CHECK,DEFAULT
-// RUN: domaintool --module Rational %s | FileCheck %s --check-prefixes=CHECK,RATIONAL
+// RUN: domaintool --format=clock-spec-json --module Foo -o %t %s && FileCheck %s --check-prefixes=CHECK,DEFAULT < %t
+// RUN: domaintool --format=clock-spec-json --module Rational %s | FileCheck %s --check-prefixes=CHECK,RATIONAL
 
 om.class @ClockDomain(
   %basepath: !om.frozenbasepath,

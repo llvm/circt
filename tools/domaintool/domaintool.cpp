@@ -35,6 +35,8 @@ using namespace circt;
 using namespace llvm;
 using namespace mlir;
 
+LLVM_DEFINE_REGISTRY(circt::HandlerRegistry)
+
 namespace {
 namespace options {
 cl::opt<std::string> outputFilename{
@@ -45,6 +47,8 @@ cl::opt<std::string> outputFilename{
 };
 
 cl::OptionCategory cat{"domaintool options"};
+cl::opt<const HandlerRegistry::entry *> format{
+    "format", cl::Required, cl::desc("Output format"), cl::cat(cat)};
 cl::opt<std::string> inputFilename{cl::Positional, cl::desc("<input file>"),
                                    cl::init("-")};
 cl::opt<std::string> moduleName{
@@ -66,7 +70,8 @@ cl::opt<bool> splitInputFile("split-input-file",
 class DomainTool {
 
 public:
-  DomainTool(MLIRContext &context) : context(context) {}
+  DomainTool(MLIRContext &context, const HandlerRegistry::entry &format)
+      : context(context), format(format) {}
 
   /// Programmatic (not command line) entry point for running domaintool.
   LogicalResult execute();
@@ -89,6 +94,7 @@ private:
 
   /// An MLIR context used when creating operations.
   MLIRContext &context;
+  const HandlerRegistry::entry &format;
 };
 
 } // namespace
@@ -191,26 +197,16 @@ LogicalResult DomainTool::processSourceMgr(llvm::SourceMgr &sourceMgr,
         associationsList->getElements());
   }
 
-  SmallVector<std::unique_ptr<Handler>> handlers;
-  for (auto factory : HandlerRegistry::get().getHandlerFactories())
-    handlers.push_back(factory());
+  auto handler = format.instantiate();
 
-  // Accumulate domain information into handlers.  Pass each object map to each
-  // handler that claims they can support that domain kind.
+  // Accumulate domain information into the handler, passing each object map
+  // that it claims it can support.
   for (auto &[type, objectMap] : byType)
-    for (auto &handler : handlers)
-      if (handler->shouldHandle(type))
-        if (failed(handler->handle(objectMap)))
-          return failure();
-
-  // Now that the domain handlers have seen all the domains they care about,
-  // tell them to take some action (likely generating files or writing to
-  // stdout).
-  for (auto &handler : handlers)
-    if (failed(handler->emit(output)))
+    if (handler->shouldHandle(type) && failed(handler->handle(objectMap)))
       return failure();
 
-  return success();
+  // Now that the handler has seen all the domains it cares about, emit output.
+  return handler->emit(output);
 }
 
 LogicalResult
@@ -283,13 +279,21 @@ int main(int argc, char **argv) {
   cl::AddExtraVersionPrinter(
       [](raw_ostream &os) { os << getCirctVersion() << '\n'; });
 
+  for (const auto &format : HandlerRegistry::entries())
+    options::format.getParser().addLiteralOption(format.getName(), &format,
+                                                 format.getDesc());
+
   cl::ParseCommandLineOptions(argc, argv,
                               "Utility for generating constraint files/formats "
                               "from MLIR containing domain information\n");
+  if (options::format.getNumOccurrences() != 1) {
+    WithColor::error() << "--format must be specified exactly once\n";
+    return 1;
+  }
 
   DialectRegistry registry;
   registerAllDialects(registry);
   MLIRContext context(registry);
 
-  exit(failed(DomainTool(context).execute()));
+  exit(failed(DomainTool(context, *options::format).execute()));
 }

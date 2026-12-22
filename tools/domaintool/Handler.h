@@ -17,6 +17,7 @@
 
 #include "circt/Dialect/OM/Evaluator/Evaluator.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/Support/Registry.h"
 
 namespace circt {
 
@@ -43,39 +44,15 @@ struct Handler {
 
   /// Do something with the accumulated domain information and send data to an
   /// output stream.
-  ///
-  /// TODO: Figure out how to make this make sense for handlers which want to
-  /// write files, stream to stdout, and to make this work for multiple
-  /// handlers.
   virtual llvm::LogicalResult emit(raw_ostream &os) = 0;
 
   virtual ~Handler() = default;
 };
 
-using HandlerFactory = std::unique_ptr<Handler> (*)();
-
-/// A registry of domain handler factories.  This is used to enable new
-/// handlers to be added to `domaintool` without having to tell `domaintool`
-/// about them.
-struct HandlerRegistry {
-
-  /// Return a singleton handler registroy.
-  static HandlerRegistry &get() {
-    static HandlerRegistry instance;
-    return instance;
-  }
-
-  /// Register a handler factory.
-  void registerHandler(HandlerFactory factory) { factories.push_back(factory); }
-
-  /// Return all registered handler factories.
-  ArrayRef<HandlerFactory> getHandlerFactories() const { return factories; }
-
-private:
-  /// Internal storage of handler factories.
-  SmallVector<HandlerFactory> factories;
-};
+using HandlerRegistry = llvm::Registry<Handler>;
 
 } // namespace circt
+
+LLVM_DECLARE_REGISTRY(circt::HandlerRegistry)
 
 #endif // CIRCT_TOOLS_DOMAINTOOL_HANDLER_H

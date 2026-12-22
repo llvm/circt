@@ -530,14 +530,9 @@ private:
   EquivalenceClasses<StringAttr> syncEquivalenceClasses;
 };
 
-static std::unique_ptr<Handler> createClockSpecJSONHandler() {
-  return std::make_unique<ClockSpecJSON>();
-}
-
-static bool registeredClockSpecJSONHandler = [] {
-  HandlerRegistry::get().registerHandler(createClockSpecJSONHandler);
-  return true;
-}();
+static HandlerRegistry::Add<ClockSpecJSON>
+    registeredClockSpecJSONHandler("clock-spec-json",
+                                   "Generate Clock Spec JSON");
 
 } // namespace handlers
 } // namespace circt
