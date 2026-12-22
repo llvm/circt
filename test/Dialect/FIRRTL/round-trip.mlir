@@ -580,6 +580,26 @@ firrtl.module @RegInitial(in %clock: !firrtl.clock, in %reset: !firrtl.uint<1>,
   firrtl.matchingconnect %q, %r : !firrtl.uint<8>
 }
 
+// CHECK-LABEL: firrtl.module @LocalPaths
+firrtl.module @LocalPaths(in %in: !firrtl.uint<1> sym @input) {
+  %wire = firrtl.wire sym @signal : !firrtl.uint<1>
+  %agg = firrtl.wire sym [<@field,1,public>] : !firrtl.bundle<a: uint<1>>
+  firrtl.instance inst sym @inst @Basic()
+
+  // CHECK: firrtl.local_path reference <@LocalPaths::@input>
+  %portPath = firrtl.local_path reference <@LocalPaths::@input>
+  // CHECK-NEXT: firrtl.local_path reference <@LocalPaths::@field>
+  %fieldPath = firrtl.local_path reference <@LocalPaths::@field>
+  // CHECK-NEXT: firrtl.local_path instance <@LocalPaths::@inst>
+  %instancePath = firrtl.local_path instance <@LocalPaths::@inst>
+
+  // CHECK-NEXT: firrtl.layerblock @LayerA {
+  // CHECK-NEXT: firrtl.local_path reference <@LocalPaths::@signal>
+  firrtl.layerblock @LayerA {
+    %signalPath = firrtl.local_path reference <@LocalPaths::@signal>
+  }
+}
+
 // CHECK-LABEL: firrtl.module @Registries
 firrtl.module @Registries() {
   // CHECK: %[[LOCAL:.*]] = firrtl.registry.create : !firrtl.registry<integer>
