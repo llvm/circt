@@ -49,13 +49,12 @@ struct Handler {
   /// handlers.
   virtual llvm::LogicalResult emit(raw_ostream &os) = 0;
 
-  /// Reset this handler to its initial state.  This is called after `emit`.
-  virtual void clear() = 0;
-
   virtual ~Handler() = default;
 };
 
-/// A registry of different domain handlers.  This is used to enable new
+using HandlerFactory = std::unique_ptr<Handler> (*)();
+
+/// A registry of domain handler factories.  This is used to enable new
 /// handlers to be added to `domaintool` without having to tell `domaintool`
 /// about them.
 struct HandlerRegistry {
@@ -66,17 +65,15 @@ struct HandlerRegistry {
     return instance;
   }
 
-  /// Register a handler.
-  void registerHandler(std::unique_ptr<Handler> handler) {
-    handlers.push_back(std::move(handler));
-  }
+  /// Register a handler factory.
+  void registerHandler(HandlerFactory factory) { factories.push_back(factory); }
 
-  /// Return all registered handlers.
-  ArrayRef<std::unique_ptr<Handler>> getHandlers() const { return handlers; }
+  /// Return all registered handler factories.
+  ArrayRef<HandlerFactory> getHandlerFactories() const { return factories; }
 
 private:
-  /// Internal storage of handlers.
-  SmallVector<std::unique_ptr<Handler>> handlers;
+  /// Internal storage of handler factories.
+  SmallVector<HandlerFactory> factories;
 };
 
 } // namespace circt
