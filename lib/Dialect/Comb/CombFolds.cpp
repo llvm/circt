@@ -17,6 +17,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallBitVector.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/KnownBits.h"
 
@@ -30,6 +31,21 @@ static bool isOpTriviallyRecursive(Operation *op) {
   return llvm::any_of(op->getOperands(), [op](auto operand) {
     return operand.getDefiningOp() == op;
   });
+}
+
+// Returns true if `mux` leads back to a mux already seen when following, from
+// mux to mux, the operand that is not `commonValue`.
+static bool isCommonValueMuxChainRecursive(MuxOp mux, Value commonValue) {
+  SmallPtrSet<Operation *, 4> visited;
+  while (mux && visited.insert(mux).second) {
+    if (mux.getTrueValue() == commonValue)
+      mux = mux.getFalseValue().getDefiningOp<MuxOp>();
+    else if (mux.getFalseValue() == commonValue)
+      mux = mux.getTrueValue().getDefiningOp<MuxOp>();
+    else
+      return false;
+  }
+  return static_cast<bool>(mux);
 }
 
 /// Create a new instance of a generic operation that only has value operands,
@@ -2438,7 +2454,8 @@ static bool foldCommonMuxValue(MuxOp op, bool isTrueOperand,
   // `mux(cond, mux(cond2, a, b), a)` -> `mux(~cond|cond2, a, b)`
   // `mux(cond, mux(cond2, b, a), a)` -> `mux(~cond|~cond2, a, b)`
   if (auto subMux = dyn_cast<MuxOp>(subExpr)) {
-    if (subMux == op)
+    // Every fold around a recursive chain enables another one.
+    if (isCommonValueMuxChainRecursive(subMux, commonValue))
       return false;
 
     Value otherValue;

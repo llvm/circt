@@ -53,6 +53,26 @@ hw.module @bailOnRecursiveOps(in %a: i1, in %b: i1, out z0: i42, out z1: i1) {
   hw.output %z0, %z1 : i42, i1
 }
 
+// CHECK-LABEL: @bailOnRecursiveMuxChains
+hw.module @bailOnRecursiveMuxChains(in %a: i1, in %b: i1, in %c: i1, in %d: i1, in %y: i8, out z0: i8, out z1: i8) {
+  // CHECK: [[TMP:%.+]] = comb.mux %a, %y, [[TMP]] : i8
+  %0 = comb.mux %a, %y, %0 : i8
+  // CHECK: [[Z0:%.+]] = comb.mux %d, %y, [[TMP]] : i8
+  %z0 = comb.mux %d, %y, %0 : i8
+
+  // CHECK: [[Z1:%.+]] = comb.mux %d, %y, [[TMP1:%.+]] : i8
+  %z1 = comb.mux %d, %y, %1 : i8
+  // CHECK: [[TMP2:%.+]] = comb.mux %b, %y, [[TMP3:%.+]] : i8
+  %2 = comb.mux %b, %y, %3 : i8
+  // CHECK: [[TMP3]] = comb.mux %c, %y, [[TMP1]] : i8
+  %3 = comb.mux %c, %y, %1 : i8
+  // CHECK: [[TMP1]] = comb.mux %a, %y, [[TMP2]] : i8
+  %1 = comb.mux %a, %y, %2 : i8
+
+  // CHECK: hw.output [[Z0]], [[Z1]] : i8, i8
+  hw.output %z0, %z1 : i8, i8
+}
+
 // CHECK-LABEL: @narrowMux
 hw.module @narrowMux(in %a: i8, in %b: i8, in %c: i1, out o: i4) {
 // CHECK-NEXT: %0 = comb.extract %a from 1 : (i8) -> i4
