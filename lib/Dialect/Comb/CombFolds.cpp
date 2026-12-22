@@ -2454,8 +2454,10 @@ static bool foldCommonMuxValue(MuxOp op, bool isTrueOperand,
   // `mux(cond, mux(cond2, a, b), a)` -> `mux(~cond|cond2, a, b)`
   // `mux(cond, mux(cond2, b, a), a)` -> `mux(~cond|~cond2, a, b)`
   if (auto subMux = dyn_cast<MuxOp>(subExpr)) {
-    // Every fold around a recursive chain enables another one.
-    if (isCommonValueMuxChainRecursive(subMux, commonValue))
+    // A single-use subMux becomes dead after folding, so it cannot loop
+    // indefinitely. Only walk the chain when subMux has multiple uses.
+    if (!subMux->hasOneUse() &&
+        isCommonValueMuxChainRecursive(subMux, commonValue))
       return false;
 
     Value otherValue;
