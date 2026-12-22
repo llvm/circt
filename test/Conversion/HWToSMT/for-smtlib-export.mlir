@@ -31,3 +31,23 @@ hw.module @modB(in %in1: i16, out out1: i32, out out2: i32) {
   hw.output %const1, %const2 : i32, i32
 }
 
+// -----
+
+// Check that graph-region ops out of topological order are sorted inside
+// smt.solver (an SSACFG region).
+// CHECK-LABEL: smt.solver() : () -> ()
+// CHECK-NEXT: %[[IN:.+]] = smt.declare_fun : !smt.bv<8>
+// CHECK-NEXT: %[[IN_I8:.+]] = builtin.unrealized_conversion_cast %[[IN]] : !smt.bv<8> to i8
+// CHECK-NEXT: %[[C1:.+]] = smt.bv.constant #smt.bv<1> : !smt.bv<8>
+// CHECK-NEXT: %[[C1_I8:.+]] = builtin.unrealized_conversion_cast %[[C1]] : !smt.bv<8> to i8
+// CHECK-NEXT: %[[OUT_DECL:.+]] = smt.declare_fun : !smt.bv<8>
+// CHECK-NEXT: %[[XOR:.+]] = comb.xor %[[IN_I8]], %[[C1_I8]] : i8
+// CHECK-NEXT: %[[XOR_BV:.+]] = builtin.unrealized_conversion_cast %[[XOR]] : i8 to !smt.bv<8>
+// CHECK-NEXT: %[[EQ:.+]] = smt.eq %[[XOR_BV]], %[[OUT_DECL]] : !smt.bv<8>
+// CHECK-NEXT: smt.assert %[[EQ]]
+hw.module @modOutOfOrder(in %in: i8, out out: i8) {
+  %x = comb.xor %in, %c1 : i8
+  %c1 = hw.constant 1 : i8
+  hw.output %x : i8
+}
+
