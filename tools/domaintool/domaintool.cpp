@@ -39,7 +39,7 @@ namespace {
 namespace options {
 cl::opt<std::string> outputFilename{
     "o",
-    cl::desc("Output filename, or directory for split output"),
+    cl::desc("Output filename"),
     cl::value_desc("filename"),
     cl::init("-"),
 };
@@ -74,24 +74,27 @@ public:
 private:
   /// This is the main work function.  The buffer in the input `SourceMgr` will
   /// have domain information extracted and processed.
-  LogicalResult processSourceMgr(llvm::SourceMgr &sourceMgr);
+  LogicalResult processSourceMgr(llvm::SourceMgr &sourceMgr,
+                                 raw_ostream &output);
 
   /// Process a single buffer containg one input file.  This buffer has already
   /// been split if it is going to be.
-  LogicalResult processBufferSplit(std::unique_ptr<llvm::MemoryBuffer> buffer);
+  LogicalResult processBufferSplit(std::unique_ptr<llvm::MemoryBuffer> buffer,
+                                   raw_ostream &output);
 
   /// Process a single buffer containg a complete input file.  This will
   /// internally create `SourceMgr`s and farm out calls to `processSourceMgr`.
-  LogicalResult processBuffer(std::unique_ptr<llvm::MemoryBuffer> buffer);
+  LogicalResult processBuffer(std::unique_ptr<llvm::MemoryBuffer> buffer,
+                              raw_ostream &output);
 
   /// An MLIR context used when creating operations.
   MLIRContext &context;
-
-  /// An output file (or directory) where outputs will be written.
-  std::optional<std::unique_ptr<ToolOutputFile>> outputFile;
 };
 
-LogicalResult DomainTool::processSourceMgr(llvm::SourceMgr &sourceMgr) {
+} // namespace
+
+LogicalResult DomainTool::processSourceMgr(llvm::SourceMgr &sourceMgr,
+                                           raw_ostream &output) {
   auto moduleOp = parseSourceFile<ModuleOp>(sourceMgr, &context);
   if (!moduleOp)
     return failure();
@@ -201,7 +204,7 @@ LogicalResult DomainTool::processSourceMgr(llvm::SourceMgr &sourceMgr) {
   // stdout).  Reset the handler after emission.
   for (auto &handler : HandlerRegistry::get().getHandlers()) {
 
-    if (failed(handler->emit((*outputFile)->os())))
+    if (failed(handler->emit(output)))
       return failure();
     handler->clear();
   }
@@ -210,7 +213,8 @@ LogicalResult DomainTool::processSourceMgr(llvm::SourceMgr &sourceMgr) {
 }
 
 LogicalResult
-DomainTool::processBufferSplit(std::unique_ptr<llvm::MemoryBuffer> buffer) {
+DomainTool::processBufferSplit(std::unique_ptr<llvm::MemoryBuffer> buffer,
+                               raw_ostream &output) {
   // Ensure null termination.
   if (!buffer->getBuffer().ends_with('\0')) {
     buffer = llvm::MemoryBuffer::getMemBufferCopy(
@@ -225,25 +229,26 @@ DomainTool::processBufferSplit(std::unique_ptr<llvm::MemoryBuffer> buffer) {
   if (options::verifyDiagnostics) {
     SourceMgrDiagnosticVerifierHandler handler(sourceMgr, &context);
     context.printOpOnDiagnostic(false);
-    (void)processSourceMgr(sourceMgr);
+    (void)processSourceMgr(sourceMgr, output);
     return handler.verify();
   }
   SourceMgrDiagnosticHandler handler(sourceMgr, &context);
-  return processSourceMgr(sourceMgr);
+  return processSourceMgr(sourceMgr, output);
 }
 
 LogicalResult
-DomainTool::processBuffer(std::unique_ptr<llvm::MemoryBuffer> buffer) {
+DomainTool::processBuffer(std::unique_ptr<llvm::MemoryBuffer> buffer,
+                          raw_ostream &output) {
   // If _not_ `-split-input-file`, then just pass the single buffer to
   if (!options::splitInputFile)
-    return processBufferSplit(std::move(buffer));
+    return processBufferSplit(std::move(buffer), output);
 
   return splitAndProcessBuffer(
       std::move(buffer),
-      [&](std::unique_ptr<MemoryBuffer> buffer, raw_ostream &) {
-        return processBufferSplit(std::move(buffer));
+      [&](std::unique_ptr<MemoryBuffer> buffer, raw_ostream &output) {
+        return processBufferSplit(std::move(buffer), output);
       },
-      llvm::outs());
+      output);
 }
 
 LogicalResult DomainTool::execute() {
@@ -254,23 +259,19 @@ LogicalResult DomainTool::execute() {
     return failure();
   }
 
-  // TODO: Implement multi-file output.
-  outputFile.emplace(openOutputFile(options::outputFilename, &errorMessage));
-  if (!(*outputFile)) {
+  auto outputFile = openOutputFile(options::outputFilename, &errorMessage);
+  if (!outputFile) {
     WithColor::error() << errorMessage << "\n";
     return failure();
   }
 
-  if (failed(processBuffer(std::move(buffer))))
+  if (failed(processBuffer(std::move(buffer), outputFile->os())))
     return failure();
 
-  if (outputFile.has_value())
-    (*outputFile)->keep();
+  outputFile->keep();
 
   return success();
 }
-
-} // namespace
 
 int main(int argc, char **argv) {
   // Set the bug report message to indicate users should file issues on
