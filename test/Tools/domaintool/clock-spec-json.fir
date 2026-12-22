@@ -3,12 +3,12 @@
 ; RUN: firtool %t/wrapper.fir --output-final-mlir=%t/wrapper.mlir -o /dev/null
 ; Let domaintool evaluate the property assertions for the selected wrapper.
 ; RUN: om-linker --disable-elaboration %t/design.mlir %t/wrapper.mlir -o %t/linked.mlir
-; RUN: domaintool %t/linked.mlir --module Wrapper | FileCheck %s
-; RUN: domaintool %t/linked.mlir --module StaticWrapper | FileCheck %s --check-prefix=STATIC
-; RUN: domaintool %t/linked.mlir --module AsyncWrapper | FileCheck %s --check-prefix=ASYNC
-; RUN: not domaintool %t/linked.mlir --module BadWrapper 2>&1 | FileCheck %s --check-prefix=ERROR
-; RUN: not domaintool %t/linked.mlir --module BadSourceWrapper 2>&1 | FileCheck %s --check-prefix=BAD-SOURCE
-; RUN: not domaintool %t/linked.mlir --module BadFlagsWrapper 2>&1 | FileCheck %s --check-prefix=BAD-FLAGS
+; RUN: domaintool --format=clock-spec-json %t/linked.mlir --module Wrapper | FileCheck %s
+; RUN: domaintool --format=clock-spec-json %t/linked.mlir --module StaticWrapper | FileCheck %s --check-prefix=STATIC
+; RUN: domaintool --format=clock-spec-json %t/linked.mlir --module AsyncWrapper | FileCheck %s --check-prefix=ASYNC
+; RUN: not domaintool --format=clock-spec-json %t/linked.mlir --module BadWrapper 2>&1 | FileCheck %s --check-prefix=ERROR
+; RUN: not domaintool --format=clock-spec-json %t/linked.mlir --module BadSourceWrapper 2>&1 | FileCheck %s --check-prefix=BAD-SOURCE
+; RUN: not domaintool --format=clock-spec-json %t/linked.mlir --module BadFlagsWrapper 2>&1 | FileCheck %s --check-prefix=BAD-FLAGS
 
 ;--- design.fir
 FIRRTL version 7.0.0

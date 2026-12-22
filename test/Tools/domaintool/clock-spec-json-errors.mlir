@@ -1,4 +1,4 @@
-// RUN: domaintool --split-input-file --verify-diagnostics --module Foo %s | FileCheck %s
+// RUN: domaintool --format=clock-spec-json --split-input-file --verify-diagnostics --module Foo -o %t.output %s > %t.stdout && count 0 < %t.stdout && FileCheck %s < %t.output
 
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'source_out'}}
 // expected-error @below {{domain class 'ClockDomain' does not match the schema expected by the Clock Spec JSON handler: missing field 'relationship_out'}}
