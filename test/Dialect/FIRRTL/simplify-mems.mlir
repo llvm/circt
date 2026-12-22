@@ -389,10 +389,8 @@ firrtl.circuit "OneAddressMasked" {
         !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<32>>,
         !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<32>, mask: uint<2>>
 
-    // CHECK: [[MemoryWire:%.+]] = firrtl.wire : !firrtl.uint<32>
-    // CHECK: firrtl.matchingconnect %result_read, [[MemoryWire]] : !firrtl.uint<32>
     // CHECK: %Memory = firrtl.reg %clock : !firrtl.clock, !firrtl.uint<32>
-    // CHECK: firrtl.matchingconnect [[MemoryWire]], %Memory : !firrtl.uint<32>
+    // CHECK-NEXT: firrtl.matchingconnect %result_read, %Memory : !firrtl.uint<32>
 
     %read_addr = firrtl.subfield %Memory_read[addr] : !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data flip: uint<32>>
     firrtl.connect %read_addr, %addr : !firrtl.uint<1>, !firrtl.uint<1>
@@ -454,18 +452,14 @@ firrtl.circuit "OneAddressNoMask" {
         !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, rdata flip: uint<32>, wmode: uint<1>, wdata: uint<32>, wmask: uint<1>>,
         !firrtl.bundle<addr: uint<1>, en: uint<1>, clk: clock, data: uint<32>, mask: uint<1>>
 
-    // A wire, holding the value of the memory, goes to the front of the block.
-    // CHECK: [[MemoryWire:%.+]] = firrtl.wire : !firrtl.uint<32>
-  
-    // The original uses of the memory are replaced with uses of the wire.
-    // CHECK: firrtl.matchingconnect %result_read, [[MemoryWire]] : !firrtl.uint<32>
-    // CHECK: firrtl.matchingconnect %result_rw, [[MemoryWire]] : !firrtl.uint<32>
+    // The read data drives the output ports.
+    // CHECK: firrtl.matchingconnect %result_rw, %result_read : !firrtl.uint<32>
 
     // The memory is replaced by a register at the end of the block
     // CHECK: %Memory = firrtl.reg %clock : !firrtl.clock, !firrtl.uint<32>
 
-    // The register's data is written to the MemoryWire
-    // CHECK: firrtl.matchingconnect [[MemoryWire]], %Memory : !firrtl.uint<32>
+    // The register's data is written to the output port.
+    // CHECK-NEXT: firrtl.matchingconnect %result_read, %Memory : !firrtl.uint<32>
 
     // Following the register, we pipeline the inputs.
     // TODO: It would be good to de-duplicate these either in the pass or in a canonicalizer.
