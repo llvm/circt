@@ -22,6 +22,7 @@
 #include "circt/Support/Utils.h"
 #include "mlir/IR/IRMapping.h"
 #include "mlir/Pass/Pass.h"
+#include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Support/Debug.h"
@@ -430,6 +431,12 @@ LogicalResult LowerLayersPass::runOnModuleBody(FModuleOp moduleOp,
                           StringRef(nameHint));
   };
 
+  // Record which ports have a symbol before captures add symbols to them.
+  llvm::BitVector dontTouchPorts(moduleOp.getNumPorts());
+  for (auto arg : moduleOp.getBodyBlock()->getArguments())
+    if (hasDontTouch(arg))
+      dontTouchPorts.set(arg.getArgNumber());
+
   // Determine the replacement for an operand within the current region.  Keep a
   // densemap of replacements around to avoid creating the same hardware
   // multiple times.
@@ -497,6 +504,27 @@ LogicalResult LowerLayersPass::runOnModuleBody(FModuleOp moduleOp,
           replacements.insert({value, replacement});
           return replacement;
         }
+      }
+    }
+
+    // If the value is a wire without a symbol which drives an output port,
+    // capture the port instead.  They have the same value, and a symbol on the
+    // wire would keep it alive.  The port must not have a symbol, as it could
+    // then be forced.
+    if (isa_and_present<WireOp>(definingOp) && !hasDontTouch(definingOp)) {
+      for (auto *wireUser : value.getUsers()) {
+        auto connect = dyn_cast<MatchingConnectOp>(wireUser);
+        if (!connect || connect.getSrc() != value)
+          continue;
+        auto port = dyn_cast<BlockArgument>(connect.getDest());
+        if (!port || port.getOwner()->getParentOp() != moduleOp ||
+            port.getType() != value.getType() ||
+            dontTouchPorts.test(port.getArgNumber()) ||
+            getSingleConnectUserOf(port) != connect)
+          continue;
+        replacement = getReplacement(user, port);
+        replacements.insert({value, replacement});
+        return replacement;
       }
     }
 
