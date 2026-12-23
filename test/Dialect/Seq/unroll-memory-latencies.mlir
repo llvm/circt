@@ -58,6 +58,21 @@ hw.module @hlmemManyAddr(in %clk : !seq.clock, in %rst : i1, in %addr0 : i2, in 
   hw.output %rddata : i32
 }
 
+// A latency-0 read doesn't hold its data between reads, so a read with an
+// enable keeps the last read's data in a register.
+// CHECK-LABEL: hw.module @hlmemRdEn
+// CHECK: [[SADDR:%.+]] = seq.shiftreg[2] %addr, %clk, %true : i2
+// CHECK: [[SEN:%.+]] = seq.shiftreg[2] %en, %clk, %true : i1
+// CHECK: [[RD_DATA:%.+]] = seq.read %mem[[[SADDR]]] rden [[SEN]] {latency = 0 : i64} : !seq.hlmem<4xi32>
+// CHECK: [[HELD:%.+]] = seq.compreg [[DATA:%.+]], %clk : i32
+// CHECK: [[DATA]] = comb.mux [[SEN]], [[RD_DATA]], [[HELD]] : i32
+// CHECK: hw.output [[DATA]] : i32
+hw.module @hlmemRdEn(in %clk: !seq.clock, in %rst: i1, in %addr: i2, in %en: i1, out rddata: i32) {
+  %mem = seq.hlmem @mem %clk, %rst : <4xi32>
+  %rddata = seq.read %mem[%addr] rden %en { latency = 2 } : !seq.hlmem<4xi32>
+  hw.output %rddata : i32
+}
+
 // CHECK-LABEL: hw.module @firmem
 
 // CHECK: %mem = seq.firmem 0, 1, undefined, port_order : <12 x 42>

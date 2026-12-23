@@ -83,6 +83,8 @@ public:
     // Read the memory with a latency of at most 1 and implement any further
     // latency as registers on the read data. No read of a slot is then pending
     // after the cycle `rdEn` is asserted for it, so it can be written again.
+    // The read port holds its data between reads and the registers copy it, so
+    // the output holds the last read's data until the next read's data arrives.
     uint64_t rdLatency = mem.getRdLatency();
     Value readData = seq::ReadPortOp::create(
         rewriter, loc, hlmem, llvm::SmallVector<Value>{rdAddr}, rdEn,

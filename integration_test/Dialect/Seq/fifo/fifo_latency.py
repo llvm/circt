@@ -17,7 +17,8 @@ async def clock(dut):
 
 class FifoTester:
   """Cycle-level driver which only pushes when not full and only pops when not
-  empty. Checks the data of each pop RD_LATENCY cycles later."""
+  empty. Checks the data of each pop RD_LATENCY cycles later, and that the
+  output holds it until the next pop's data arrives."""
 
   def __init__(self, dut):
     self.dut = dut
@@ -26,6 +27,7 @@ class FifoTester:
     # (cycle on which the data is valid, expected data) for in-flight reads.
     self.pending = deque()
     self.reads = 0
+    self.last_read = None
 
   async def reset(self):
     dut = self.dut
@@ -62,11 +64,12 @@ class FifoTester:
     dut.rdEn.value = 0
 
     if self.pending and self.pending[0][0] == self.cycle:
-      _, expected = self.pending.popleft()
-      actual = int(dut.out.value)
-      assert actual == expected, \
-          f"cycle {self.cycle}: read {actual}, expected {expected}"
+      _, self.last_read = self.pending.popleft()
       self.reads += 1
+    if self.last_read is not None:
+      actual = int(dut.out.value)
+      assert actual == self.last_read, \
+          f"cycle {self.cycle}: read {actual}, expected {self.last_read}"
     return push, pop
 
   async def drain(self):

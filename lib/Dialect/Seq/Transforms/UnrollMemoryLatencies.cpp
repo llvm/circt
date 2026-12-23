@@ -10,6 +10,7 @@
 #include "circt/Dialect/SV/SVOps.h"
 #include "circt/Dialect/Seq/SeqOps.h"
 #include "circt/Dialect/Seq/SeqPasses.h"
+#include "mlir/IR/Matchers.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "llvm/ADT/TypeSwitch.h"
@@ -88,7 +89,12 @@ private:
 
   /// Unrolling for the HLMem Read ports. This reduces the latency attribute
   /// of the port to 0 and implements that latency as a delay of n, modeled
-  /// as a shift-register, on its address input.
+  /// as a shift-register, on its address input. A latency-0 read doesn't hold
+  /// its data between reads, so a read with an enable gets a register which
+  /// holds the last read's data. The register is mux'd with the read data,
+  /// rather than placed in series with it, to preserve the 0-cycle latency of
+  /// the read: the (delayed) enable selects the read data in the cycle of a
+  /// read and the register otherwise.
   void hlMemOpReadPortUnrolling(seq::ReadPortOp &op, OpBuilder &builder) const {
     // Compute the new latency attributes
     IntegerAttr latencyAttr = op.getLatencyAttr();
@@ -98,6 +104,9 @@ private:
     MutableOperandRange addrs = op.getAddressesMutable();
     MutableOperandRange rdEn = op.getRdEnMutable();
     Value clk = op.getMemory().getDefiningOp()->getOperand(0);
+    Location loc = op.getLoc();
+    bool hold = latencyAttr.getInt() > 0 && !rdEn.empty() &&
+                !matchPattern(rdEn[0].get(), mlir::m_One());
 
     builder.setInsertionPointAfter(op);
 
@@ -115,6 +124,16 @@ private:
                                        {}));
 
     op.setLatencyAttr(zeroAttr);
+
+    if (hold) {
+      builder.setInsertionPointAfter(op);
+      Value readData = op.getReadData();
+      auto held = seq::CompRegOp::create(builder, loc, readData, clk);
+      auto data =
+          comb::MuxOp::create(builder, loc, rdEn[0].get(), readData, held);
+      held.getInputMutable().assign(data);
+      readData.replaceAllUsesExcept(data, data);
+    }
   }
 
   /// Unrolling for FirMem latencies. Unlike HLMem, FirMem stores

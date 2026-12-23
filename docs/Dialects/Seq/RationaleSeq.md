@@ -241,6 +241,12 @@ flow. As such, for e.g. a write port with a non-zero latency, the encapsulating
 IR must already have accounted for this latency.
 The behavior of conflicting writes is defined by the lowering. Generally speaking, it should be considered as undefined.
 
+A read port with a latency of one or more reads only in the cycles in which its
+read enable is asserted, and its read data holds the last read's data until the
+next read's data arrives. Read data can therefore wait at the port until it is
+consumed, without a register of its own. A latency-0 read is combinational, so
+its read enable has no effect.
+
 Example usage:
 ```mlir
   %myMemory = seq.hlmem @myMemory %clk : <4xi32>
@@ -340,10 +346,14 @@ lags the actual occupancy by one cycle: it is updated from registered copies of
 its up and down conditions, so the enables do not feed its adder, whose carry
 chain would otherwise lengthen their paths.
 
-With a read latency above one, the default lowering (`--lower-seq-fifo`) reads
-the memory in the cycle `rdEn` is asserted and implements the remaining latency
-as registers on the read data. The slot that was read can therefore be written
-again in the next cycle.
+With a read latency of one or more, the default lowering (`--lower-seq-fifo`)
+reads the memory in the cycle `rdEn` is asserted, through a read port with a
+latency of one, and implements any remaining latency as registers on the read
+data. The slot that was read can therefore be written again in the next cycle.
+The output holds the last read's data until the next read's data arrives. This
+relies on `seq.hlmem`'s behavior: as specified above, a read port with a latency
+of one or more holds its read data between reads. The registers after the port
+copy that data, so they hold it too.
 
 ## State Initialization
 
