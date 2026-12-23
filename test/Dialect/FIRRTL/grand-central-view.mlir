@@ -208,11 +208,17 @@ firrtl.circuit "InterfaceGroundType" {
 // CHECK-SAME:   - name: GroundView
 // CHECK-SAME:     fields:
 // CHECK-SAME:       - name: foo
-// CHECK-SAME:         description: description of foo
+// CHECK-SAME:         description: |-
+// CHECK-SAME:           description of foo
 // CHECK-SAME:         dimensions: [ ]
 // CHECK-SAME:         width: 1
 // CHECK-SAME:       - name: bar
-// CHECK-SAME:         description: \22multi\\nline\\ndescription\\nof\\nbar\22
+// CHECK-SAME:         description: |-
+// CHECK-SAME:           multi
+// CHECK-SAME:           line
+// CHECK-SAME:           description
+// CHECK-SAME:           of
+// CHECK-SAME:           bar
 // CHECK-SAME:         dimensions: [ ]
 // CHECK-SAME:         width: 2
 // CHECK-SAME:     instances: []
@@ -570,3 +576,66 @@ firrtl.circuit "SetOutputDir" {
 
 // CHECK: sv.interface @[[SUB_4]]
 // CHECK-SAME: output_file = #hw.output_file<"include{{/|\\\\}}", includeReplicatedOps>
+
+// -----
+
+firrtl.circuit "BlockScalarEdgeCases" {
+  firrtl.module @BlockScalarEdgeCases() {
+    %c0 = firrtl.constant 0 : !firrtl.uint<1>
+    firrtl.view "EdgeView", yaml "edge.yaml", <{
+      class = "sifive.enterprise.grandcentral.AugmentedBundleType",
+      defName = "EdgeView",
+      elements = [
+        {
+          class = "sifive.enterprise.grandcentral.AugmentedGroundType",
+          description = "key: 'val' # note",
+          name = "special"
+        },
+        {
+          class = "sifive.enterprise.grandcentral.AugmentedGroundType",
+          description = "",
+          name = "empty"
+        },
+        {
+          class = "sifive.enterprise.grandcentral.AugmentedGroundType",
+          description = "cr\0Dfallback",
+          name = "cr"
+        },
+        {
+          class = "sifive.enterprise.grandcentral.AugmentedBundleType",
+          defName = "Sub",
+          description = "bundle\nwith\n\nblank line",
+          name = "sub",
+          elements = []
+        }
+      ]
+    }>, %c0, %c0, %c0 : !firrtl.uint<1>, !firrtl.uint<1>, !firrtl.uint<1>
+  }
+}
+
+// CHECK-LABEL: firrtl.circuit "BlockScalarEdgeCases"
+// CHECK:      sv.verbatim
+// CHECK-SAME:   - name: EdgeView
+// CHECK-SAME:     fields:
+// CHECK-SAME:       - name: special
+// CHECK-SAME:         description: |-
+// CHECK-SAME:           key: 'val' # note
+// CHECK-SAME:         dimensions: [ ]
+// CHECK-SAME:         width: 1
+// CHECK-SAME:       - name: empty
+// CHECK-SAME:         description: |{{\\0A}}
+// CHECK-SAME:         dimensions: [ ]
+// CHECK-SAME:         width: 1
+// CHECK-SAME:       - name: cr
+// CHECK-SAME:         description: \22cr\\rfallback\22
+// CHECK-SAME:         dimensions: [ ]
+// CHECK-SAME:         width: 1
+// CHECK-SAME:     instances:
+// CHECK-SAME:       - name: sub
+// CHECK-SAME:         description: |-
+// CHECK-SAME:           bundle\0A        with\0A        \0A        blank line
+// CHECK-SAME:         dimensions: [ ]
+// CHECK-SAME:         interface:
+// CHECK-SAME:           name: Sub
+// CHECK-SAME:           fields: []
+// CHECK-SAME:           instances: []
