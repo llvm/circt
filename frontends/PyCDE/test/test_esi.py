@@ -631,7 +631,7 @@ class TestListWindowToParallel(Module):
 # CHECK:         seq.fifo depth 8 rd_latency 1 {{.+}} : i8
 # CHECK:         seq.fifo depth 2 {{.+}} : !hw.struct<hdr:
 # CHECK:         hw.instance "in_list" sym @in_list @ControlReg_num_asserts1_num_resets1
-# CHECK:         %data_valid = seq.compreg sym @data_valid %{{.+}}, %clk reset %rst, %{{.+}} : i1
+# CHECK:         %data_valid__reg1 = seq.compreg sym @data_valid__reg1 %{{.+}}, %clk reset %rst, %{{.+}} : i1
 # CHECK:         %state = seq.compreg sym @state %{{.+}}, %clk reset %rst, %{{.+}} : i2
 @unittestmodule()
 class TestListWindowToSerial(Module):

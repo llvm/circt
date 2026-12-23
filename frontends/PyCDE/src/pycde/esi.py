@@ -4,7 +4,7 @@
 
 from .common import (AppID, Clock, Input, InputChannel, Output, OutputChannel,
                      _PyProxy, PortError, Reset)
-from .constructs import AssignableSignal, Mux, Wire
+from .constructs import AssignableSignal, Mux, Reg, Wire
 from .module import (generator, modparams, Module, ModuleLikeBuilderBase,
                      PortProxyBase)
 from .signals import (BitsSignal, BundleSignal, ChannelSignal, ClockSignal, Or,
@@ -2169,13 +2169,9 @@ def ListWindowToSerial(parallel_window_type: Window,
         data_pop = Wire(Bits(1))
         data_fifo_rden = Wire(Bits(1))
         data_value = data_fifo.pop(data_fifo_rden)
-        data_valid = Wire(Bits(1))
+        data_valid = Reg(Bits(1), ports.clk, ports.rst, name="data_valid")
         data_fifo_rden.assign(~data_fifo.empty & (~data_valid | data_pop))
-        data_valid.assign(
-            (data_fifo_rden | (data_valid & ~data_pop)).reg(ports.clk,
-                                                            ports.rst,
-                                                            rst_value=0,
-                                                            name="data_valid"))
+        data_valid.assign(data_fifo_rden | (data_valid & ~data_pop))
         data_struct_value = data_struct_type({list_field_name: [data_value]})
 
       # Output union variants.
