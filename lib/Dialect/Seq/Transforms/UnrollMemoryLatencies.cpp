@@ -91,7 +91,10 @@ private:
   /// of the port to 0 and implements that latency as a delay of n, modeled
   /// as a shift-register, on its address input. A latency-0 read doesn't hold
   /// its data between reads, so a read with an enable gets a register which
-  /// holds the last read's data.
+  /// holds the last read's data. The register is mux'd with the read data,
+  /// rather than placed in series with it, to preserve the 0-cycle latency of
+  /// the read: the (delayed) enable selects the read data in the cycle of a
+  /// read and the register otherwise.
   void hlMemOpReadPortUnrolling(seq::ReadPortOp &op, OpBuilder &builder) const {
     // Compute the new latency attributes
     IntegerAttr latencyAttr = op.getLatencyAttr();

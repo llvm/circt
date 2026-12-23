@@ -350,9 +350,10 @@ With a read latency of one or more, the default lowering (`--lower-seq-fifo`)
 reads the memory in the cycle `rdEn` is asserted, through a read port with a
 latency of one, and implements any remaining latency as registers on the read
 data. The slot that was read can therefore be written again in the next cycle.
-The read port holds its data between reads, and the registers after it copy
-that data, so the output holds the last read's data until the next read's data
-arrives.
+The output holds the last read's data until the next read's data arrives. This
+relies on `seq.hlmem`'s behavior: as specified above, a read port with a latency
+of one or more holds its read data between reads. The registers after the port
+copy that data, so they hold it too.
 
 ## State Initialization
 
