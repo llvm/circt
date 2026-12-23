@@ -15,10 +15,12 @@
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/PatternMatch.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/KnownBits.h"
+#include <optional>
 
 using namespace mlir;
 using namespace circt;
@@ -1068,6 +1070,110 @@ static bool canonicalizeIdempotentInputs(Op op, PatternRewriter &rewriter) {
   return false;
 }
 
+/// Record that `cond` must evaluate to `isTrue`, stripping a leading
+/// complement (`comb.xor %x, -1`) so positive and negative facts share a key.
+/// Returns false if `cond` already has the opposite truth value in `facts`.
+static bool addImpliedFact(SmallDenseMap<Value, bool, 8> &facts, Value cond,
+                           bool isTrue) {
+  Value sub;
+  if (matchPattern(cond, m_Complement(m_Any(&sub))) && sub != cond) {
+    cond = sub;
+    isTrue = !isTrue;
+  }
+  auto [it, inserted] = facts.try_emplace(cond, isTrue);
+  return inserted || it->second == isTrue;
+}
+
+/// Look up whether `cond` is directly implied by `facts`, stripping a leading
+/// complement. Ignores `excludedFact` so an operand cannot imply itself.
+static std::optional<bool>
+lookupImpliedFact(const SmallDenseMap<Value, bool, 8> &facts, Value cond,
+                  Value excludedFact = {}) {
+  bool inverted = false;
+  Value sub;
+  if (matchPattern(cond, m_Complement(m_Any(&sub))) && sub != cond) {
+    cond = sub;
+    inverted = !inverted;
+  }
+  if (cond == excludedFact)
+    return std::nullopt;
+  auto it = facts.find(cond);
+  if (it == facts.end())
+    return std::nullopt;
+  return it->second ^ inverted;
+}
+
+static std::optional<bool>
+evaluateImpliedCondFromFacts(const SmallDenseMap<Value, bool, 8> &facts,
+                             Value innerCond, Value excludedFact = {}) {
+  if (facts.empty())
+    return std::nullopt;
+
+  if (std::optional<bool> direct =
+          lookupImpliedFact(facts, innerCond, excludedFact))
+    return direct;
+
+  if (auto innerAnd = innerCond.getDefiningOp<AndOp>()) {
+    bool allTrue = true;
+    for (Value innerOpnd : innerAnd.getInputs()) {
+      std::optional<bool> implied =
+          lookupImpliedFact(facts, innerOpnd, excludedFact);
+      if (!implied) {
+        allTrue = false;
+        continue;
+      }
+      if (!*implied)
+        return false;
+    }
+    if (allTrue)
+      return true;
+  }
+
+  if (auto innerOr = innerCond.getDefiningOp<OrOp>()) {
+    bool allFalse = true;
+    for (Value innerOpnd : innerOr.getInputs()) {
+      std::optional<bool> implied =
+          lookupImpliedFact(facts, innerOpnd, excludedFact);
+      if (!implied) {
+        allFalse = false;
+        continue;
+      }
+      if (*implied)
+        return true;
+    }
+    if (allFalse)
+      return false;
+  }
+
+  return std::nullopt;
+}
+
+static std::optional<bool>
+evaluateImpliedMuxCond(Value outerCond, bool outerIsTrue, Value innerCond) {
+  if (outerCond == innerCond)
+    return outerIsTrue;
+
+  SmallDenseMap<Value, bool, 8> facts;
+  if (outerIsTrue) {
+    if (auto andOp = outerCond.getDefiningOp<AndOp>()) {
+      for (Value opnd : andOp.getInputs())
+        if (!addImpliedFact(facts, opnd, /*isTrue=*/true))
+          return std::nullopt;
+    } else if (!addImpliedFact(facts, outerCond, /*isTrue=*/true)) {
+      return std::nullopt;
+    }
+  } else {
+    if (auto orOp = outerCond.getDefiningOp<OrOp>()) {
+      for (Value opnd : orOp.getInputs())
+        if (!addImpliedFact(facts, opnd, /*isTrue=*/false))
+          return std::nullopt;
+    } else if (!addImpliedFact(facts, outerCond, /*isTrue=*/false)) {
+      return std::nullopt;
+    }
+  }
+  return evaluateImpliedCondFromFacts(facts, innerCond);
+}
+
 LogicalResult AndOp::canonicalize(AndOp op, PatternRewriter &rewriter) {
   if (isOpTriviallyRecursive(op))
     return failure();
@@ -1230,6 +1336,48 @@ LogicalResult AndOp::canonicalize(AndOp op, PatternRewriter &rewriter) {
       replaceOpWithNewOpAndCopyNamehint<MuxOp>(rewriter, op, p, x, zero,
                                                /*isTwoState=*/true);
       return success();
+    }
+  }
+
+  // Fold `and(..., mux(c2, a, b), ...)` when the other operands imply `c2` is
+  // true or false.
+  if (op.getType().isInteger(1) && size >= 2) {
+    SmallDenseMap<Value, bool, 8> facts;
+    bool builtFacts = false;
+    bool hasConflict = false;
+    for (auto [i, input] : llvm::enumerate(inputs)) {
+      auto muxOp = input.getDefiningOp<MuxOp>();
+      if (!muxOp)
+        continue;
+      if (!builtFacts) {
+        builtFacts = true;
+        for (Value other : inputs) {
+          if (auto subAnd = other.getDefiningOp<AndOp>()) {
+            for (Value subOpnd : subAnd.getInputs())
+              if (!addImpliedFact(facts, subOpnd, /*isTrue=*/true)) {
+                hasConflict = true;
+                break;
+              }
+          } else if (!addImpliedFact(facts, other, /*isTrue=*/true)) {
+            hasConflict = true;
+          }
+          if (hasConflict)
+            break;
+        }
+      }
+      if (hasConflict)
+        break;
+      if (std::optional<bool> implied =
+              evaluateImpliedCondFromFacts(facts, muxOp.getCond(), input)) {
+        Value chosen = *implied ? muxOp.getTrueValue() : muxOp.getFalseValue();
+        if (chosen != muxOp) {
+          SmallVector<Value, 4> newOperands(inputs.begin(), inputs.end());
+          newOperands[i] = chosen;
+          replaceOpWithNewOpAndCopyNamehint<AndOp>(
+              rewriter, op, op.getType(), newOperands, op.getTwoState());
+          return success();
+        }
+      }
     }
   }
 
@@ -2818,12 +2966,16 @@ LogicalResult MuxRewriter::matchAndRewrite(MuxOp op,
   if (auto falseMux = op.getFalseValue().getDefiningOp<MuxOp>();
       falseMux && falseMux != op) {
     // mux(selector, x, mux(selector, y, z) = mux(selector, x, z)
-    if (op.getCond() == falseMux.getCond() &&
-        falseMux.getFalseValue() != falseMux) {
-      replaceOpWithNewOpAndCopyNamehint<MuxOp>(
-          rewriter, op, op.getCond(), op.getTrueValue(),
-          falseMux.getFalseValue(), op.getTwoStateAttr());
-      return success();
+    if (std::optional<bool> implied = evaluateImpliedMuxCond(
+            op.getCond(), /*outerIsTrue=*/false, falseMux.getCond())) {
+      Value chosen =
+          *implied ? falseMux.getTrueValue() : falseMux.getFalseValue();
+      if (chosen != falseMux) {
+        replaceOpWithNewOpAndCopyNamehint<MuxOp>(rewriter, op, op.getCond(),
+                                                 op.getTrueValue(), chosen,
+                                                 op.getTwoStateAttr());
+        return success();
+      }
     }
 
     // Check to see if we can fold a mux tree into an array_create/get pair.
@@ -2835,11 +2987,16 @@ LogicalResult MuxRewriter::matchAndRewrite(MuxOp op,
   if (auto trueMux = op.getTrueValue().getDefiningOp<MuxOp>();
       trueMux && trueMux != op) {
     // mux(selector, mux(selector, a, b), c) = mux(selector, a, c)
-    if (op.getCond() == trueMux.getCond()) {
-      replaceOpWithNewOpAndCopyNamehint<MuxOp>(
-          rewriter, op, op.getCond(), trueMux.getTrueValue(),
-          op.getFalseValue(), op.getTwoStateAttr());
-      return success();
+    if (std::optional<bool> implied = evaluateImpliedMuxCond(
+            op.getCond(), /*outerIsTrue=*/true, trueMux.getCond())) {
+      Value chosen =
+          *implied ? trueMux.getTrueValue() : trueMux.getFalseValue();
+      if (chosen != trueMux) {
+        replaceOpWithNewOpAndCopyNamehint<MuxOp>(rewriter, op, op.getCond(),
+                                                 chosen, op.getFalseValue(),
+                                                 op.getTwoStateAttr());
+        return success();
+      }
     }
 
     // Check to see if we can fold a mux tree into an array_create/get pair.
