@@ -954,17 +954,21 @@ module PastWithGlobalClocking(input bit fast, slow, a, b);
   // CHECK-NEXT: [[FAST_I1:%.+]] = moore.to_builtin_int [[FAST]] : i1
   // CHECK-NEXT: [[A:%.+]] = moore.read [[A_WIRE]] : net<i1>
   // CHECK-NEXT: [[A_I1:%.+]] = moore.to_builtin_int [[A]] : i1
-  // CHECK-NEXT: ltl.past [[A_I1]], 1 clk [[FAST_I1]] : i1
+  // CHECK-NEXT: [[PAST_A:%.+]] = ltl.past [[A_I1]], 1 clk [[FAST_I1]] : i1
+  // CHECK-NEXT: [[A_VAL:%.+]] = moore.from_builtin_int [[PAST_A]] : i1
 
   // CHECK: [[SLOW:%.+]] = moore.read [[SLOW_WIRE]] : net<i1>
   // CHECK-NEXT: [[SLOW_I1:%.+]] = moore.to_builtin_int [[SLOW]] : i1
   // CHECK-NEXT: [[B:%.+]] = moore.read [[B_WIRE]] : net<i1>
   // CHECK-NEXT: [[B_I1:%.+]] = moore.to_builtin_int [[B]] : i1
-  // CHECK-NEXT: ltl.past [[B_I1]], 1 clk [[SLOW_I1]] : i1
+  // CHECK-NEXT: [[PAST_B:%.+]] = ltl.past [[B_I1]], 1 clk [[SLOW_I1]] : i1
+  // CHECK-NEXT: [[B_VAL:%.+]] = moore.from_builtin_int [[PAST_B]] : i1
 
+  // CHECK-NEXT: [[EQ:%.+]] = moore.eq [[A_VAL]], [[B_VAL]] : i1 -> i1
+  // CHECK-NEXT: [[EQ_I1:%.+]] = moore.to_builtin_int [[EQ]] : i1
   // CHECK: [[CLK:%.+]] = moore.read [[FAST_WIRE]] : net<i1>
   // CHECK-NEXT: [[CLK_I1:%.+]] = moore.to_builtin_int [[CLK]] : i1
-  // CHECK-NEXT: [[PROP:%.+]] = ltl.clock {{%.+}}, posedge [[CLK_I1]] : i1
+  // CHECK-NEXT: [[PROP:%.+]] = ltl.clock [[EQ_I1]], posedge [[CLK_I1]] : i1
   // CHECK-NEXT: verif.assert [[PROP]] : !ltl.sequence
   assert property (@(posedge fast) $past(a) == $past_gclk(b));
 endmodule
