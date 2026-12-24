@@ -320,6 +320,9 @@ def FIFOOp : SeqOp<"fifo", [
     Like `seq.hlmem` there are no guarantees that all possible fifo configuration
     are able to be lowered. Available lowering passes will pattern match on the
     requested fifo configuration and attempt to provide a legal lowering.
+
+    `sv.attributes` on this operation apply to the FIFO's storage. The default
+    lowering puts them on the memory it creates.
   }];
 
   let arguments = (ins

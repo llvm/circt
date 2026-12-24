@@ -265,6 +265,20 @@ and port accesses) or specialized (e.g. specifically target FPGA resources,
 call a memory compiler, ... which may only be possible for a subset of 
 allocation and access combinations).
 
+The default lowering (`--lower-seq-hlmem`) is behavioral. It puts any
+`sv.attributes` of the `seq.hlmem` on the memory's declaration, which is where
+synthesis tools look for directives on how to implement it. For instance,
+Quartus reads the type of RAM block to use from a `ramstyle` attribute:
+```mlir
+  %myMemory = seq.hlmem @myMemory %clk, %rst {
+      sv.attributes = [#sv.attribute<"ramstyle" = "\"MLAB\"">]
+    } : <32xi8>
+```
+```verilog
+  (* ramstyle = "MLAB" *)
+  reg [7:0] myMemory[0:31];
+```
+
 ### Rationale
 
 The high-level memory abstraction, as presented here, represents a useful
@@ -354,6 +368,9 @@ The output holds the last read's data until the next read's data arrives. This
 relies on `seq.hlmem`'s behavior: as specified above, a read port with a latency
 of one or more holds its read data between reads. The registers after the port
 copy that data, so they hold it too.
+
+Any `sv.attributes` of the `seq.fifo` are about its storage: the default
+lowering puts them on the `seq.hlmem` it creates, and not on the registers.
 
 ## State Initialization
 
