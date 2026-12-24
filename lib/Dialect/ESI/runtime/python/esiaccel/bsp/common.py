@@ -1679,7 +1679,8 @@ def HostmemReadProcessor(
     reqs: List[esi._OutputBundleSetter],
     max_read_request_bytes: int = DEFAULT_MAX_READ_REQUEST_BYTES,
     max_outstanding_reads: int = 1,
-    round_read_lengths: bool = True):
+    round_read_lengths: bool = True,
+    element_alignment: int = 1):
   """Construct a host memory read request module to orchestrate the the read
   connections. Responsible for both gearboxing the data, multiplexing the
   requests, reassembling out-of-order responses and routing the responses to the
@@ -1689,8 +1690,13 @@ def HostmemReadProcessor(
   client may have in flight (see `HostMemReadReqSplitter`). Values above 1
   require the upstream to return each client's responses in request order.
 
+  'element_alignment' (in bytes) sets the stride of list elements in memory:
+  each element's natural byte size is rounded up to a multiple of it. The
+  default of 1 packs elements contiguously.
+
   Generate this module dynamically to allow for multiple read clients of
   multiple types to be directly accomodated."""
+  assert element_alignment >= 1
 
   class HostmemReadProcessorImpl(Module):
     clk = Clock()
@@ -1778,9 +1784,16 @@ def HostmemReadProcessor(
             raise ValueError("Client data type cannot be zero-width. Use a "
                              "single-bit type if no data is needed.")
           element_bits = client_type.data.bitwidth
-        # Elements are packed contiguously in host memory at their natural byte
-        # size, independent of the engine word width.
-        elem_stride_bytes = (element_bits + 7) // 8
+        # List elements are laid out at their natural byte size rounded up to
+        # 'element_alignment' (contiguous by default), independent of the
+        # engine word width. When that adds padding, the padding is read as
+        # part of the element and dropped after the gearbox.
+        elem_bytes = (element_bits + 7) // 8
+        elem_stride_bytes = -(-elem_bytes //
+                              element_alignment) * element_alignment
+        gearbox_bits = element_bits
+        if is_list and elem_stride_bytes != elem_bytes:
+          gearbox_bits = elem_stride_bytes * 8
 
         # Both single-message and list reads flow demux -> splitter -> gearbox
         # with a uniform {tag, data, valid_bytes, last} interface. The splitter
@@ -1791,19 +1804,26 @@ def HostmemReadProcessor(
         # request/response construction cycle (the client request is derived
         # from the gearbox's response bundle).
         max_chunk_bytes = (max_read_request_bytes // word_bytes) * word_bytes
-        gearbox_mod = select_read_gearbox(is_list, read_width, element_bits)
+        gearbox_mod = select_read_gearbox(is_list, read_width, gearbox_bits)
         splitter_resp = Wire(gearbox_mod.in_.type)
         gearbox = gearbox_mod(clk=ports.clk, rst=ports.rst, in_=splitter_resp)
 
         if is_list:
           # Propagate 'last', then re-wrap the element as the response window.
+          def elem_data(data,
+                        element_type=element_type,
+                        padded=gearbox_bits != element_bits):
+            # Drop the element's trailing padding, if any.
+            if padded:
+              data = data[0:element_type.bitwidth]
+            return data.bitcast(element_type)
+
           client_resp_channel = gearbox.out.transform(
-              lambda m, lowered=lowered, element_type=element_type,
-              data_size_type=data_size_type, client_type=client_type:
-              client_type.wrap(
+              lambda m, lowered=lowered, data_size_type=data_size_type,
+              client_type=client_type, elem_data=elem_data: client_type.wrap(
                   lowered({
                       "tag": m.tag,
-                      "data": m.data.bitcast(element_type),
+                      "data": elem_data(m.data),
                       "data_size": data_size_type(0),
                       "last": m.last,
                   })))
@@ -1878,11 +1898,18 @@ def HostmemReadProcessor(
 
 
 @modparams
-def TaggedWriteGearbox(input_bitwidth: int, output_bitwidth: int,
-                       max_burst_bytes: int) -> type["TaggedWriteGearboxImpl"]:
+def TaggedWriteGearbox(
+    input_bitwidth: int,
+    output_bitwidth: int,
+    max_burst_bytes: int,
+    byteenable: bool = False) -> type["TaggedWriteGearboxImpl"]:
   """Build a gearbox to convert the client data to upstream write chunks.
   Assumes a struct {address, tag, data} and only gearboxes the data. Tag is
   stored separately and the struct is re-assembled later on.
+
+  If 'byteenable' is set, the input struct additionally carries a per-byte
+  'byteenable' mask ({address, tag, data, byteenable}) which is gearboxed
+  alongside the data and emitted as a per-chunk 'byteenable' output field.
 
   'max_burst_bytes' caps a single contiguous upstream write transaction (a
   max-payload-size analog): when an element spans more than 'max_burst_bytes',
@@ -1904,23 +1931,29 @@ def TaggedWriteGearbox(input_bitwidth: int, output_bitwidth: int,
     assert (max_burst_words & (max_burst_words - 1)) == 0, \
         "max_burst_bytes / (output_bitwidth // 8) must be a power of two"
 
+  input_be_width = input_padded_bitwidth // 8
+  output_be_width = output_bitwidth // 8
+  in_fields = [
+      ("address", UInt(64)),
+      ("tag", esi.HostMem.TagType),
+      ("data", Bits(input_bitwidth)),
+  ]
+  out_fields = [
+      ("address", UInt(64)),
+      ("tag", esi.HostMem.TagType),
+      ("data", Bits(output_bitwidth)),
+      ("valid_bytes", valid_bytes_type),
+      ("last", Bits(1)),
+  ]
+  if byteenable:
+    in_fields.append(("byteenable", Bits(input_be_width)))
+    out_fields.append(("byteenable", Bits(output_be_width)))
+
   class TaggedWriteGearboxImpl(Module):
     clk = Clock()
     rst = Reset()
-    in_ = InputChannel(
-        StructType([
-            ("address", UInt(64)),
-            ("tag", esi.HostMem.TagType),
-            ("data", Bits(input_bitwidth)),
-        ]))
-    out = OutputChannel(
-        StructType([
-            ("address", UInt(64)),
-            ("tag", esi.HostMem.TagType),
-            ("data", Bits(output_bitwidth)),
-            ("valid_bytes", valid_bytes_type),
-            ("last", Bits(1)),
-        ]))
+    in_ = InputChannel(StructType(in_fields))
+    out = OutputChannel(StructType(out_fields))
 
     num_chunks = ceil(input_padded_bitwidth / output_bitwidth)
 
@@ -1935,6 +1968,8 @@ def TaggedWriteGearbox(input_bitwidth: int, output_bitwidth: int,
       client_xact = ready_for_client & client_valid
       input_bitwidth_bytes = input_padded_bitwidth // 8
       output_bitwidth_bytes = output_bitwidth // 8
+      client_be = client_tag_and_data.byteenable if byteenable else None
+      upstream_be = None
 
       # Determine if gearboxing is necessary and whether it needs to be
       # gearboxed up or just sliced down.
@@ -1946,6 +1981,7 @@ def TaggedWriteGearbox(input_bitwidth: int, output_bitwidth: int,
         address = client_tag_and_data.address
         valid_bytes = valid_bytes_type(input_bitwidth_bytes)
         last = Bits(1)(1)
+        upstream_be = client_be
       elif output_bitwidth > input_padded_bitwidth:
         upstream_data_bits = client_data.as_bits(output_bitwidth)
         upstream_valid = client_valid
@@ -1954,6 +1990,8 @@ def TaggedWriteGearbox(input_bitwidth: int, output_bitwidth: int,
         address = client_tag_and_data.address
         valid_bytes = valid_bytes_type(input_bitwidth_bytes)
         last = Bits(1)(1)
+        if byteenable:
+          upstream_be = client_be.pad_or_truncate(output_be_width)
       else:
         # Create registers equal to the number of upstream transactions needed
         # to complete the transmission.
@@ -1980,16 +2018,32 @@ def TaggedWriteGearbox(input_bitwidth: int, output_bitwidth: int,
                                                    rst=ports.rst,
                                                    increment=increment,
                                                    clear=clear)
+
         # A tree of 2:1 muxes avoids dynamic wide packed-array selects, which
         # crash Verilator 5.040 above its 2048-bit expansion limit.
-        mux_values = chunk_regs + [chunk_regs[-1]] * (
-            (1 << num_chunks_idx_bitwidth) - num_chunks)
-        for level in range(num_chunks_idx_bitwidth):
-          mux_values = [
-              Mux(counter.out.as_bits()[level], mux_values[i],
-                  mux_values[i + 1]) for i in range(0, len(mux_values), 2)
-          ]
-        upstream_data_bits = mux_values[0]
+        def select_chunk(values):
+          values = values + [values[-1]] * (
+              (1 << num_chunks_idx_bitwidth) - num_chunks)
+          for level in range(num_chunks_idx_bitwidth):
+            values = [
+                Mux(counter.out.as_bits()[level], values[i], values[i + 1])
+                for i in range(0, len(values), 2)
+            ]
+          return values[0]
+
+        upstream_data_bits = select_chunk(chunk_regs)
+        if byteenable:
+          padding_numbytes = padding_numbits // 8
+          client_be_padded = BitsSignal.concat(
+              [Bits(padding_numbytes)(0), client_be]) \
+              if padding_numbytes > 0 else client_be
+          upstream_be = select_chunk([
+              client_be_padded[i * output_be_width:(i + 1) *
+                               output_be_width].reg(ports.clk,
+                                                    ce=client_xact,
+                                                    name=f"be_chunk_{i}")
+              for i in range(num_chunks)
+          ])
         upstream_valid = ControlReg(ports.clk, ports.rst, [client_xact],
                                     [clear])
         upstream_xact = upstream_valid & upstream_ready
@@ -2027,14 +2081,17 @@ def TaggedWriteGearbox(input_bitwidth: int, output_bitwidth: int,
         else:
           last = elem_end
 
+      out_msg = {
+          "address": address,
+          "tag": tag,
+          "data": upstream_data_bits,
+          "valid_bytes": valid_bytes,
+          "last": last,
+      }
+      if byteenable:
+        out_msg["byteenable"] = upstream_be
       upstream_channel, upstrm_ready_sig = TaggedWriteGearboxImpl.out.type.wrap(
-          {
-              "address": address,
-              "tag": tag,
-              "data": upstream_data_bits,
-              "valid_bytes": valid_bytes,
-              "last": last,
-          }, upstream_valid)
+          out_msg, upstream_valid)
       upstream_ready.assign(upstrm_ready_sig)
       ports.out = upstream_channel
 
@@ -2098,15 +2155,27 @@ def HostMemWriteProcessor(
     write_width: int,
     hostmem_module,
     reqs: List[esi._OutputBundleSetter],
-    max_write_payload_bytes: int = DEFAULT_MAX_WRITE_PAYLOAD_BYTES
-) -> type["HostMemWriteProcessorImpl"]:
+    max_write_payload_bytes: int = DEFAULT_MAX_WRITE_PAYLOAD_BYTES,
+    element_alignment: int = 1) -> type["HostMemWriteProcessorImpl"]:
   """Construct a host memory write request module to orchestrate the the write
   connections. Responsible for both gearboxing the data, multiplexing the
   requests, reassembling out-of-order responses and routing the responses to the
   correct clients.
 
   Generate this module dynamically to allow for multiple write clients of
-  multiple types to be directly accomodated."""
+  multiple types to be directly accomodated.
+
+  If 'hostmem_module.UpstreamWriteReq' has a 'byteenable' field (instead of
+  'data_size'), each upstream word carries a per-byte write mask. In that mode
+  single-message clients may also supply their own 'byteenable' mask field.
+
+  'element_alignment' (in bytes) sets the stride of list elements in memory:
+  each element's natural byte size is rounded up to a multiple of it. The
+  default of 1 packs elements contiguously. Padding bytes are not written."""
+
+  assert element_alignment >= 1
+  upstream_write_fields = dict(hostmem_module.UpstreamWriteReq.fields)
+  upstream_has_be = "byteenable" in upstream_write_fields
 
   class HostMemWriteProcessorImpl(Module):
 
@@ -2133,16 +2202,19 @@ def HostMemWriteProcessor(
       # word of a write.
       size_width = clog2(write_width // 8)
 
+      # Convert a 'valid_bytes' count into a contiguous low-order byte mask.
+      # Byte i is enabled when i < valid_bytes. (Per-byte compares rather than a
+      # lookup table, which would be a dynamic wide packed-array select.)
+      def valid_bytes_to_mask(valid_bytes: BitsSignal) -> BitsSignal:
+        count = valid_bytes.as_uint()
+        width = count.type.width
+        return BitsSignal.concat([(count > UInt(width)(i)).as_bits()
+                                  for i in reversed(range(write_width // 8))])
+
       # If there's no write clients, just create a no-op write bundle
       if len(reqs) == 0:
         req, _ = Channel(hostmem_module.UpstreamWriteReq).wrap(
-            {
-                "address": 0,
-                "tag": 0,
-                "data": 0,
-                "data_size": 0,
-                "last": 0,
-            }, 0)
+            {name: 0 for name in upstream_write_fields}, 0)
         write_bundle, _ = hostmem_module.write.type.pack(req=req)
         ports.upstream = write_bundle
         return
@@ -2178,11 +2250,13 @@ def HostMemWriteProcessor(
           lowered = client_type.lowered_type
           array_type = dict(lowered.fields)["data"]
           element_bits = array_type.element_type.bitwidth
-          # Elements are packed contiguously in host memory at their natural
-          # byte size, independent of the engine word width (matches the
-          # read_list path). Each per-element write is byte-enabled via
-          # data_size, so a sub-word element writes only its own bytes.
-          elem_stride = (element_bits + 7) // 8
+          # Elements are laid out at their natural byte size rounded up to
+          # 'element_alignment' (contiguous by default), independent of the
+          # engine word width (matches the read_list path). Each per-element
+          # write is byte-enabled, so it writes only its own bytes and leaves
+          # any padding untouched.
+          elem_stride = -(-(
+              (element_bits + 7) // 8) // element_alignment) * element_alignment
 
           gearbox_mod = TaggedWriteGearbox(element_bits, write_width,
                                            max_write_payload_bytes)
@@ -2214,36 +2288,58 @@ def HostMemWriteProcessor(
                                 in_=gearbox_in_chan)
         else:
           # Single-message write.
-          write_req_bundle_type = esi.HostMem.write_req_bundle_type(
-              client_type.data)
-          bundle_sig, sfroms = write_req_bundle_type.pack(ackTag=input_flit_ack)
+          client_has_be = "byteenable" in dict(client_type.fields)
+          if client_has_be and not upstream_has_be:
+            raise ValueError(
+                f"Write client '{req.client_name_str}' supplies a 'byteenable' "
+                "mask, which this service implementation does not support.")
+          if client_has_be:
+            bundle_sig, sfroms = req.type.pack(ackTag=input_flit_ack)
+          else:
+            write_req_bundle_type = esi.HostMem.write_req_bundle_type(
+                client_type.data)
+            bundle_sig, sfroms = write_req_bundle_type.pack(
+                ackTag=input_flit_ack)
           gearbox_mod = TaggedWriteGearbox(client_type.data.bitwidth,
-                                           write_width, max_write_payload_bytes)
+                                           write_width,
+                                           max_write_payload_bytes,
+                                           byteenable=client_has_be)
           gearbox_in_type = gearbox_mod.in_.type.inner_type
-          bitcast_client_req = sfroms["req"].transform(
-              lambda m, git=gearbox_in_type: git({
-                  "tag": m.tag,
-                  "address": m.address,
-                  "data": m.data.bitcast(git.data)
-              }))
+
+          def to_gearbox(m, git=gearbox_in_type, client_has_be=client_has_be):
+            fields = {
+                "tag": m.tag,
+                "address": m.address,
+                "data": m.data.bitcast(git.data)
+            }
+            if client_has_be:
+              fields["byteenable"] = m.byteenable.bitcast(git.byteenable)
+            return git(fields)
+
+          bitcast_client_req = sfroms["req"].transform(to_gearbox)
           gearbox = gearbox_mod(clk=ports.clk,
                                 rst=ports.rst,
                                 in_=bitcast_client_req)
 
-        write_channels.append(
-            gearbox.out.transform(
-                lambda m, idx=idx: hostmem_module.UpstreamWriteReq({
-                    "address":
-                        m.address,
-                    "tag":
-                        idx,
-                    "data":
-                        m.data,
-                    "data_size": (m.valid_bytes.as_uint() - UInt(size_width + 1)
-                                  (1)).as_bits()[:size_width],
-                    "last":
-                        m.last,
-                })))
+        def to_upstream(m, idx=idx):
+          fields = {
+              "address": m.address,
+              "tag": idx,
+              "data": m.data,
+              "last": m.last,
+          }
+          if upstream_has_be:
+            if "byteenable" in dict(m.type.fields):
+              fields["byteenable"] = m.byteenable
+            else:
+              fields["byteenable"] = valid_bytes_to_mask(m.valid_bytes)
+          else:
+            fields["data_size"] = (
+                m.valid_bytes.as_uint() -
+                UInt(size_width + 1)(1)).as_bits()[:size_width]
+          return hostmem_module.UpstreamWriteReq(fields)
+
+        write_channels.append(gearbox.out.transform(to_upstream))
 
         # Count the number of acks received from hostmem for this client
         # and only send one back to the client per input.
