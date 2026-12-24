@@ -24,6 +24,7 @@
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/ToolOutputFile.h"
+#include <mutex>
 
 #define DEBUG_TYPE "di"
 
@@ -135,6 +136,9 @@ struct GlobalState {
   /// A namespace used to deduplicate the names of HGLDD "objects" during
   /// emission. This includes modules and struct type declarations.
   llvm::StringMap<size_t> objectNamespace;
+  /// Guards `objectNamespace` once files are emitted, which `emitSplitHGLDD`
+  /// does in parallel: each file reads it and adds its struct names to it.
+  std::mutex objectNamespaceMutex;
 
   GlobalState(Operation *op, const EmitHGLDDOptions &options)
       : op(op), options(options), di(op) {
@@ -499,7 +503,10 @@ JValue FileEmitter::emitLoc(FileLineColLoc loc, FileLineColLoc endLoc,
 
 /// Emit the debug info for a `DIModule`.
 void FileEmitter::emitModule(JOStream &json, DIModule *module) {
-  moduleNamespace = state.objectNamespace;
+  {
+    std::lock_guard<std::mutex> lock(state.objectNamespaceMutex);
+    moduleNamespace = state.objectNamespace;
+  }
   structNameHint = module->name.getValue();
   json.objectBegin();
   json.attribute("kind", "module");
@@ -707,7 +714,13 @@ EmittedExpr FileEmitter::emitExpression(Value value) {
       findAndSetLocs(fieldDef, loc);
       fieldDefs.push_back(std::move(fieldDef));
     }
-    auto structName = legalizeName(structNameHint, state.objectNamespace);
+    StringRef structName;
+    {
+      // The entry, and so the returned name, stays in place when other
+      // threads add to the map later.
+      std::lock_guard<std::mutex> lock(state.objectNamespaceMutex);
+      structName = legalizeName(structNameHint, state.objectNamespace);
+    }
     JObject structDef;
     structDef["kind"] = "struct";
     structDef["obj_name"] = structName;
