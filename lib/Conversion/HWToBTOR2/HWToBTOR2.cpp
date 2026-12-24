@@ -825,14 +825,42 @@ public:
     genVariadicOp(inst, op, w);
   }
 
+  // Lower division/remainder ops matching Comb's undefined-on-zero semantics
+  // (as in CombToSMT): return a fresh unconstrained symbolic input when the
+  // divisor is zero, otherwise the BTOR2 division/remainder result.
+  template <typename Op>
+  void visitDivOrModOp(Op op, StringRef inst) {
+    int64_t w = requireSort(op.getType());
+    genSort("bitvec", 1);
+
+    size_t sid = sortToLIDMap.at(w);
+    size_t s1 = sortToLIDMap.at(1);
+    size_t lhsLID = getOpLID(op.getOperand(0));
+    size_t rhsLID = getOpLID(op.getOperand(1));
+
+    size_t zeroLID = genZero(w);
+    size_t isZeroLID = lid++;
+    os << isZeroLID << " eq " << s1 << " " << rhsLID << " " << zeroLID << "\n";
+
+    size_t undefLID = lid++;
+    auto undefName = symbolNamespace.newName("div_zero_undef");
+    genInput(undefLID, w, undefName);
+
+    size_t divLID = lid++;
+    os << divLID << " " << inst << " " << sid << " " << lhsLID << " " << rhsLID
+       << "\n";
+
+    genIte(op, isZeroLID, undefLID, divLID, w);
+  }
+
   // Visitors for the binary ops
   void visitComb(comb::AddOp op) { visitVariadicOp(op, "add"); }
   void visitComb(comb::SubOp op) { visitBinOp(op, "sub"); }
   void visitComb(comb::MulOp op) { visitVariadicOp(op, "mul"); }
-  void visitComb(comb::DivSOp op) { visitBinOp(op, "sdiv"); }
-  void visitComb(comb::DivUOp op) { visitBinOp(op, "udiv"); }
-  void visitComb(comb::ModSOp op) { visitBinOp(op, "srem"); }
-  void visitComb(comb::ModUOp op) { visitBinOp(op, "urem"); }
+  void visitComb(comb::DivSOp op) { visitDivOrModOp(op, "sdiv"); }
+  void visitComb(comb::DivUOp op) { visitDivOrModOp(op, "udiv"); }
+  void visitComb(comb::ModSOp op) { visitDivOrModOp(op, "srem"); }
+  void visitComb(comb::ModUOp op) { visitDivOrModOp(op, "urem"); }
   void visitComb(comb::ShlOp op) { visitBinOp(op, "sll"); }
   void visitComb(comb::ShrUOp op) { visitBinOp(op, "srl"); }
   void visitComb(comb::ShrSOp op) { visitBinOp(op, "sra"); }
