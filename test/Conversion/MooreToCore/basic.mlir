@@ -1674,9 +1674,9 @@ moore.module @Assert(in %cond : !moore.l1)  {
   moore.procedure always {
   // CHECK: verif.assert %cond label "cond" : i1
   moore.assert immediate %cond label "cond" : l1
-  // CHECK: verif.assume %cond label "" : i1
+  // CHECK: verif.assume %cond : i1{{$}}
   moore.assume observed %cond  : l1
-  // CHECK: verif.cover %cond label "" : i1
+  // CHECK: verif.cover %cond : i1{{$}}
   moore.cover final %cond : l1
   moore.return
   }
