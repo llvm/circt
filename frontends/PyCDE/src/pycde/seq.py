@@ -2,7 +2,11 @@
 #  See https://llvm.org/LICENSE.txt for license information.
 #  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
+from typing import List, Optional
+
+from .circt import ir
 from .circt.dialects import seq as raw_seq
+from .circt.dialects import sv
 
 from .common import Clock, Input, Output, Reset
 from .module import Module, generator, modparams
@@ -12,14 +16,19 @@ from .signals import _FromCirctValue, BitsSignal, ClockSignal, Signal
 
 class FIFO:
   """Creates a FIFO operation with the specified type, depth, clock, and reset
-  signal. Adds push and pop methods to wire up the FIFO."""
+  signal. Adds push and pop methods to wire up the FIFO.
+
+  `sv_attributes`: SystemVerilog attributes for the FIFO's memory, as for
+  `Signal.reg`. Synthesis tools take directives on how to implement a memory
+  from them, e.g. `['ramstyle = "MLAB, no_rw_check"']` for Quartus."""
 
   def __init__(self,
                type: Type,
                depth: int,
                clk: ClockSignal,
                rst: BitsSignal,
-               rd_latency: int = 0):
+               rd_latency: int = 0,
+               sv_attributes: Optional[List[str]] = None):
     from .constructs import Wire
 
     if type.bitwidth is None:
@@ -45,6 +54,9 @@ class FIFO:
                                rdLatency=rd_latency,
                                almostFullThreshold=depth,
                                almostEmptyThreshold=0)
+    if sv_attributes is not None:
+      self.fifo.attributes["sv.attributes"] = ir.ArrayAttr.get(
+          [sv.SVAttributeAttr.get(attr) for attr in sv_attributes])
     self._output = _FromCirctValue(self.fifo.output)
 
   def push(self, data: Signal, en: BitsSignal):
