@@ -18,10 +18,12 @@ esi.service.decl @HostComms {
 // CONN-DAG:     %bundle = esi.bundle.pack [[R1]] : !esi.bundle<[!esi.channel<i8, ValidReady> to "recv"]>
 // CONN-DAG:     %bundle_0, %send = esi.bundle.pack  : !esi.bundle<[!esi.channel<i8, ValidReady> from "send"]>
 // CONN-DAG:     esi.cosim.to_host %clk, %rst, %send, "loopback_fromhw.send" : !esi.channel<i8, ValidReady>
-// CONN:         hw.instance "m1" @Loopback(clk: %clk: !seq.clock, loopback_tohw: %bundle: !esi.bundle<[!esi.channel<i8, ValidReady> to "recv"]>, loopback_fromhw: %bundle_0: !esi.bundle<[!esi.channel<i8, ValidReady> from "send"]>) -> ()
+// CONN-DAG:     [[S:%.+]] = dbg.scope "loop", "Loopback"
+// CONN:         hw.instance "m1" @Loopback(clk: %clk: !seq.clock, loopback_tohw: %bundle: !esi.bundle<[!esi.channel<i8, ValidReady> to "recv"]>, loopback_fromhw: %bundle_0: !esi.bundle<[!esi.channel<i8, ValidReady> from "send"]>) -> () scope [[S]]
 hw.module @Top (in %clk: !seq.clock, in %rst: i1) {
   esi.service.instance #esi.appid<"cosim"> impl as  "cosim" (%clk, %rst) : (!seq.clock, i1) -> ()
-  hw.instance "m1" @Loopback (clk: %clk: !seq.clock) -> ()
+  %s = dbg.scope "loop", "Loopback"
+  hw.instance "m1" @Loopback (clk: %clk: !seq.clock) -> () scope %s
 }
 
 

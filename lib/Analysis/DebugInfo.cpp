@@ -136,6 +136,7 @@ void DebugInfoBuilder::visitModule(hw::HWModuleOp moduleOp, DIModule &module) {
   moduleOp->walk([&](Operation *op) {
     if (auto varOp = dyn_cast<debug::VariableOp>(op)) {
       auto *var = createVariable();
+      var->op = varOp;
       var->name = varOp.getNameAttr();
       var->loc = varOp.getLoc();
       var->value = varOp.getValue();
@@ -172,6 +173,7 @@ void DebugInfoBuilder::visitModule(hw::HWModuleOp moduleOp, DIModule &module) {
     if (!hasVariables) {
       if (auto wireOp = dyn_cast<hw::WireOp>(op)) {
         auto *var = createVariable();
+        var->op = wireOp;
         var->name = wireOp.getNameAttr();
         var->loc = wireOp.getLoc();
         var->value = wireOp;
