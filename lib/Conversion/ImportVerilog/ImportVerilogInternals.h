@@ -328,14 +328,19 @@ struct Context {
   // Convert a statement AST node to MLIR ops.
   LogicalResult convertStatement(const slang::ast::Statement &stmt);
 
-  // Convert an expression AST node to MLIR ops.
+  // Convert an expression AST node to MLIR ops. For named assertions,
+  // isStrong carries the default strength from the enclosing statement.
   Value convertRvalueExpression(const slang::ast::Expression &expr,
-                                Type requiredType = {});
+                                Type requiredType = {}, bool isStrong = false);
   Value convertLvalueExpression(const slang::ast::Expression &expr);
 
   // Convert an assertion expression AST node to MLIR ops.
   Value convertAssertionExpression(const slang::ast::AssertionExpr &expr,
-                                   Location loc);
+                                   Location loc, bool isStrong);
+
+  // Apply the default strength when a sequence is used as a property.
+  Value convertPropertyExpression(const slang::ast::AssertionExpr &expr,
+                                  Location loc, bool isStrong);
 
   // Convert a sampled value system call expression AST node to MLIR ops.
   Value convertSampledValueCallExpression(
