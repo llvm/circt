@@ -995,22 +995,33 @@ struct StmtVisitor {
   LogicalResult visit(const slang::ast::ConcurrentAssertionStatement &stmt) {
     auto loc = context.convertLocation(stmt.sourceRange);
 
-    // Check for a `disable iff` expression:
-    // `disable iff` can only appear at the outermost property that is asserted,
-    // and can never be nested.
-    // Hence we only need to detect if the top level assertion expression has
-    // type DisableIff. (or, if the top level expression is
-    // ClockingAssertionExpr, check for DisableIff inside that).
     Value enable;
     Value property;
-    // Find the outermost propertySpec that isn't ClockingAssertionExpr
-    const slang::ast::AssertionExpr *propertySpec;
-    const slang::ast::ClockingAssertionExpr *clocking =
-        stmt.propertySpec.as_if<slang::ast::ClockingAssertionExpr>();
-    if (clocking)
-      propertySpec = &(clocking->expr);
-    else
-      propertySpec = &(stmt.propertySpec);
+
+    // Look through named properties and at most one clocking expression
+    // to find the outermost `disable iff`.
+    const slang::ast::AssertionExpr *propertySpec = &stmt.propertySpec;
+    const slang::ast::ClockingAssertionExpr *clocking = nullptr;
+    while (true) {
+      if (auto *simple =
+              propertySpec->as_if<slang::ast::SimpleAssertionExpr>()) {
+        if (simple->repetition)
+          break;
+        auto *inst =
+            simple->expr.as_if<slang::ast::AssertionInstanceExpression>();
+        if (!inst || inst->isRecursiveProperty)
+          break;
+        propertySpec = &inst->body;
+      } else if (auto *clock =
+                     propertySpec->as_if<slang::ast::ClockingAssertionExpr>()) {
+        if (clocking)
+          break;
+        clocking = clock;
+        propertySpec = &clocking->expr;
+      } else {
+        break;
+      }
+    }
 
     if (auto *disableIff =
             propertySpec->as_if<slang::ast::DisableIffAssertionExpr>()) {
