@@ -644,3 +644,15 @@ endprimitive
 module TestWildcardEdge(input logic clk, input logic d, output logic q);
   udp_wildcard_edge u_we (q, clk, d);
 endmodule
+
+// -----
+
+// Verify unpacked array concatenations reject non-fixed-size array operands.
+module TestUnpackedConcatDynamicOperand;
+  int dyn[];
+  int arr[2];
+  initial begin
+    // expected-error @below {{unsupported non-fixed-size array operand of type '!moore.open_uarray<i32>' in unpacked array concatenation}}
+    arr = {dyn, 1};
+  end
+endmodule

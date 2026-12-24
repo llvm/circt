@@ -222,3 +222,44 @@ module repro(
     wire [15:0] lut [0:3] = '{ 16'h0201, 16'h0274, 16'h02d6, 16'h0378 };
     assign out = lut[index];
 endmodule
+
+// Verify unpacked array concatenations expand slices, whole 1D arrays, and
+// outer dimensions of 2D arrays in left-to-right order while keeping matching
+// nested row elements intact.
+// CHECK-LABEL: moore.module @unpacked_array_concat_expand
+// CHECK: %[[SLICE_D:.*]] = moore.extract %x_desc from 0 : uarray<4 x l8> -> uarray<3 x l8>
+// CHECK: %[[D2:.*]] = moore.extract %[[SLICE_D]] from 2 : uarray<3 x l8> -> l8
+// CHECK: %[[D1:.*]] = moore.extract %[[SLICE_D]] from 1 : uarray<3 x l8> -> l8
+// CHECK: %[[D0:.*]] = moore.extract %[[SLICE_D]] from 0 : uarray<3 x l8> -> l8
+// CHECK: moore.array_create %[[D2]], %[[D1]], %[[D0]], %e : !moore.l8, !moore.l8, !moore.l8, !moore.l8 -> uarray<4 x l8>
+// CHECK: %[[SLICE_A:.*]] = moore.extract %x_asc from 1 : uarray<4 x l8> -> uarray<3 x l8>
+// CHECK: %[[A2:.*]] = moore.extract %[[SLICE_A]] from 2 : uarray<3 x l8> -> l8
+// CHECK: %[[A1:.*]] = moore.extract %[[SLICE_A]] from 1 : uarray<3 x l8> -> l8
+// CHECK: %[[A0:.*]] = moore.extract %[[SLICE_A]] from 0 : uarray<3 x l8> -> l8
+// CHECK: moore.array_create %[[A2]], %[[A1]], %[[A0]], %e : !moore.l8, !moore.l8, !moore.l8, !moore.l8 -> uarray<4 x l8>
+// CHECK: %[[P1:.*]] = moore.extract %p from 1 : uarray<2 x l8> -> l8
+// CHECK: %[[P0:.*]] = moore.extract %p from 0 : uarray<2 x l8> -> l8
+// CHECK: %[[Q1:.*]] = moore.extract %q from 1 : uarray<2 x l8> -> l8
+// CHECK: %[[Q0:.*]] = moore.extract %q from 0 : uarray<2 x l8> -> l8
+// CHECK: moore.array_create %[[P1]], %[[P0]], %[[Q1]], %[[Q0]] : !moore.l8, !moore.l8, !moore.l8, !moore.l8 -> uarray<4 x l8>
+// CHECK: %[[R1:.*]] = moore.extract %rows from 1 : uarray<2 x uarray<2 x l8>> -> uarray<2 x l8>
+// CHECK: %[[R0:.*]] = moore.extract %rows from 0 : uarray<2 x uarray<2 x l8>> -> uarray<2 x l8>
+// CHECK: moore.array_create %[[R1]], %[[R0]], %row : !moore.uarray<2 x l8>, !moore.uarray<2 x l8>, !moore.uarray<2 x l8> -> uarray<3 x uarray<2 x l8>>
+module unpacked_array_concat_expand(
+    input  logic [7:0] x_desc [3:0],
+    input  logic [7:0] x_asc  [0:3],
+    input  logic [7:0] p      [1:0],
+    input  logic [7:0] q      [1:0],
+    input  logic [7:0] e,
+    input  logic [7:0] rows   [1:0][1:0],
+    input  logic [7:0] row    [1:0],
+    output logic [7:0] out_desc   [3:0],
+    output logic [7:0] out_asc    [3:0],
+    output logic [7:0] out_whole  [3:0],
+    output logic [7:0] out_2d     [2:0][1:0]
+);
+  assign out_desc  = {x_desc[2:0], e};
+  assign out_asc   = {x_asc[0:2], e};
+  assign out_whole = {p, q};
+  assign out_2d    = {rows, row};
+endmodule
