@@ -51,6 +51,38 @@ using namespace moore;
 using comb::ICmpPredicate;
 using llvm::SmallDenseSet;
 
+/// Get the ModulePortInfo from a module op and its `hw::ModuleType`.
+static FailureOr<hw::ModulePortInfo>
+getModulePortInfo(const TypeConverter &typeConverter, Operation *op,
+                  hw::ModuleType moduleTy) {
+  size_t inputNum = 0;
+  size_t resultNum = 0;
+  SmallVector<hw::PortInfo> ports;
+  ports.reserve(moduleTy.getNumPorts());
+
+  for (auto port : moduleTy.getPorts()) {
+    Type portTy = typeConverter.convertType(port.type);
+    if (!portTy) {
+      return op->emitOpError("port '")
+             << port.name << "' has unsupported type " << port.type
+             << " that cannot be converted to hardware type";
+    }
+    if (port.dir == hw::ModulePort::Direction::Output) {
+      ports.push_back(
+          hw::PortInfo({{port.name, portTy, port.dir}, resultNum++, {}}));
+    } else {
+      // FIXME: Once we support net<...>, ref<...> type to represent type of
+      // special port like inout or ref port which is not a input or output
+      // port. It can change to generate corresponding types for direction of
+      // port or do specified operation to it. Now inout and ref port is treated
+      // as input port.
+      ports.push_back(
+          hw::PortInfo({{port.name, portTy, port.dir}, inputNum++, {}}));
+    }
+  }
+  return hw::ModulePortInfo(ports);
+}
+
 namespace {
 
 /// Cache for identified structs and field GEP paths keyed by class symbol.
@@ -354,38 +386,6 @@ static Value adjustIntegerWidth(OpBuilder &builder, Value value,
   return comb::MuxOp::create(builder, loc, isZero, lo, max, false);
 }
 
-/// Get the ModulePortInfo from a SVModuleOp.
-static FailureOr<hw::ModulePortInfo>
-getModulePortInfo(const TypeConverter &typeConverter, SVModuleOp op) {
-  size_t inputNum = 0;
-  size_t resultNum = 0;
-  auto moduleTy = op.getModuleType();
-  SmallVector<hw::PortInfo> ports;
-  ports.reserve(moduleTy.getNumPorts());
-
-  for (auto port : moduleTy.getPorts()) {
-    Type portTy = typeConverter.convertType(port.type);
-    if (!portTy) {
-      return op.emitOpError("port '")
-             << port.name << "' has unsupported type " << port.type
-             << " that cannot be converted to hardware type";
-    }
-    if (port.dir == hw::ModulePort::Direction::Output) {
-      ports.push_back(
-          hw::PortInfo({{port.name, portTy, port.dir}, resultNum++, {}}));
-    } else {
-      // FIXME: Once we support net<...>, ref<...> type to represent type of
-      // special port like inout or ref port which is not a input or output
-      // port. It can change to generate corresponding types for direction of
-      // port or do specified operation to it. Now inout and ref port is treated
-      // as input port.
-      ports.push_back(
-          hw::PortInfo({{port.name, portTy, port.dir}, inputNum++, {}}));
-    }
-  }
-  return hw::ModulePortInfo(ports);
-}
-
 //===----------------------------------------------------------------------===//
 // Structural Conversion
 //===----------------------------------------------------------------------===//
@@ -399,7 +399,8 @@ struct SVModuleOpConversion : public OpConversionPattern<SVModuleOp> {
     rewriter.setInsertionPoint(op);
 
     // Create the hw.module to replace moore.module
-    auto portInfo = getModulePortInfo(*typeConverter, op);
+    FailureOr<hw::ModulePortInfo> portInfo =
+        getModulePortInfo(*typeConverter, op, op.getModuleType());
     if (failed(portInfo))
       return failure();
 
@@ -424,6 +425,47 @@ struct SVModuleOpConversion : public OpConversionPattern<SVModuleOp> {
   }
 };
 
+struct SVModuleExternOpConversion
+    : public OpConversionPattern<SVModuleExternOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(SVModuleExternOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    rewriter.setInsertionPoint(op);
+
+    FailureOr<hw::ModulePortInfo> portInfo =
+        getModulePortInfo(*typeConverter, op, op.getModuleType());
+    if (failed(portInfo))
+      return failure();
+
+    // Drop parameter values on `hw.module.extern` so there are no default
+    // values that would cause `ExportVerilog` to elide explicit
+    // `#(.PARAM(VAL))` bindings on `hw.instance` (matching `FIRRTLToHW`).
+    ArrayAttr params = op.getParameters();
+    if (!params.empty()) {
+      SmallVector<Attribute> declParams;
+      declParams.reserve(params.size());
+      for (hw::ParamDeclAttr param : params.getAsRange<hw::ParamDeclAttr>())
+        declParams.push_back(
+            hw::ParamDeclAttr::get(param.getName(), param.getType()));
+      params = rewriter.getArrayAttr(declParams);
+    }
+
+    StringRef verilogName = op.getVerilogName().value_or(StringRef());
+    auto hwExternOp =
+        hw::HWModuleExternOp::create(rewriter, op.getLoc(), op.getSymNameAttr(),
+                                     *portInfo, verilogName, params);
+    if (ArrayAttr svAttrs = sv::getSVAttributes(op))
+      sv::setSVAttributes(hwExternOp, svAttrs);
+    SymbolTable::setSymbolVisibility(hwExternOp,
+                                     SymbolTable::getSymbolVisibility(op));
+
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
+
 struct OutputOpConversion : public OpConversionPattern<OutputOp> {
   using OpConversionPattern::OpConversionPattern;
 
@@ -436,7 +478,10 @@ struct OutputOpConversion : public OpConversionPattern<OutputOp> {
 };
 
 struct InstanceOpConversion : public OpConversionPattern<InstanceOp> {
-  using OpConversionPattern::OpConversionPattern;
+  InstanceOpConversion(TypeConverter &typeConverter, MLIRContext *context,
+                       const DenseMap<StringAttr, ArrayAttr> &externParams)
+      : OpConversionPattern(typeConverter, context),
+        externParams(externParams) {}
 
   LogicalResult
   matchAndRewrite(InstanceOp op, OpAdaptor adaptor,
@@ -444,12 +489,16 @@ struct InstanceOpConversion : public OpConversionPattern<InstanceOp> {
     auto instName = op.getInstanceNameAttr();
     auto moduleName = op.getModuleNameAttr();
 
+    ArrayAttr parameters = externParams.lookup(moduleName.getAttr());
+    if (!parameters)
+      parameters = rewriter.getArrayAttr({});
+
     // Create the new hw instanceOp to replace the original one.
     rewriter.setInsertionPoint(op);
     auto instOp = hw::InstanceOp::create(
         rewriter, op.getLoc(), op.getResultTypes(), instName, moduleName,
         op.getInputs(), op.getInputNamesAttr(), op.getOutputNamesAttr(),
-        /*parameters=*/rewriter.getArrayAttr({}), /*inner_sym=*/nullptr,
+        /*parameters=*/parameters, /*inner_sym=*/nullptr,
         /*doNotPrint=*/nullptr);
     if (ArrayAttr svAttrs = sv::getSVAttributes(op))
       sv::setSVAttributes(instOp, svAttrs);
@@ -459,6 +508,9 @@ struct InstanceOpConversion : public OpConversionPattern<InstanceOp> {
     rewriter.eraseOp(op);
     return success();
   }
+
+private:
+  const DenseMap<StringAttr, ArrayAttr> &externParams;
 };
 
 /// Position the rewriter right after the point where `value` becomes available.
@@ -4196,10 +4248,14 @@ static void populateTypeConversion(TypeConverter &typeConverter) {
       });
 }
 
-static void populateOpConversion(ConversionPatternSet &patterns,
-                                 TypeConverter &typeConverter,
-                                 ClassTypeCache &classCache,
-                                 FunctionCache &funcCache) {
+static void
+populateOpConversion(ConversionPatternSet &patterns,
+                     TypeConverter &typeConverter, ClassTypeCache &classCache,
+                     FunctionCache &funcCache,
+                     const DenseMap<StringAttr, ArrayAttr> &externParams) {
+
+  patterns.add<InstanceOpConversion>(typeConverter, patterns.getContext(),
+                                     externParams);
 
   patterns.add<ClassDeclOpConversion>(typeConverter, patterns.getContext(),
                                       classCache);
@@ -4351,7 +4407,7 @@ static void populateOpConversion(ConversionPatternSet &patterns,
 
     // Patterns of structural operations.
     SVModuleOpConversion,
-    InstanceOpConversion,
+    SVModuleExternOpConversion,
     ProcedureOpConversion,
     CoroutineOpConversion,
     CallCoroutineOpConversion,
@@ -4510,8 +4566,17 @@ void MooreToCorePass::runOnOperation() {
   ConversionTarget target(context);
   populateLegality(target, typeConverter);
 
+  // Snapshot concrete parameter bindings from `moore.module.extern` before
+  // `applyFullConversion` erases them so `InstanceOpConversion` can copy them
+  // onto the lowered `hw.instance` ops regardless of conversion order.
+  DenseMap<StringAttr, ArrayAttr> externParams;
+  for (auto externOp : module.getOps<SVModuleExternOp>())
+    if (ArrayAttr params = externOp.getParameters(); !params.empty())
+      externParams.try_emplace(externOp.getSymNameAttr(), params);
+
   ConversionPatternSet patterns(&context, typeConverter);
-  populateOpConversion(patterns, typeConverter, classCache, funcCache);
+  populateOpConversion(patterns, typeConverter, classCache, funcCache,
+                       externParams);
   mlir::cf::populateCFStructuralTypeConversionsAndLegality(typeConverter,
                                                            patterns, target);
 
