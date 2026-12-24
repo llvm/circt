@@ -342,14 +342,15 @@ static LogicalResult canonicalizeCompReg(TOp op, PatternRewriter &rewriter) {
   }
 
   Value reset = op.getReset();
-  if (!reset || !mlir::matchPattern(reset, mlir::m_Zero()))
-    return failure();
+  if (reset && mlir::matchPattern(reset, mlir::m_Zero())) {
+    rewriter.modifyOpInPlace(op, [&]() {
+      op.getResetMutable().clear();
+      op.getResetValueMutable().clear();
+    });
+    return success();
+  }
 
-  rewriter.modifyOpInPlace(op, [&]() {
-    op.getResetMutable().clear();
-    op.getResetValueMutable().clear();
-  });
-  return success();
+  return failure();
 }
 
 LogicalResult CompRegOp::canonicalize(CompRegOp op, PatternRewriter &rewriter) {
