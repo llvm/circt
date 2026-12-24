@@ -776,6 +776,12 @@ static bool isExpressionUnableToInline(Operation *op,
   if (auto aggConstantOp = dyn_cast<AggregateConstantOp>(op))
     return true;
 
+  // Streaming concatenation (`{<<{...}}`) is only valid in assignment-like
+  // contexts (IEEE 1800 11.4.14.1), so emit `comb.reverse` out-of-line unless
+  // directly assigned (handled by `isExpressionEmittedInline`).
+  if (isa<comb::ReverseOp>(op))
+    return true;
+
   // Verbatim with a long string should be emitted as an out-of-line declration.
   if (auto verbatim = dyn_cast<VerbatimExprOp>(op))
     if (verbatim.getFormatString().size() > 32)
