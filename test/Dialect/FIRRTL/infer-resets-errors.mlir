@@ -153,7 +153,7 @@ firrtl.circuit "top" {
 // -----
 
 firrtl.circuit "UninferredReset" {
-  // expected-error @+2 {{a port "reset" with abstract reset type was unable to be inferred by InferResets}}
+  // expected-error @+2 {{a port "reset" with abstract reset type was unable to be inferred by InferResets (is this a top-level port?)}}
   // expected-note @+1 {{the module with this uninferred reset port was defined here}}
   firrtl.module @UninferredReset(in %reset: !firrtl.reset) {}
 }
@@ -162,7 +162,7 @@ firrtl.circuit "UninferredReset" {
 
 firrtl.circuit "UninferredRefReset" {
   firrtl.module @UninferredRefReset() {}
-  // expected-error @+2 {{a port "reset" with abstract reset type was unable to be inferred by InferResets}}
+  // expected-error @+2 {{a port "reset" with abstract reset type was unable to be inferred by InferResets because its module is never instantiated}}
   // expected-note @+1 {{the module with this uninferred reset port was defined here}}
   firrtl.module private @UninferredRefResetPriv(out %reset: !firrtl.probe<reset>) {}
 }
