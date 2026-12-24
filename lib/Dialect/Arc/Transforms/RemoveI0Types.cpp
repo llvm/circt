@@ -20,6 +20,7 @@
 #include "mlir/Pass/Pass.h"
 #include "mlir/Support/LogicalResult.h"
 #include "mlir/Transforms/DialectConversion.h"
+#include "llvm/Support/MathExtras.h"
 
 namespace circt {
 namespace arc {
@@ -228,6 +229,83 @@ struct ConvertAggregateConstant
   }
 };
 
+// Converts array_concat when operands are eliminated (i0) or scalarized
+// (1-element arrays), or when element types change under conversion.
+struct ConvertArrayConcat : public OpConversionPattern<hw::ArrayConcatOp> {
+  using OpConversionPattern<hw::ArrayConcatOp>::OpConversionPattern;
+  LogicalResult
+  matchAndRewrite(hw::ArrayConcatOp op, OneToNOpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    SmallVector<Value> operands = flatten(adaptor.getOperands());
+    if (operands.empty()) {
+      rewriter.eraseOp(op);
+      return success();
+    }
+    if (operands.size() == 1) {
+      rewriter.replaceOp(op, operands.front());
+      return success();
+    }
+
+    Type convertedResultType =
+        getTypeConverter()->convertType(op.getResult().getType());
+    auto resultArrayType = cast<hw::ArrayType>(convertedResultType);
+
+    // Check whether any surviving operand came from a 1-element array that was
+    // scalarized by the type converter.
+    bool hasScalarizedOperand = false;
+    for (auto [origOperand, convertedRange] :
+         llvm::zip(op.getInputs(), adaptor.getOperands())) {
+      if (convertedRange.empty())
+        continue;
+      auto origArrayType =
+          cast<hw::ArrayType>(hw::getCanonicalType(origOperand.getType()));
+      if (origArrayType.getNumElements() == 1) {
+        hasScalarizedOperand = true;
+        break;
+      }
+    }
+
+    if (!hasScalarizedOperand) {
+      auto newOp = hw::ArrayConcatOp::create(rewriter, op.getLoc(),
+                                             resultArrayType, operands);
+      rewriter.replaceOp(op, newOp);
+      return success();
+    }
+
+    // Otherwise we have a mixture of scalarized 1-element arrays and
+    // multi-element arrays, so decompose into an array_create.
+    SmallVector<Value> arrayCreateOperands;
+    for (auto [origOperand, convertedRange] :
+         llvm::zip(op.getInputs(), adaptor.getOperands())) {
+      if (convertedRange.empty())
+        continue;
+      assert(convertedRange.size() == 1);
+      Value v = convertedRange.front();
+      auto origArrayType =
+          cast<hw::ArrayType>(hw::getCanonicalType(origOperand.getType()));
+      if (origArrayType.getNumElements() == 1) {
+        arrayCreateOperands.push_back(v);
+        continue;
+      }
+      auto arrayType = cast<hw::ArrayType>(v.getType());
+      assert(arrayType.getNumElements() > 1);
+      IntegerType indexType = rewriter.getIntegerType(
+          llvm::Log2_64_Ceil(arrayType.getNumElements()));
+      for (int64_t i = arrayType.getNumElements() - 1; i >= 0; --i) {
+        auto index =
+            hw::ConstantOp::create(rewriter, op.getLoc(), indexType, i);
+        arrayCreateOperands.push_back(
+            hw::ArrayGetOp::create(rewriter, op.getLoc(), v, index));
+      }
+    }
+
+    auto newOp = hw::ArrayCreateOp::create(
+        rewriter, op.getLoc(), resultArrayType, arrayCreateOperands);
+    rewriter.replaceOp(op, newOp);
+    return success();
+  }
+};
+
 } // namespace
 
 void RemoveI0TypesPass::runOnOperation() {
@@ -252,8 +330,8 @@ void RemoveI0TypesPass::runOnOperation() {
       return success();
     }
     // Recursively apply type conversion to inner types.
-    types.push_back(hw::ArrayType::get(
-        converter.convertType(type.getElementType()), type.getNumElements()));
+    if (Type converted = converter.convertType(type.getElementType()))
+      types.push_back(hw::ArrayType::get(converted, type.getNumElements()));
     return success();
   });
   converter.addConversion([&converter](hw::StructType type) -> Type {
@@ -316,7 +394,8 @@ void RemoveI0TypesPass::runOnOperation() {
   patterns.add<LegalizeGeneric<func::ReturnOp>, LegalizeGeneric<func::CallOp>,
                LegalizeGeneric<hw::StructCreateOp>, ConvertArrayGet,
                ConvertArrayCreate, ConvertArrayInject, ConvertGeneric,
-               ConvertAggregateConstant>(converter, &getContext());
+               ConvertAggregateConstant, ConvertArrayConcat>(converter,
+                                                             &getContext());
   ConversionConfig config;
   config.allowPatternRollback = false;
   if (failed(applyFullConversion(getOperation(), target, std::move(patterns),
