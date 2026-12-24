@@ -546,9 +546,9 @@ def CirctVerifAssert : FIRRTLIntrinsic {
     intrinsics and are also represented as `UInt<1>`, but are converted into
     dedicated sequence and property types later in the compiler.
 
-    | Parameter | Type   | Description                  |
-    | --------- | ------ | ---------------------------- |
-    | label     | string | user-defined label; optional |
+    | Parameter | Type   | Description                                       |
+    | --------- | ------ | ------------------------------------------------- |
+    | label     | string | Optional user-defined label; empty means omitted. |
 
     | Argument | Type    | Description                                     |
     | -------- | ------- | ----------------------------------------------- |

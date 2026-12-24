@@ -307,3 +307,27 @@ moore.struct_extract_ref %0, "a" : net<struct<{a: i32}>> -> ref<i32>
 %0 = unrealized_conversion_cast to !moore.net<union<{a: i32}>>
 // expected-error @below {{failed to verify that all of {input, result} have same wrapper kind (ref or net)}}
 moore.union_extract_ref %0, "a" : net<union<{a: i32}>> -> ref<i32>
+
+// -----
+
+func.func @AssertEmptyLabel(%arg0 : !moore.l1) {
+  // expected-error @below {{'moore.assert' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  moore.assert immediate %arg0 label "" : l1
+  return
+}
+
+// -----
+
+func.func @AssumeEmptyLabel(%arg0 : !moore.l1) {
+  // expected-error @below {{'moore.assume' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  moore.assume immediate %arg0 label "" : l1
+  return
+}
+
+// -----
+
+func.func @CoverEmptyLabel(%arg0 : !moore.l1) {
+  // expected-error @below {{'moore.cover' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  moore.cover immediate %arg0 label "" : l1
+  return
+}

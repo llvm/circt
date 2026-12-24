@@ -395,3 +395,81 @@ hw.module @ConcatStrNoOperands(out o: i1) {
   %0 = sv.system "test$plusargs"(%cat) : (!sv.string) -> i1
   hw.output %0 : i1
 }
+
+// -----
+
+hw.module @AssertEmptyLabel(in %a : i1) {
+  sv.initial {
+    // expected-error @below {{'sv.assert' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+    sv.assert %a, immediate label ""
+  }
+}
+
+// -----
+
+hw.module @AssumeEmptyLabel(in %a : i1) {
+  sv.initial {
+    // expected-error @below {{'sv.assume' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+    sv.assume %a, immediate label ""
+  }
+}
+
+// -----
+
+hw.module @CoverEmptyLabel(in %a : i1) {
+  sv.initial {
+    // expected-error @below {{'sv.cover' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+    sv.cover %a, immediate label ""
+  }
+}
+
+// -----
+
+hw.module @AssertConcurrentEmptyLabel(in %a : i1, in %clk : i1) {
+  // expected-error @below {{'sv.assert.concurrent' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  sv.assert.concurrent posedge %clk, %a label ""
+}
+
+// -----
+
+hw.module @AssumeConcurrentEmptyLabel(in %a : i1, in %clk : i1) {
+  // expected-error @below {{'sv.assume.concurrent' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  sv.assume.concurrent posedge %clk, %a label ""
+}
+
+// -----
+
+hw.module @CoverConcurrentEmptyLabel(in %a : i1, in %clk : i1) {
+  // expected-error @below {{'sv.cover.concurrent' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  sv.cover.concurrent posedge %clk, %a label ""
+}
+
+// -----
+
+hw.module @AssertPropertyEmptyLabel(in %a : i1) {
+  // expected-error @below {{'sv.assert_property' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  sv.assert_property %a label "" : i1
+}
+
+// -----
+
+hw.module @AssumePropertyEmptyLabel(in %a : i1) {
+  // expected-error @below {{'sv.assume_property' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  sv.assume_property %a label "" : i1
+}
+
+// -----
+
+hw.module @CoverPropertyEmptyLabel(in %a : i1) {
+  // expected-error @below {{'sv.cover_property' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  sv.cover_property %a label "" : i1
+}
+
+// -----
+
+// An empty message (as opposed to an empty label) is still allowed.
+hw.module @AssertEmptyMessage(in %a : i1) {
+  sv.initial {
+    sv.assert %a, immediate message ""
+  }
+}

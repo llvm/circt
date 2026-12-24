@@ -253,3 +253,70 @@ verif.simulation @foo {} {
   // expected-error @below {{op operand #1 must be of type `i1`}}
   verif.yield %arg1, %arg0 : i1, !seq.clock
 }
+
+// -----
+
+hw.module @AssertEmptyLabel(in %a : i1) {
+  // expected-error @below {{'verif.assert' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  verif.assert %a label "" : i1
+}
+
+// -----
+
+hw.module @AssumeEmptyLabel(in %a : i1) {
+  // expected-error @below {{'verif.assume' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  verif.assume %a label "" : i1
+}
+
+// -----
+
+hw.module @CoverEmptyLabel(in %a : i1) {
+  // expected-error @below {{'verif.cover' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  verif.cover %a label "" : i1
+}
+
+// -----
+
+hw.module @ClockedAssertEmptyLabel(in %a : i1, in %clk : i1) {
+  // expected-error @below {{'verif.clocked_assert' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  verif.clocked_assert %a, posedge %clk label "" : i1
+}
+
+// -----
+
+hw.module @ClockedAssumeEmptyLabel(in %a : i1, in %clk : i1) {
+  // expected-error @below {{'verif.clocked_assume' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  verif.clocked_assume %a, posedge %clk label "" : i1
+}
+
+// -----
+
+hw.module @ClockedCoverEmptyLabel(in %a : i1, in %clk : i1) {
+  // expected-error @below {{'verif.clocked_cover' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  verif.clocked_cover %a, posedge %clk label "" : i1
+}
+
+// -----
+
+hw.module @RequireEmptyLabel(in %a : i1) {
+  verif.contract {
+    // expected-error @below {{'verif.require' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+    verif.require %a label "" : i1
+  }
+}
+
+// -----
+
+hw.module @EnsureEmptyLabel(in %a : i1) {
+  verif.contract {
+    // expected-error @below {{'verif.ensure' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+    verif.ensure %a label "" : i1
+  }
+}
+
+// -----
+
+hw.module @GenericAssertEmptyLabel(in %a : i1) {
+  // expected-error @below {{'verif.assert' op attribute 'label' failed to satisfy constraint: string attribute whose value is non-empty}}
+  "verif.assert"(%a) <{label = ""}> : (i1) -> ()
+}

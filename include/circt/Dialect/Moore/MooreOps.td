@@ -12,6 +12,7 @@
 include "circt/Dialect/Moore/MooreAttributes.td"
 include "circt/Dialect/Moore/MooreDialect.td"
 include "circt/Dialect/Moore/MooreTypes.td"
+include "circt/Types.td"
 include "mlir/IR/OpAsmInterface.td"
 include "mlir/IR/OpBase.td"
 include "mlir/IR/RegionKindInterface.td"
@@ -2714,7 +2715,7 @@ class ImmediateAssertOp<string mnemonic, list<Trait> traits = []> :
   let arguments = (ins
     DeferAssertAttr:$defer,
     AnySingleBitType:$cond,
-    OptionalAttr<StrAttr>:$label
+    OptionalAttr<ConfinedAttr<StrAttr, [StrNonEmpty]>>:$label
   );
   let assemblyFormat = [{
     $defer $cond (`label` $label^)? attr-dict `:` type($cond)

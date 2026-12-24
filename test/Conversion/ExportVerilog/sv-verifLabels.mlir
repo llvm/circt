@@ -3,9 +3,9 @@
 
 hw.module @foo(in %clock: i1, in %cond: i1) {
   sv.initial {
-    // CHECK-OFF: assert(
-    // CHECK-OFF: assume(
-    // CHECK-OFF: cover(
+    // CHECK-OFF: {{^[[:blank:]]+}}assert(
+    // CHECK-OFF: {{^[[:blank:]]+}}assume(
+    // CHECK-OFF: {{^[[:blank:]]+}}cover(
     // CHECK-ON:  assert_0: assert(
     // CHECK-ON:  assume_0: assume(
     // CHECK-ON:  cover_0: cover(
@@ -13,9 +13,9 @@ hw.module @foo(in %clock: i1, in %cond: i1) {
     sv.assume %cond, immediate
     sv.cover %cond, immediate
   }
-  // CHECK-OFF: assert property
-  // CHECK-OFF: assume property
-  // CHECK-OFF: cover property
+  // CHECK-OFF: {{^[[:blank:]]+}}assert property
+  // CHECK-OFF: {{^[[:blank:]]+}}assume property
+  // CHECK-OFF: {{^[[:blank:]]+}}cover property
   // CHECK-ON:  assert_1: assert property
   // CHECK-ON:  assume_1: assume property
   // CHECK-ON:  cover_1: cover property

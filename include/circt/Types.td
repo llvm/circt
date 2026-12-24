@@ -77,4 +77,9 @@ def DoubleAttr : Attr<And<[CPred<"llvm::isa<::mlir::FloatAttr>($_self)">,
   let convertFromStorage = "$_self";
 }
 
+// Constraint for string attributes that must not be empty.
+def StrNonEmpty : AttrConstraint<
+    CPred<"!::llvm::cast<::mlir::StringAttr>($_self).empty()">,
+    "whose value is non-empty">;
+
 #endif // CIRCT_TYPES

@@ -493,8 +493,9 @@ private:
   // Append the label of an assertion/assumption as the trailing btor2 symbol
   // of a bad/constraint line, so that properties can be identified in the
   // output. Btor2 symbols cannot contain whitespace, so it is replaced by '_'.
+  // Labels are guaranteed to be non-empty by the op verifiers.
   void genSymbol(std::optional<StringRef> label) {
-    if (!label || label->empty())
+    if (!label)
       return;
     os << " ";
     for (char c : *label)

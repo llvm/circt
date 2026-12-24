@@ -19,6 +19,7 @@ include "circt/Dialect/LTL/LTLTypes.td"
 include "circt/Dialect/SV/SVDialect.td"
 include "circt/Dialect/SV/SVEnums.td"
 include "circt/Support/ProceduralRegionTrait.td"
+include "circt/Types.td"
 include "mlir/IR/EnumAttr.td"
 
 /// Immediate assertions, like `assert`.
@@ -50,7 +51,7 @@ class ImmediateVerifOp<string mnemonic, list<Trait> traits = []> :
   let arguments = (ins
     I1:$expression,
     DeferAssertAttr:$defer,
-    OptionalAttr<StrAttr>:$label,
+    OptionalAttr<ConfinedAttr<StrAttr, [StrNonEmpty]>>:$label,
     OptionalAttr<StrAttr>:$message, Variadic<AnyType>:$substitutions);
 
   let assemblyFormat = [{
@@ -109,7 +110,7 @@ class ConcurrentVerifOp<string mnemonic, list<Trait> traits = []> :
     SVOp<mnemonic, [NoSubstitutionsIfNoMessage] # traits> {
   let arguments = (ins
     EventControlAttr:$event, I1:$clock, I1:$property,
-    OptionalAttr<StrAttr>:$label,
+    OptionalAttr<ConfinedAttr<StrAttr, [StrNonEmpty]>>:$label,
     OptionalAttr<StrAttr>:$message, Variadic<AnyType>:$substitutions);
 
   let assemblyFormat = [{
@@ -178,7 +179,7 @@ class PropertyVerifOp<string mnemonic, list<Trait> traits = [AttrSizedOperandSeg
     LTLAnyPropertyType:$property,
     OptionalAttr<EventControlAttr>:$event, Optional<I1>:$clock, 
     Optional<I1>:$disable,
-    OptionalAttr<StrAttr>:$label);
+    OptionalAttr<ConfinedAttr<StrAttr, [StrNonEmpty]>>:$label);
 
   let assemblyFormat = [{
     $property (`on` $event^)? ($clock^)? (`disable_iff` $disable^)?
