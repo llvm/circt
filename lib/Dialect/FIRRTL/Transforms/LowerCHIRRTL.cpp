@@ -17,6 +17,7 @@
 #include "circt/Dialect/FIRRTL/FIRRTLVisitors.h"
 #include "circt/Dialect/FIRRTL/Passes.h"
 #include "circt/Support/LLVM.h"
+#include "mlir/IR/Dominance.h"
 #include "mlir/IR/ImplicitLocOpBuilder.h"
 #include "mlir/IR/OperationSupport.h"
 #include "mlir/Pass/Pass.h"
@@ -85,6 +86,10 @@ struct LowerCHIRRTLPass
   void emitInvalid(ImplicitLocOpBuilder &builder, Value value);
 
   MemDirAttr inferMemoryPortKind(MemoryPortOp memPort);
+
+  void emitEnableConnect(Operation *cmem, Operation *memInsertBefore,
+                         ImplicitLocOpBuilder &memBuilder, Value enable,
+                         Operation *op);
 
   void replaceMem(Operation *op, StringRef name, bool isSequential,
                   RUWBehavior ruw, ArrayAttr annotations);
@@ -273,6 +278,118 @@ MemDirAttr LowerCHIRRTLPass::inferMemoryPortKind(MemoryPortOp memPort) {
   return mode;
 }
 
+/// Returns true if a memory port uses sequential-read enable inference.
+static bool usesEnableInference(bool isSequential, MemOp::PortKind portKind,
+                                MemoryPortAccessOp access) {
+  if (!isSequential || portKind != MemOp::PortKind::Read)
+    return false;
+  auto *addressOp = access.getIndex().getDefiningOp();
+  // If the address value is not something with a "name", then we do not use
+  // enable inference.
+  return !addressOp || isa<WireOp, NodeOp, RegOp, RegResetOp>(addressOp);
+}
+
+/// Collects the operations at which sequential-read enable inference sets the
+/// port enable high for `access`.
+static void collectEnableInferenceOps(MemoryPortAccessOp access,
+                                      SmallVectorImpl<Operation *> &ops) {
+  auto index = access.getIndex();
+  auto *indexOp = index.getDefiningOp();
+  if (!indexOp) {
+    // TODO: SFC does not infer any enable when using a module port as the
+    // address.  This seems like something that should be fixed sooner
+    // rather than later.
+    return;
+  }
+  if (isa<WireOp, RegResetOp, RegOp>(indexOp)) {
+    // Find the uses of the address that write a value to it, ignoring the
+    // ones driving an invalid value.
+    for (auto *op : indexOp->getUsers()) {
+      Value dest, src;
+      if (auto connectOp = dyn_cast<ConnectOp>(op)) {
+        dest = connectOp.getDest();
+        src = connectOp.getSrc();
+      } else if (auto connectOp = dyn_cast<MatchingConnectOp>(op)) {
+        dest = connectOp.getDest();
+        src = connectOp.getSrc();
+      } else {
+        continue;
+      }
+      if (index == dest &&
+          !dyn_cast_or_null<InvalidValueOp>(src.getDefiningOp()))
+        ops.push_back(op);
+    }
+    return;
+  }
+  if (isa<NodeOp>(indexOp))
+    ops.push_back(indexOp);
+}
+
+/// Emits a connect driving `enable` high for an enable-inference site `op`,
+/// preserving dominance of `enable` (defined before `memInsertBefore`).
+void LowerCHIRRTLPass::emitEnableConnect(Operation *cmem,
+                                         Operation *memInsertBefore,
+                                         ImplicitLocOpBuilder &memBuilder,
+                                         Value enable, Operation *op) {
+  // If `op` is in `cmem`'s block (or nested inside an op in `cmem`'s block),
+  // `memInsertBefore` was already hoisted before `op`'s ancestor in that block.
+  if (cmem->getBlock()->findAncestorOpInBlock(*op)) {
+    ImplicitLocOpBuilder builder(op->getLoc(), op);
+    emitConnect(builder, enable, getConst(1));
+    return;
+  }
+
+  // `op` is outside `cmem`'s block (so `cmem` is nested inside a WhenOp or
+  // LayerBlockOp). Insert at `memBuilder` (after `en = 0` inside `cmem`'s
+  // block), guarding with any outer WhenOp conditions if they dominate.
+  ImplicitLocOpBuilder builder(op->getLoc(), memBuilder.getInsertionBlock(),
+                               memBuilder.getInsertionPoint());
+  if (op->getBlock()->findAncestorOpInBlock(*cmem)) {
+    emitConnect(builder, enable, getConst(1));
+    return;
+  }
+
+  SmallVector<std::pair<Value, bool>> whenConds;
+  Operation *curr = op->getParentOp();
+  bool canReplicateWhens = true;
+  while (curr) {
+    auto whenOp = dyn_cast<WhenOp>(curr);
+    if (!whenOp) {
+      canReplicateWhens = false;
+      break;
+    }
+    bool isElse = whenOp.hasElseRegion() &&
+                  whenOp.getElseBlock().findAncestorOpInBlock(*op);
+    whenConds.push_back({whenOp.getCondition(), isElse});
+    if (curr->getBlock()->findAncestorOpInBlock(*cmem))
+      break;
+    curr = curr->getParentOp();
+  }
+  if (!curr)
+    canReplicateWhens = false;
+
+  if (canReplicateWhens) {
+    DominanceInfo dom(getOperation());
+    for (auto [cond, isElse] : whenConds) {
+      if (!dom.dominates(cond, memInsertBefore)) {
+        canReplicateWhens = false;
+        break;
+      }
+    }
+  }
+
+  if (canReplicateWhens) {
+    for (auto [cond, isElse] : llvm::reverse(whenConds)) {
+      if (isElse)
+        cond = NotPrimOp::create(builder, op->getLoc(), cond);
+      auto when =
+          WhenOp::create(builder, op->getLoc(), cond, /*withElseRegion=*/false);
+      builder.setInsertionPointToStart(&when.getThenBlock());
+    }
+  }
+  emitConnect(builder, enable, getConst(1));
+}
+
 void LowerCHIRRTLPass::replaceMem(Operation *cmem, StringRef name,
                                   bool isSequential, RUWBehavior ruw,
                                   ArrayAttr annotations) {
@@ -353,8 +470,29 @@ void LowerCHIRRTLPass::replaceMem(Operation *cmem, StringRef name,
   auto readLatency = isSequential ? 1 : 0;
   auto writeLatency = 1;
 
+  // Determine the earliest insertion point in `cmem`'s block so that the
+  // lowered memory and its enable field dominate any enable-inference sites
+  // inside `cmem`'s block (or nested inside earlier ops in that block).
+  Operation *memInsertBefore = cmem;
+  SmallVector<SmallVector<Operation *>> portEnableOps(ports.size());
+  for (unsigned i = 0, e = ports.size(); i < e; ++i) {
+    if (ports[i].portKind == MemOp::PortKind::Debug)
+      continue;
+    auto cmemoryPort = cast<MemoryPortOp>(ports[i].cmemPort);
+    auto access = cmemoryPort.getAccess();
+    if (!usesEnableInference(isSequential, ports[i].portKind, access))
+      continue;
+    collectEnableInferenceOps(access, portEnableOps[i]);
+    for (auto *op : portEnableOps[i]) {
+      if (auto *ancestor = cmem->getBlock()->findAncestorOpInBlock(*op)) {
+        if (ancestor->isBeforeInBlock(memInsertBefore))
+          memInsertBefore = ancestor;
+      }
+    }
+  }
+
   // Create the memory.
-  ImplicitLocOpBuilder memBuilder(cmem->getLoc(), cmem);
+  ImplicitLocOpBuilder memBuilder(cmem->getLoc(), memInsertBefore);
   auto symOp = cast<hw::InnerSymbolOpInterface>(cmem);
   auto memory = MemOp::create(
       memBuilder, resultTypes, readLatency, writeLatency, depth, ruw,
@@ -395,12 +533,8 @@ void LowerCHIRRTLPass::replaceMem(Operation *cmem, StringRef name,
     // Initialization at the MemoryPortOp.
     emitConnect(portBuilder, address, cmemoryPortAccess.getIndex());
     // Sequential+Read ports have a more complicated "enable inference".
-    auto useEnableInference = isSequential && portKind == MemOp::PortKind::Read;
-    auto *addressOp = cmemoryPortAccess.getIndex().getDefiningOp();
-    // If the address value is not something with a "name", then we do not use
-    // enable inference.
-    useEnableInference &=
-        !addressOp || isa<WireOp, NodeOp, RegOp, RegResetOp>(addressOp);
+    auto useEnableInference =
+        usesEnableInference(isSequential, portKind, cmemoryPortAccess);
 
     // Most memory ports just tie their enable line to one.
     if (!useEnableInference)
@@ -448,48 +582,11 @@ void LowerCHIRRTLPass::replaceMem(Operation *cmem, StringRef name,
     // logic that is easily defeated. This behaviour depends on the kind of
     // operation used as the memport index.
     if (useEnableInference) {
-      auto *indexOp = cmemoryPortAccess.getIndex().getDefiningOp();
-      bool success = false;
-      if (!indexOp) {
-        // TODO: SFC does not infer any enable when using a module port as the
-        // address.  This seems like something that should be fixed sooner
-        // rather than later.
-      } else if (isa<WireOp, RegResetOp, RegOp>(indexOp)) {
-        // If the address is a reference, then we set the enable whenever the
-        // address is driven.
-
-        // Find the uses of the address that write a value to it, ignoring the
-        // ones driving an invalid value.
-        auto drivers =
-            make_filter_range(indexOp->getUsers(), [&](Operation *op) {
-              if (auto connectOp = dyn_cast<ConnectOp>(op)) {
-                if (cmemoryPortAccess.getIndex() == connectOp.getDest())
-                  return !dyn_cast_or_null<InvalidValueOp>(
-                      connectOp.getSrc().getDefiningOp());
-              } else if (auto connectOp = dyn_cast<MatchingConnectOp>(op)) {
-                if (cmemoryPortAccess.getIndex() == connectOp.getDest())
-                  return !dyn_cast_or_null<InvalidValueOp>(
-                      connectOp.getSrc().getDefiningOp());
-              }
-              return false;
-            });
-
-        // At each location where we drive a value to the index, set the enable.
-        for (auto *driver : drivers) {
-          ImplicitLocOpBuilder builder(driver->getLoc(), driver);
-          emitConnect(builder, enable, getConst(1));
-          success = true;
-        }
-      } else if (isa<NodeOp>(indexOp)) {
-        // If using a Node for the address, then the we place the enable at the
-        // Node op's
-        ImplicitLocOpBuilder builder(indexOp->getLoc(), indexOp);
-        emitConnect(builder, enable, getConst(1));
-        success = true;
-      }
+      for (auto *op : portEnableOps[i])
+        emitEnableConnect(cmem, memInsertBefore, memBuilder, enable, op);
 
       // If we don't infer any enable points, it is almost always a user error.
-      if (!success)
+      if (portEnableOps[i].empty())
         cmemoryPort.emitWarning("memory port is never enabled");
     }
   }
