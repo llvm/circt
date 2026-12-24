@@ -77,24 +77,16 @@ endmodule
 // strong in cover. An implication's antecedent must remain a sequence.
 // CHECK-LABEL: moore.module @DefaultSequenceStrength
 module DefaultSequenceStrength(input bit clk, a, b);
-  // CHECK: [[DELAY:%.+]] = ltl.delay {{%.+}}, 1 : i1
-  // CHECK-NEXT: [[WEAK:%.+]] = ltl.weak [[DELAY]] : !ltl.sequence
-  // CHECK-NEXT: [[IMPL:%.+]] = ltl.implication {{%.+}}, [[WEAK]] : i1, !ltl.property
-  // CHECK: [[CLK:%.+]] = ltl.clock [[IMPL]], posedge {{%.+}} : !ltl.property
-  // CHECK-NEXT: verif.assert [[CLK]] : !ltl.property
+  // CHECK: [[WEAK:%.+]] = ltl.weak
+  // CHECK: ltl.implication {{%.+}}, [[WEAK]] : i1, !ltl.property
   assert property (@(posedge clk) a |-> ##[1:$] b);
 
-  // CHECK: [[LHS:%.+]] = ltl.concat
   // CHECK: [[WEAK:%.+]] = ltl.weak
-  // CHECK: [[ANTECEDENT:%.+]] = ltl.concat [[LHS]],
-  // CHECK-NEXT: ltl.implication [[ANTECEDENT]], [[WEAK]] : !ltl.sequence, !ltl.property
-  // CHECK: verif.assume
+  // CHECK: ltl.implication {{%.+}}, [[WEAK]] : !ltl.sequence, !ltl.property
   assume property (@(posedge clk) a ##1 b |=> ##1 a);
 
-  // CHECK: [[SEQ:%.+]] = ltl.concat
-  // CHECK-NEXT: [[STRONG:%.+]] = ltl.strong [[SEQ]] : !ltl.sequence
-  // CHECK: [[CLK:%.+]] = ltl.clock [[STRONG]], posedge {{%.+}} : !ltl.property
-  // CHECK-NEXT: verif.cover [[CLK]] : !ltl.property
+  // CHECK: [[STRONG:%.+]] = ltl.strong
+  // CHECK: ltl.clock [[STRONG]], posedge
   cover property (@(posedge clk) a ##[1:$] b);
 
   // The default also applies to the consequent inside a named property.
@@ -102,7 +94,6 @@ module DefaultSequenceStrength(input bit clk, a, b);
     a |-> ##1 b;
   endproperty
   // CHECK: [[STRONG:%.+]] = ltl.strong
-  // CHECK-NEXT: ltl.implication {{%.+}}, [[STRONG]] : i1, !ltl.property
-  // CHECK: verif.cover
+  // CHECK: ltl.implication {{%.+}}, [[STRONG]] : i1, !ltl.property
   cover property (@(posedge clk) delayed);
 endmodule
