@@ -11,6 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "circt/Dialect/SV/SVAttributes.h"
 #include "circt/Dialect/SV/SVOps.h"
 #include "circt/Dialect/Seq/SeqOps.h"
 #include "circt/Dialect/Seq/SeqPasses.h"
@@ -72,12 +73,14 @@ public:
     auto rst = mem.getRst();
     auto memName = mem.getName();
 
-    // Create the SV memory.
+    // Create the SV memory. Its declaration takes the memory's SV attributes,
+    // e.g. a synthesis tool's directive for how to implement it.
     hw::UnpackedArrayType memArrType =
         hw::UnpackedArrayType::get(memType.getElementType(), size);
-    auto svMem =
-        sv::VarOp::create(rewriter, mem.getLoc(), memArrType, mem.getNameAttr())
-            .getResult();
+    auto svMemOp = sv::VarOp::create(rewriter, mem.getLoc(), memArrType,
+                                     mem.getNameAttr());
+    sv::setSVAttributes(svMemOp, sv::getSVAttributes(mem));
+    Value svMem = svMemOp.getResult();
 
     // Create write ports by gathering up the write port inputs and
     // materializing the writes inside a single always ff block.

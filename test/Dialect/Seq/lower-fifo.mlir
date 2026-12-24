@@ -174,3 +174,14 @@ hw.module @fifo3(in %clk : !seq.clock, in %rst : i1, in %in : i32, in %rdEn : i1
   %out, %full, %empty, %af = seq.fifo depth 4 rd_latency 3 almost_full 3 in %in rdEn %rdEn wrEn %wrEn clk %clk rst %rst : i32
   hw.output %out, %full, %af : i32, i1, i1
 }
+
+// The FIFO's SV attributes go on its memory, and on nothing else.
+// CHECK-LABEL: hw.module @attributes(
+// CHECK-NOT:     sv.attributes
+// CHECK:         %fifo_mem = seq.hlmem @fifo_mem %clk, %false {sv.attributes = [#sv.attribute<"ramstyle" = "\22MLAB\22">]} : <4xi32>
+// CHECK-NOT:     sv.attributes
+// CHECK:         hw.output
+hw.module @attributes(in %clk : !seq.clock, in %rst : i1, in %in : i32, in %rdEn : i1, in %wrEn : i1, out out : i32) {
+  %out, %full, %empty = seq.fifo depth 4 in %in rdEn %rdEn wrEn %wrEn clk %clk rst %rst {sv.attributes = [#sv.attribute<"ramstyle" = "\22MLAB\22">]} : i32
+  hw.output %out : i32
+}

@@ -54,3 +54,16 @@ hw.module @rden(in %clk : !seq.clock, in %rst : i1, in %addr : i2, in %en : i1, 
   %rd2 = seq.read %mem[%addr] rden %en { latency = 2 } : !seq.hlmem<4xi32>
   hw.output %rd1, %rd2 : i32, i32
 }
+
+// The memory's SV attributes go on its declaration, and on nothing else.
+// CHECK-LABEL: hw.module @attributes(
+// CHECK-NOT:     sv.attributes
+// CHECK:         %mem = sv.var {sv.attributes = [#sv.attribute<"ramstyle" = "\22MLAB\22">]} : !sv.var<!hw.uarray<4xi32>>
+// CHECK-NOT:     sv.attributes
+// CHECK:         hw.output
+hw.module @attributes(in %clk : !seq.clock, in %rst : i1, in %addr : i2, in %data : i32, in %en : i1, out rd : i32) {
+  %mem = seq.hlmem @mem %clk, %rst {sv.attributes = [#sv.attribute<"ramstyle" = "\22MLAB\22">]} : <4xi32>
+  seq.write %mem[%addr] %data wren %en { latency = 1 } : !seq.hlmem<4xi32>
+  %rd = seq.read %mem[%addr] rden %en { latency = 1 } : !seq.hlmem<4xi32>
+  hw.output %rd : i32
+}

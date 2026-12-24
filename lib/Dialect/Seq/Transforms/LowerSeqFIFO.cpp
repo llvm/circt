@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "circt/Dialect/Comb/CombOps.h"
+#include "circt/Dialect/SV/SVAttributes.h"
 #include "circt/Dialect/SV/SVOps.h"
 #include "circt/Dialect/Seq/SeqOps.h"
 #include "circt/Dialect/Seq/SeqPasses.h"
@@ -77,6 +78,9 @@ public:
     seq::HLMemOp hlmem = seq::HLMemOp::create(
         rewriter, loc, clk, constant(i1Type, 0), "fifo_mem",
         llvm::SmallVector<int64_t>{static_cast<int64_t>(depth)}, eltType);
+    // SV attributes on a FIFO are about its storage, e.g. what kind of RAM to
+    // build it from.
+    sv::setSVAttributes(hlmem, sv::getSVAttributes(mem));
     Value rdAddr = makeReg(rdAddrNext, ptrType, 0, "fifo_rd_addr");
     Value wrAddr = makeReg(wrAddrNext, ptrType, 0, "fifo_wr_addr");
 
