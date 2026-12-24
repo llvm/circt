@@ -123,6 +123,28 @@ void ArrayOp::print(OpAsmPrinter &printer) {
 #include "circt/Dialect/Debug/Debug.cpp.inc"
 
 //===----------------------------------------------------------------------===//
+// ModuleOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult debug::ModuleOp::verify() {
+  auto name = getMetadata().getAs<StringAttr>("name");
+  if (!name || name.empty())
+    return emitOpError("requires a non-empty string 'name' in the metadata");
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// InstanceOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult InstanceOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  auto ref = getModuleRefAttr();
+  if (!symbolTable.lookupNearestSymbolFrom<debug::ModuleOp>(*this, ref))
+    return emitOpError() << "expected " << ref << " to reference a dbg.module";
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
 // ValueOp
 //===----------------------------------------------------------------------===//
 
