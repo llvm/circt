@@ -254,12 +254,17 @@ LogicalResult ImportDriver::prepareDriver(SourceMgr &sourceMgr) {
     if (driver.sourceManager.addUserDirectories(includeDir))
       return failure();
 
+  for (const auto &path : options.suppressWarningsPaths)
+    if (driver.diagEngine.addIgnorePaths(path))
+      return failure();
+
   for (const auto &includeSystemDir : options.includeSystemDirs)
     if (driver.sourceManager.addSystemDirectories(includeSystemDir))
       return failure();
 
   // Populate the driver options.
   driver.addStandardArgs();
+  driver.options.languageVersion = options.languageVersion;
 
   driver.options.excludeExts.insert(options.excludeExts.begin(),
                                     options.excludeExts.end());
@@ -298,6 +303,19 @@ LogicalResult ImportDriver::prepareDriver(SourceMgr &sourceMgr) {
       slangArgs.push_back(arg.c_str());
     if (!driver.parseCommandLine(slangArgs.size(), slangArgs.data()))
       return failure();
+  }
+  if (options.minTypMax.has_value()) {
+    switch (options.minTypMax.value()) {
+    case ImportVerilogOptions::Timing::Min:
+      driver.options.minTypMax = slang::ast::MinTypMax::Min;
+      break;
+    case ImportVerilogOptions::Timing::Typ:
+      driver.options.minTypMax = slang::ast::MinTypMax::Typ;
+      break;
+    case ImportVerilogOptions::Timing::Max:
+      driver.options.minTypMax = slang::ast::MinTypMax::Max;
+      break;
+    }
   }
 
   return success(driver.processOptions());
