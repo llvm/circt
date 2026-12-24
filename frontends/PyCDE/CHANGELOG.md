@@ -1,5 +1,19 @@
 # PyCDE changelog
 
+## 0.13.2
+
+### Added
+
+- `pycde.seq.FIFO` accepts `sv_attributes` to attach SystemVerilog synthesis
+  directives to the generated FIFO memory
+  ([#11930](https://github.com/llvm/circt/pull/11930)).
+
+### Improved
+
+- `pycde.esi.ListWindowToSerial` registers its data FIFO's read output,
+  shortening the combinational path to the serial output
+  ([#11907](https://github.com/llvm/circt/pull/11907)).
+
 ## 0.13.1
 
 ### Improved
