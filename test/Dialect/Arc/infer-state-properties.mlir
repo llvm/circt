@@ -321,3 +321,65 @@ hw.module @testResetSharedWithCall(in %clock: !seq.clock, in %rst: i1, in %a: i1
   %y = arc.call @ANDBasedResetSharedWithCall(%b, %c) : (i1, i1) -> i1
   hw.output %x, %y : i1, i1
 }
+
+// CHECK-LABEL: arc.define @aggregateConstantZeroReset
+arc.define @aggregateConstantZeroReset(%rst: i1, %data: !hw.array<2xi8>) -> !hw.array<2xi8> {
+  %zero = hw.aggregate_constant [0 : i8, 0 : i8] : !hw.array<2xi8>
+  %next = comb.mux %rst, %zero, %data : !hw.array<2xi8>
+  // CHECK-NEXT: %{{.+}} = hw.aggregate_constant [0 : i8, 0 : i8] : !hw.array<2xi8>
+  // CHECK-NEXT: arc.output %arg1 : !hw.array<2xi8>
+  arc.output %next : !hw.array<2xi8>
+}
+
+// CHECK-LABEL: arc.define @nestedAggregateConstantZeroReset
+arc.define @nestedAggregateConstantZeroReset(%rst: i1, %data: !hw.array<2x!hw.array<2xi8>>) -> !hw.array<2x!hw.array<2xi8>> {
+  %zero = hw.aggregate_constant [[0 : i8, 0 : i8], [0 : i8, 0 : i8]] : !hw.array<2x!hw.array<2xi8>>
+  %next = comb.mux %rst, %zero, %data : !hw.array<2x!hw.array<2xi8>>
+  // CHECK-NEXT: %{{.+}} = hw.aggregate_constant
+  // CHECK-NEXT: arc.output %arg1 : !hw.array<2xarray<2xi8>>
+  arc.output %next : !hw.array<2x!hw.array<2xi8>>
+}
+
+// CHECK-LABEL: arc.define @arrayCreateZeroReset
+arc.define @arrayCreateZeroReset(%rst: i1, %data: !hw.array<2x!hw.array<2xi8>>) -> !hw.array<2x!hw.array<2xi8>> {
+  %c0 = hw.constant 0 : i8
+  %row = hw.array_create %c0, %c0 : i8
+  %zero = hw.array_create %row, %row : !hw.array<2xi8>
+  %next = comb.mux %rst, %zero, %data : !hw.array<2x!hw.array<2xi8>>
+  // CHECK: arc.output %arg1 : !hw.array<2xarray<2xi8>>
+  arc.output %next : !hw.array<2x!hw.array<2xi8>>
+}
+
+// CHECK-LABEL: arc.define @nonZeroAggregateReset
+arc.define @nonZeroAggregateReset(%rst: i1, %data: !hw.array<2xi8>) -> !hw.array<2xi8> {
+  %nonzero = hw.aggregate_constant [0 : i8, 1 : i8] : !hw.array<2xi8>
+  %next = comb.mux %rst, %nonzero, %data : !hw.array<2xi8>
+  // CHECK: %[[MUX:.+]] = comb.mux %arg0, %{{.+}}, %arg1 : !hw.array<2xi8>
+  // CHECK-NEXT: arc.output %[[MUX]] : !hw.array<2xi8>
+  arc.output %next : !hw.array<2xi8>
+}
+
+// CHECK-LABEL: arc.define @nonZeroArrayCreateReset
+arc.define @nonZeroArrayCreateReset(%rst: i1, %data: !hw.array<2xi8>) -> !hw.array<2xi8> {
+  %c0 = hw.constant 0 : i8
+  %c1 = hw.constant 1 : i8
+  %nonzero = hw.array_create %c0, %c1 : i8
+  %next = comb.mux %rst, %nonzero, %data : !hw.array<2xi8>
+  // CHECK: %[[MUX:.+]] = comb.mux %arg0, %{{.+}}, %arg1 : !hw.array<2xi8>
+  // CHECK-NEXT: arc.output %[[MUX]] : !hw.array<2xi8>
+  arc.output %next : !hw.array<2xi8>
+}
+
+// CHECK-LABEL: hw.module @testArrayZeroResets
+hw.module @testArrayZeroResets(in %clock: !seq.clock, in %rst: i1, in %d1: !hw.array<2xi8>, in %d2: !hw.array<2x!hw.array<2xi8>>) {
+  // CHECK-NEXT: arc.state @aggregateConstantZeroReset(%rst, %d1) clock %clock reset %rst latency 1
+  %0 = arc.state @aggregateConstantZeroReset(%rst, %d1) clock %clock latency 1 : (i1, !hw.array<2xi8>) -> !hw.array<2xi8>
+  // CHECK-NEXT: arc.state @nestedAggregateConstantZeroReset(%rst, %d2) clock %clock reset %rst latency 1
+  %1 = arc.state @nestedAggregateConstantZeroReset(%rst, %d2) clock %clock latency 1 : (i1, !hw.array<2x!hw.array<2xi8>>) -> !hw.array<2x!hw.array<2xi8>>
+  // CHECK-NEXT: arc.state @arrayCreateZeroReset(%rst, %d2) clock %clock reset %rst latency 1
+  %2 = arc.state @arrayCreateZeroReset(%rst, %d2) clock %clock latency 1 : (i1, !hw.array<2x!hw.array<2xi8>>) -> !hw.array<2x!hw.array<2xi8>>
+  // CHECK-NEXT: arc.state @nonZeroAggregateReset(%rst, %d1) clock %clock latency 1
+  %3 = arc.state @nonZeroAggregateReset(%rst, %d1) clock %clock latency 1 : (i1, !hw.array<2xi8>) -> !hw.array<2xi8>
+  // CHECK-NEXT: arc.state @nonZeroArrayCreateReset(%rst, %d1) clock %clock latency 1
+  %4 = arc.state @nonZeroArrayCreateReset(%rst, %d1) clock %clock latency 1 : (i1, !hw.array<2xi8>) -> !hw.array<2xi8>
+}
