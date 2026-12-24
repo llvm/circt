@@ -72,3 +72,28 @@ module DeferredImmediate(input logic a, input logic b);
   assume final (b);
   cover final (a && b);
 endmodule
+
+// A sequence used as a property defaults to weak in assert and assume, and
+// strong in cover. An implication's antecedent must remain a sequence.
+// CHECK-LABEL: moore.module @DefaultSequenceStrength
+module DefaultSequenceStrength(input bit clk, a, b);
+  // CHECK: [[WEAK:%.+]] = ltl.weak
+  // CHECK: ltl.implication {{%.+}}, [[WEAK]] : i1, !ltl.property
+  assert property (@(posedge clk) a |-> ##[1:$] b);
+
+  // CHECK: [[WEAK:%.+]] = ltl.weak
+  // CHECK: ltl.implication {{%.+}}, [[WEAK]] : !ltl.sequence, !ltl.property
+  assume property (@(posedge clk) a ##1 b |=> ##1 a);
+
+  // CHECK: [[STRONG:%.+]] = ltl.strong
+  // CHECK: ltl.clock [[STRONG]], posedge
+  cover property (@(posedge clk) a ##[1:$] b);
+
+  // The default also applies to the consequent inside a named property.
+  property delayed;
+    a |-> ##1 b;
+  endproperty
+  // CHECK: [[STRONG:%.+]] = ltl.strong
+  // CHECK: ltl.implication {{%.+}}, [[STRONG]] : i1, !ltl.property
+  cover property (@(posedge clk) delayed);
+endmodule
