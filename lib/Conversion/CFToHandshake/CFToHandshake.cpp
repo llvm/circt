@@ -1267,9 +1267,31 @@ static bool isMemoryOp(Operation *op) {
              AffineWriteOpInterface>(op);
 }
 
+/// Checks that the memref accessed by `memOp` is a function argument or an
+/// allocation. These are the only memrefs a memory is created for: any other
+/// memref, e.g. a subview or a memref carried by a loop, does not have one.
+static LogicalResult verifyMemRefSource(Operation *memOp, Region &r) {
+  Value memref;
+  if (failed(getOpMemRef(memOp, memref)))
+    return failure();
+  if (auto arg = dyn_cast<BlockArgument>(memref)) {
+    if (arg.getOwner() == &r.front())
+      return success();
+  } else if (isAllocOp(memref.getDefiningOp())) {
+    return success();
+  }
+  return memOp->emitOpError(
+      "accesses a memref that is neither a function argument nor an "
+      "allocation, which is not supported");
+}
+
 LogicalResult
 HandshakeLowering::replaceMemoryOps(ConversionPatternRewriter &rewriter,
                                     MemRefToMemoryAccessOp &memRefOps) {
+
+  for (Operation &op : r.getOps())
+    if (isMemoryOp(&op) && failed(verifyMemRefSource(&op, r)))
+      return failure();
 
   std::vector<Operation *> opsToErase;
 
