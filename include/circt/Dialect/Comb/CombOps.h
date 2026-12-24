@@ -26,6 +26,7 @@
 #include "mlir/Interfaces/InferTypeOpInterface.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Transforms/DialectConversion.h"
+#include <optional>
 
 namespace llvm {
 struct KnownBits;
@@ -115,8 +116,52 @@ LogicalResult convertDivUByPowerOfTwo(DivUOp divOp,
 LogicalResult convertModUByPowerOfTwo(ModUOp modOp,
                                       mlir::PatternRewriter &rewriter);
 
+/// Represents a single constant-comparison case in a linear mux chain.
+struct MuxChainCase {
+  hw::ConstantOp constant;
+  ICmpOp cond;
+  Value value;
+  Location loc;
+  bool twoState;
+};
+
+/// Result of collecting a linear chain of muxes guarded by constant equality or
+/// inequality comparisons against a single subject value.
+struct MuxChainInfo {
+  /// The common subject value compared against constants across the chain.
+  Value indexValue;
+  /// The fallback value when none of the collected cases match.
+  Value defaultValue;
+  /// Deduplicated cases in root-to-leaf order (outermost match wins).
+  SmallVector<MuxChainCase, 4> cases;
+  /// Locations of all matched muxes and their condition ops.
+  SmallVector<Location> locations;
+  /// Number of mux operations collected in the chain.
+  size_t numMuxes = 0;
+  /// Total number of constant comparisons matched before deduplication.
+  size_t numRawEntries = 0;
+  /// True when chaining down the false branch (`icmp eq` / `or` of `eq`);
+  /// false when chaining down the true branch (`icmp ne` / `and` of `ne`).
+  bool isFalseSide = true;
+  /// True iff every mux, comparison, and combining op in the chain is
+  /// two-state.
+  bool allTwoState = true;
+};
+
+/// Collect a linear mux chain rooted at `rootMux` whose conditions compare a
+/// common subject against compile-time constants (`icmp eq` / `or` when
+/// `isFalseSide` is true, or `icmp ne` / `and` when `isFalseSide` is false).
+/// Returns std::nullopt if `rootMux` is not the root of a valid acyclic chain.
+std::optional<MuxChainInfo> collectMuxChainWithComparison(MuxOp rootMux,
+                                                          bool isFalseSide);
+
 /// Enum for mux chain folding styles.
 enum MuxChainWithComparisonFoldingStyle { None, BalancedMuxTree, ArrayGet };
+/// Fold a previously collected comparison mux chain into an array lookup or a
+/// dense bit-extract balanced mux tree.
+bool foldMuxChainWithComparison(
+    PatternRewriter &rewriter, MuxOp rootMux, const MuxChainInfo &chain,
+    MuxChainWithComparisonFoldingStyle foldingStyle);
 /// Mux chain folding that converts chains of muxes with index
 /// comparisons into array operations or balanced mux trees. `styleFn` is a
 /// callback that returns the desired folding style based on the index
