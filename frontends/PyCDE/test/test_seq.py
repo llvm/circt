@@ -53,6 +53,36 @@ class SimpleFIFOTestRd1(Module):
     fifo.pop(c0)
 
 
+# The attributes are on the FIFO's memory, and on none of its registers.
+# CHECK-LABEL: hw.module @FIFOAttributesTest(
+# CHECK-NOT:     sv.attributes
+# CHECK:         seq.fifo depth 16 {{.*}} {sv.attributes = [#sv.attribute<"ramstyle = \22MLAB\22">]} : ui32
+# CHECK-LABEL: hw.module @FIFOAttributesTest(
+# CHECK-NOT:     sv.attributes
+# CHECK:         %fifo_mem = sv.var {sv.attributes = [#sv.attribute<"ramstyle = \22MLAB\22">]} : !sv.var<!hw.uarray<16xi32>>
+# CHECK-NOT:     sv.attributes
+
+
+@unittestmodule(run_passes=True, print_after_passes=True)
+class FIFOAttributesTest(Module):
+  clk = Clock()
+  rst = Reset()
+  data = Input(UInt(32))
+  push = Input(Bits(1))
+  pop = Input(Bits(1))
+  out = Output(UInt(32))
+
+  @generator
+  def construct(ports):
+    fifo = FIFO(type=UInt(32),
+                depth=16,
+                clk=ports.clk,
+                rst=ports.rst,
+                sv_attributes=['ramstyle = "MLAB"'])
+    fifo.push(ports.data, ports.push)
+    ports.out = fifo.pop(ports.pop)
+
+
 # Both counters only update when something happens (clock enable), and both
 # reset to zero.
 # CHECK-LABEL:  hw.module @CounterTest
