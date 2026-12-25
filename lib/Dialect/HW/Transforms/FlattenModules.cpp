@@ -60,6 +60,7 @@ private:
 struct PrefixingInliner : public InlinerInterface {
   StringRef prefix;
   InnerSymbolNamespace *ns;
+  mutable bool selfreplacement = false;
   HWModuleOp parentModule;
   HWModuleOp sourceModule;
   DenseMap<StringAttr, StringAttr> *symMapping;
@@ -89,8 +90,13 @@ struct PrefixingInliner : public InlinerInterface {
   void handleTerminator(Operation *op,
                         mlir::ValueRange valuesToRepl) const override {
     assert(isa<hw::OutputOp>(op));
-    for (auto [from, to] : llvm::zip(valuesToRepl, op->getOperands()))
+    for (auto [from, to] : llvm::zip(valuesToRepl, op->getOperands())) {
+      if (from == to) {
+        selfreplacement = true;
+        continue;
+      }
       from.replaceAllUsesWith(to);
+    }
   }
 
   void processInlinedBlocks(
@@ -330,7 +336,10 @@ void FlattenModulesPass::runOnOperation() {
               << inst.getInstanceName() << "'";
           return signalPassFailure();
         }
-
+        if (inliner.selfreplacement) {
+          inst.emitError("module self-replacement detected");
+          return signalPassFailure();
+        }
         inst.erase();
         if (isLastModuleUse)
           module->erase();
