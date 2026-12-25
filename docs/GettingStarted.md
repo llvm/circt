@@ -18,7 +18,7 @@ current [dialects and how they interact](https://circt.llvm.org/includes/img/dia
 
 ## Setting this up
 
-These commands can be used to setup CIRCT project:
+These commands can be used to set up the CIRCT project:
 
 1) **Install Dependencies** of LLVM/MLIR according to [the
   instructions](https://mlir.llvm.org/getting_started/), including cmake and
