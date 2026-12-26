@@ -1,5 +1,5 @@
 // RUN: circt-translate --import-verilog %s | FileCheck %s
-// RUN: circt-verilog --ir-moore %s
+// RUN: circt-verilog --ir-moore %s | FileCheck %s --check-prefix=MOORE
 // REQUIRES: slang
 
 // Internal issue in Slang v3 about jump depending on uninitialised value.
@@ -974,25 +974,24 @@ module PastWithGlobalClocking(input bit fast, slow, a, b);
 endmodule
 
 // Edge detection uses the global clock, even in a property on another clock.
-// CHECK-LABEL: moore.module @EdgesWithGlobalClocking(
+// MOORE-LABEL: moore.module @EdgesWithGlobalClocking(
 module EdgesWithGlobalClocking(input bit fast, slow, a);
   global clocking gc @(posedge slow); endclocking
 
-  // CHECK: [[FAST_NET:%.+]] = moore.net name "fast"
-  // CHECK: [[SLOW_NET:%.+]] = moore.net name "slow"
-  // CHECK: [[S:%.+]] = moore.read [[SLOW_NET]]
-  // CHECK-NEXT: [[CLK:%.+]] = moore.to_builtin_int [[S]]
-  // CHECK: [[PREV:%.+]] = ltl.past [[NOW:%[^,]+]], 1 clk [[CLK]] : i1
-  // CHECK-NEXT: comb.icmp ult [[PREV]], [[NOW]] : i1
-  // CHECK: [[F:%.+]] = moore.read [[FAST_NET]]
-  // CHECK-NEXT: [[PROP_CLK:%.+]] = moore.to_builtin_int [[F]]
-  // CHECK: ltl.clock {{%.+}}, posedge [[PROP_CLK]]
+  // MOORE: [[SLOW:%.+]] = moore.to_builtin_int %slow : i1
+  // MOORE: [[A:%.+]] = moore.to_builtin_int %a : i1
+  // MOORE: [[PAST:%.+]] = ltl.past [[A]], 1 clk [[SLOW]] : i1
+  // MOORE: [[ROSE:%.+]] = comb.icmp ult [[PAST]], [[A]] : i1
+  // MOORE: [[R:%.+]] = moore.from_builtin_int [[ROSE]] : i1
+  // MOORE: [[R_I1:%.+]] = moore.to_builtin_int [[R]] : i1
+  // MOORE: [[FAST:%.+]] = moore.to_builtin_int %fast : i1
+  // MOORE: verif.clocked_assert [[R_I1]], posedge [[FAST]] : i1
   assert property (@(posedge fast) $rose_gclk(a));
 
-  // CHECK: [[S:%.+]] = moore.read [[SLOW_NET]]
-  // CHECK-NEXT: [[CLK:%.+]] = moore.to_builtin_int [[S]]
-  // CHECK: [[PREV:%.+]] = ltl.past [[NOW:%[^,]+]], 1 clk [[CLK]] : i1
-  // CHECK-NEXT: comb.icmp ugt [[PREV]], [[NOW]] : i1
+  // MOORE: [[FELL:%.+]] = comb.icmp ugt [[PAST]], [[A]] : i1
+  // MOORE: [[F:%.+]] = moore.from_builtin_int [[FELL]] : i1
+  // MOORE: [[F_I1:%.+]] = moore.to_builtin_int [[F]] : i1
+  // MOORE: verif.clocked_assert [[F_I1]], posedge [[FAST]] : i1
   assert property (@(posedge fast) $fell_gclk(a));
 endmodule
 
