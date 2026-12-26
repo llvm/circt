@@ -973,6 +973,29 @@ module PastWithGlobalClocking(input bit fast, slow, a, b);
   assert property (@(posedge fast) $past(a) == $past_gclk(b));
 endmodule
 
+// Edge detection uses the global clock, even in a property on another clock.
+// CHECK-LABEL: moore.module @EdgesWithGlobalClocking(
+module EdgesWithGlobalClocking(input bit fast, slow, a);
+  global clocking gc @(posedge slow); endclocking
+
+  // CHECK: [[FAST_NET:%.+]] = moore.net name "fast"
+  // CHECK: [[SLOW_NET:%.+]] = moore.net name "slow"
+  // CHECK: [[S:%.+]] = moore.read [[SLOW_NET]]
+  // CHECK-NEXT: [[CLK:%.+]] = moore.to_builtin_int [[S]]
+  // CHECK: [[PREV:%.+]] = ltl.past [[NOW:%[^,]+]], 1 clk [[CLK]] : i1
+  // CHECK-NEXT: comb.icmp ult [[PREV]], [[NOW]] : i1
+  // CHECK: [[F:%.+]] = moore.read [[FAST_NET]]
+  // CHECK-NEXT: [[PROP_CLK:%.+]] = moore.to_builtin_int [[F]]
+  // CHECK: ltl.clock {{%.+}}, posedge [[PROP_CLK]]
+  assert property (@(posedge fast) $rose_gclk(a));
+
+  // CHECK: [[S:%.+]] = moore.read [[SLOW_NET]]
+  // CHECK-NEXT: [[CLK:%.+]] = moore.to_builtin_int [[S]]
+  // CHECK: [[PREV:%.+]] = ltl.past [[NOW:%[^,]+]], 1 clk [[CLK]] : i1
+  // CHECK-NEXT: comb.icmp ugt [[PREV]], [[NOW]] : i1
+  assert property (@(posedge fast) $fell_gclk(a));
+endmodule
+
 // IEEE 1800-2023 § 16.9.3 "Sampled value functions": $past with an explicit
 // number of ticks.
 // CHECK-LABEL: moore.module @PastWithNumberOfTicks(
