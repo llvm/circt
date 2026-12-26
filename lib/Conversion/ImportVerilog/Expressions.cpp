@@ -2175,7 +2175,9 @@ struct RvalueExprVisitor : public ExprVisitor {
     // the contexts with clocks. Those are treated in AssertionExpr.
     switch (nameId) {
     case ksn::Rose:
+    case ksn::RoseGclk:
     case ksn::Fell:
+    case ksn::FellGclk:
     case ksn::Stable:
     case ksn::Changed:
     case ksn::Past:

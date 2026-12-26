@@ -329,7 +329,8 @@ FailureOr<Value> Context::convertSampledValueCallArity1(
                        ltl::SampledOp::create(builder, loc, value));
 
   // Translate $fell to ¬x[0] ∧ x[-1]
-  case ksn::Fell: {
+  case ksn::Fell:
+  case ksn::FellGclk: {
     auto past =
         ltl::PastOp::create(builder, loc, value, 1, clockVal).getResult();
     return castToTwoValued(comb::ICmpOp::create(
@@ -337,7 +338,8 @@ FailureOr<Value> Context::convertSampledValueCallArity1(
   }
 
   // Translate $rose to x[0] ∧ ¬x[-1]
-  case ksn::Rose: {
+  case ksn::Rose:
+  case ksn::RoseGclk: {
     auto past =
         ltl::PastOp::create(builder, loc, value, 1, clockVal).getResult();
     return castToTwoValued(comb::ICmpOp::create(
@@ -400,7 +402,9 @@ Value Context::convertSampledValueCallExpression(
   using ksn = slang::parsing::KnownSystemName;
   const auto &subroutine = *info.subroutine;
   const slang::ast::TimingControl *clock = nullptr;
-  if (subroutine.knownNameId == ksn::PastGclk) {
+  if (subroutine.knownNameId == ksn::PastGclk ||
+      subroutine.knownNameId == ksn::RoseGclk ||
+      subroutine.knownNameId == ksn::FellGclk) {
     const auto *globalClk =
         info.scope->getCompilation().getGlobalClockingAndNoteUse(*info.scope);
     clock = &globalClk->as<slang::ast::ClockingBlockSymbol>().getEvent();
