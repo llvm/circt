@@ -68,23 +68,24 @@ class DiscoverLoops {
 
 public:
   DiscoverLoops(
-      FModuleOp module, InstanceGraph &instanceGraph,
+      FModuleLike module, InstanceGraph &instanceGraph,
       const DenseMap<FModuleLike, DrivenBysMapType> &otherModulePortPaths,
       DrivenBysMapType &thisModulePortPaths)
       : module(module), instanceGraph(instanceGraph),
         modulePortPaths(otherModulePortPaths), portPaths(thisModulePortPaths) {}
 
   LogicalResult processModule() {
-    LLVM_DEBUG(llvm::dbgs() << "\n processing module :" << module.getName());
+    LLVM_DEBUG(llvm::dbgs()
+               << "\n processing module :" << module.getModuleName());
     constructConnectivityGraph(module);
     return dfsTraverse(drivenBy);
   }
 
-  void constructConnectivityGraph(FModuleOp module) {
-    LLVM_DEBUG(llvm::dbgs() << "\n Module :" << module.getName());
+  void constructConnectivityGraph(FModuleLike module) {
+    LLVM_DEBUG(llvm::dbgs() << "\n Module :" << module.getModuleName());
 
     // ALl the module output ports must be added as the initial nodes.
-    for (auto port : module.getArguments()) {
+    for (auto port : module->getRegion(0).getArguments()) {
       if (module.getPortDirection(port.getArgNumber()) != Direction::Out)
         continue;
       walkGroundTypes(cast<FIRRTLType>(port.getType()),
@@ -130,7 +131,14 @@ public:
           .Case<InstanceOp>([&](auto inst) { handleInstanceOp(inst); })
           .Case<InstanceChoiceOp>(
               [&](auto inst) { handleInstanceChoiceOp(inst); })
-          // FIXME: Detect property cycles through objects.
+          .Case<ObjectOp>([&](ObjectOp obj) { handleObjectOp(obj); })
+          .Case<ObjectSubfieldOp>([&](ObjectSubfieldOp sub) {
+            auto type = cast<ClassType>(sub.getInput().getType());
+            recordValueRefersToFieldRef(sub.getInput(),
+                                        type.getFieldID(sub.getIndex()),
+                                        sub.getResult());
+          })
+          // FIXME: Detect property cycles through object.create.
           // https://github.com/llvm/circt/issues/11813
           .Case([](ObjectCreateOp) {})
           .Case<SubindexOp>([&](SubindexOp sub) {
@@ -247,8 +255,12 @@ public:
     auto srcValType = getBaseType(srcVal.getType());
 
     // Handle Properties.
-    if (!(srcValType && dstValType))
-      return addDrivenBy({dstVal, 0}, {srcVal, 0});
+    if (!(srcValType && dstValType)) {
+      auto srcNode = getOrAddNode(srcVal);
+      auto dstNode = getOrAddNode(dstVal);
+      drivenBy[dstNode].second.push_back(srcNode);
+      return;
+    }
 
     auto addDef = [&](FieldRef dst, FieldRef src) {
       // If the dstVal and srcVal are aggregate types, then record the dataflow
@@ -459,6 +471,22 @@ public:
     }
   }
 
+  // Add the class's input-to-output paths between the object's ports.
+  void handleObjectOp(ObjectOp obj) {
+    auto *node = instanceGraph.lookup(obj.getReferencedModuleNameAttr());
+    auto paths = modulePortPaths.find(cast<FModuleLike>(*node->getModule()));
+    if (paths == modulePortPaths.end())
+      return;
+    auto type = cast<ClassType>(obj.getResult().getType());
+    auto portRef = [&](FieldRef port) {
+      auto index = cast<BlockArgument>(port.getValue()).getArgNumber();
+      return FieldRef(obj.getResult(), type.getFieldID(index));
+    };
+    for (auto &[sink, sources] : paths->second)
+      for (auto source : sources)
+        addDrivenBy(portRef(sink), portRef(source));
+  }
+
   // Record the FieldRef, corresponding to the result of the sub op
   // `result = base[index]`
   void recordValueRefersToFieldRef(Value base, unsigned fieldID, Value result) {
@@ -593,7 +621,7 @@ public:
     errorDiag.append(", sample path: ");
 
     bool lastWasDots = false;
-    errorDiag << module.getName() << ".{" << getName(*it);
+    errorDiag << module.getModuleName() << ".{" << getName(*it);
     for (auto v : llvm::concat<FieldRef>(
              llvm::make_range(std::next(it), path.end()),
              llvm::make_range(path.begin(), std::next(it)))) {
@@ -688,7 +716,7 @@ public:
   }
 
 private:
-  FModuleOp module;
+  FModuleLike module;
   InstanceGraph &instanceGraph;
 
   /// Map of values to the set of all FieldRefs (same base) that this may be
@@ -733,7 +761,9 @@ public:
     // between IOs of a module have been detected and recorded in
     // `modulePortPaths` before we handle its parent modules.
     for (auto *igNode : llvm::post_order<InstanceGraph *>(&instanceGraph)) {
-      if (auto module = dyn_cast<FModuleOp>(*igNode->getModule())) {
+      Operation *op = igNode->getModule().getOperation();
+      if (isa<FModuleOp, ClassOp>(op)) {
+        auto module = cast<FModuleLike>(op);
         DiscoverLoops rdf(module, instanceGraph, modulePortPaths,
                           modulePortPaths[module]);
         if (rdf.processModule().failed()) {

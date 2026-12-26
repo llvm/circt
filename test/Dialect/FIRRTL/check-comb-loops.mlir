@@ -679,10 +679,10 @@ firrtl.circuit "RefDefineAndCastWidths" {
 
 // -----
 
-// FIXME: Detect property cycles through both object.create and object.
+// FIXME: Detect property cycles through object.create.
 // https://github.com/llvm/circt/issues/11813
-// CHECK: firrtl.circuit "object_cycle"
-firrtl.circuit "object_cycle" {
+// CHECK: firrtl.circuit "object_create_cycle"
+firrtl.circuit "object_create_cycle" {
   firrtl.class @Passthrough(in %input: !firrtl.string, out %output: !firrtl.string) {
     firrtl.propassign %output, %input : !firrtl.string
   }
@@ -691,6 +691,15 @@ firrtl.circuit "object_cycle" {
     %field = firrtl.object.subfield %obj[output] : !firrtl.class<@Passthrough(in input: !firrtl.string, out output: !firrtl.string)>
     firrtl.propassign %out, %field : !firrtl.string
   }
+}
+
+// -----
+
+firrtl.circuit "object_cycle" {
+  firrtl.class @Passthrough(in %input: !firrtl.string, out %output: !firrtl.string) {
+    firrtl.propassign %output, %input : !firrtl.string
+  }
+  // expected-error @below {{detected combinational cycle in a FIRRTL module, sample path: object_cycle.{obj.input <- obj.output <- obj.input}}}
   firrtl.module @object_cycle() {
     %obj = firrtl.object @Passthrough(in input: !firrtl.string, out output: !firrtl.string)
     %input = firrtl.object.subfield %obj[input] : !firrtl.class<@Passthrough(in input: !firrtl.string, out output: !firrtl.string)>
