@@ -31,6 +31,10 @@ namespace arc {
 namespace runtime {
 namespace impl {
 
+/// Platform-specific saved execution context used to return from a model
+/// function that terminates the simulation.
+struct CatchPoint;
+
 class ModelInstance {
 public:
   ModelInstance() = delete;
@@ -51,6 +55,9 @@ public:
   uint64_t run();
   /// Run the model's final function. See `arcRuntimeFinalize`.
   uint64_t finalize();
+  /// Record the termination status and return control to the lifecycle
+  /// function currently executing the model. See `arcRuntimeIR_terminate`.
+  [[noreturn]] void terminate(uint64_t status);
   /// Hand the full trace buffer to the encoder and return an empty one.
   ///
   /// The LLVM declaration of `arcRuntimeIR_swapTraceBuffer` marks the state
@@ -60,8 +67,11 @@ public:
   uint64_t *swapTraceBuffer();
 
 private:
-  /// Call one of the model's functions and record the termination it
-  /// requested, if any.
+  /// Call `body`, catching any termination of the simulation within it.
+  template <typename Body>
+  void catchTermination(Body &&body);
+  /// Call one of the model's functions, catching any termination of the
+  /// simulation within it. Does nothing if the function is not present.
   void callModelFn(ArcModelFunction fn);
   /// Record a step in the trace and call the model's eval function.
   void evalStep();
@@ -97,6 +107,8 @@ private:
   /// Termination status of the simulation. Zero while running; set to the
   /// status of the first termination and never changed afterwards.
   uint64_t status = 0;
+  /// Catch point of the model function currently executing, if any.
+  CatchPoint *activeCatchPoint = nullptr;
   std::map<std::string, std::optional<std::string>> arguments;
   /// The path to the instance's working directory. Matches the process
   /// working directory if not provided by a runtime argument.

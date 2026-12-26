@@ -22,6 +22,7 @@
 
 #include <cassert>
 #include <cctype>
+#include <csetjmp>
 #include <iostream>
 #include <string_view>
 #include <system_error>
@@ -123,15 +124,61 @@ ModelInstance::getTraceFilePath(const std::string &suffix) {
   return workDir / std::filesystem::path(saneName);
 }
 
-// The model's `arc.terminate` ops set a termination flag in the model state.
-// Since the flag may be overwritten by later terminations, we pick it up after
-// every model function call to keep the status of the first termination.
+// On POSIX we use `sigsetjmp` with a zero mask, which skips saving and
+// restoring the signal mask that plain `setjmp` may do.
+#ifdef _WIN32
+using JumpBuffer = jmp_buf;
+#define ARC_SETJMP(buf) setjmp(buf)
+#define ARC_LONGJMP(buf) longjmp(buf, 1)
+#else
+using JumpBuffer = sigjmp_buf;
+#define ARC_SETJMP(buf) sigsetjmp(buf, 0)
+#define ARC_LONGJMP(buf) siglongjmp(buf, 1)
+#endif
+
+/// A point to which a simulation termination unwinds.
+///
+/// `call` sets the jump target and then calls the given body from within
+/// the same stack frame, which keeps the target valid for as long as the body
+/// runs. `unwind` jumps back to it, such that `call` returns.
+struct CatchPoint {
+  JumpBuffer buf;
+
+  template <typename Body>
+  void call(Body &&body) {
+    if (ARC_SETJMP(buf) == 0)
+      body();
+  }
+
+  [[noreturn]] void unwind() { ARC_LONGJMP(buf); }
+};
+
+#undef ARC_SETJMP
+#undef ARC_LONGJMP
+
+template <typename Body>
+void ModelInstance::catchTermination(Body &&body) {
+  if (activeCatchPoint)
+    impl::fatalError("Model function called while another one is running");
+  CatchPoint catchPoint;
+  activeCatchPoint = &catchPoint;
+  catchPoint.call(body);
+  activeCatchPoint = nullptr;
+}
+
 void ModelInstance::callModelFn(ArcModelFunction fn) {
-  if (!fn)
-    return;
-  fn(state->modelState);
+  if (fn)
+    catchTermination([&] { fn(state->modelState); });
+}
+
+void ModelInstance::terminate(uint64_t newStatus) {
+  if (newStatus == 0)
+    impl::fatalError("Simulation terminated with zero status");
   if (status == 0)
-    status = state->modelState[kTerminateFlagOffset];
+    status = newStatus;
+  if (!activeCatchPoint)
+    impl::fatalError("Simulation terminated outside of a model function call");
+  activeCatchPoint->unwind();
 }
 
 uint64_t ModelInstance::initialize() {
@@ -161,8 +208,9 @@ void ModelInstance::checkInitialized(const char *action) const {
 
 uint64_t ModelInstance::eval() {
   checkInitialized("evaluated");
-  if (status == 0)
-    evalStep();
+  if (status != 0)
+    return status;
+  catchTermination([&] { evalStep(); });
   return status;
 }
 
@@ -170,20 +218,23 @@ void ModelInstance::evalStep() {
   ++stepCounter;
   if (traceEncoder)
     traceEncoder->step(state);
-  callModelFn(modelInfo->evalFn);
+  if (modelInfo->evalFn)
+    modelInfo->evalFn(state->modelState);
 }
 
 uint64_t ModelInstance::run() {
   checkInitialized("run");
-  if (!modelInfo->evalFn)
+  if (status != 0 || !modelInfo->evalFn)
     return status;
   auto *time = reinterpret_cast<uint64_t *>(state->modelState + kTimeOffset);
   auto *nextWakeup =
       reinterpret_cast<uint64_t *>(state->modelState + kNextWakeupOffset);
-  while (status == 0 && *nextWakeup != UINT64_MAX) {
-    *time = *nextWakeup;
-    evalStep();
-  }
+  catchTermination([&] {
+    while (*nextWakeup != UINT64_MAX) {
+      *time = *nextWakeup;
+      evalStep();
+    }
+  });
   return status;
 }
 

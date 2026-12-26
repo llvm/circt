@@ -12,9 +12,8 @@
 namespace circt {
 namespace arc {
 
-// Offsets for model state allocations.
+// Offsets for model state allocations. Bytes 8 to 15 are reserved.
 inline constexpr unsigned kTimeOffset = 0;
-inline constexpr unsigned kTerminateFlagOffset = 8;
 inline constexpr unsigned kNextWakeupOffset = 16;
 inline constexpr unsigned kStateOffset = 24;
 
