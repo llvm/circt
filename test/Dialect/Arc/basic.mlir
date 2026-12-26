@@ -55,16 +55,7 @@ arc.define @LookupTable(%arg0: i32, %arg1: i8) -> () {
 }
 
 // CHECK-LABEL: func.func @StorageAccess
-func.func @StorageAccess(%arg0: !arc.storage) {
-  // CHECK-NEXT: arc.storage.get %arg0[42] : !arc.storage -> !arc.state<i9>
-  // CHECK-NEXT: arc.storage.get %arg0[1337] : !arc.storage -> !arc.memory<4 x i19, i32>
-  %0 = arc.storage.get %arg0[42] : !arc.storage -> !arc.state<i9>
-  %1 = arc.storage.get %arg0[1337] : !arc.storage -> !arc.memory<4 x i19, i32>
-  return
-}
-
-// CHECK-LABEL: func.func @ContextStateOffset
-func.func @ContextStateOffset(%arg0: !arc.context) {
+func.func @StorageAccess(%arg0: !arc.context) {
   // CHECK-NEXT: arc.context.state_offset %arg0[42] : !arc.state<i9>
   // CHECK-NEXT: arc.context.state_offset %arg0[1337] : !arc.memory<4 x i19, i32>
   %0 = arc.context.state_offset %arg0[42] : !arc.state<i9>
@@ -318,9 +309,9 @@ func.func @run() -> i64 {
 arc.runtime.model @rtFooModel "FooModel" numStateBytes 123 eval @FooEval
 // CHECK-LABEL: arc.runtime.model @rtFooModel2 "FooModel" numStateBytes 123 initial @FooInitial eval @FooEval final @FooFinal{{$}}
 arc.runtime.model @rtFooModel2 "FooModel" numStateBytes 123 initial @FooInitial eval @FooEval final @FooFinal
-func.func private @FooInitial(!arc.storage)
-func.func private @FooEval(!arc.storage)
-func.func private @FooFinal(!arc.storage)
+func.func private @FooInitial(!arc.context)
+func.func private @FooEval(!arc.context)
+func.func private @FooFinal(!arc.context)
 
 // CHECK-LABEL: func.func @with_rt
 func.func @with_rt() {
@@ -489,26 +480,19 @@ func.func @ArrayRefAllocStruct() -> !arc.arrayref<2x!hw.struct<foo: i1>> {
   return %0 : !arc.arrayref<2x!hw.struct<foo: i1>>
 }
 
-// CHECK-LABEL: func.func @StorageAsContext
-func.func @StorageAsContext(%storage: !arc.storage) -> (!arc.context) {
-  // CHECK: arc.as_context %{{.+}} : !arc.storage
-  %ctxt  = arc.as_context %storage : !arc.storage
-  return %ctxt : !arc.context
-}
-
 // Models accept any function-like op as their initializer, eval function,
 // and finalizer.
 // CHECK-LABEL: arc.model @ModelWithArcFuncs
 // CHECK-SAME: initial @ArcInitial eval @ArcEval final @ArcFinal
 arc.model @ModelWithArcFuncs io !hw.modty<> initial @ArcInitial eval @ArcEval final @ArcFinal {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
-arc.define @ArcInitial(%arg0: !arc.storage) {
+arc.define @ArcInitial(%arg0: !arc.context) {
   arc.output
 }
-arc.define @ArcEval(%arg0: !arc.storage) {
+arc.define @ArcEval(%arg0: !arc.context) {
   arc.output
 }
-arc.define @ArcFinal(%arg0: !arc.storage) {
+arc.define @ArcFinal(%arg0: !arc.context) {
   arc.output
 }

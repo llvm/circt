@@ -12,13 +12,13 @@
 arc.runtime.model @noTouchy "dontTouch" numStateBytes 4 eval @counter_eval
 
 arc.model @counter io !hw.modty<input clk : i1, output o : i8> storageBytes 4 initial @counter_initial eval @counter_eval final @counter_final {
-^bb0(%arg0: !arc.storage):
-  %in_clk = arc.root_input "clk", %arg0 {offset = 0 : i32} : (!arc.storage) -> !arc.state<i1>
-  %out_o = arc.root_output "o", %arg0 {offset = 3 : i32} : (!arc.storage) -> !arc.state<i8>
+^bb0(%arg0: !arc.context):
+  %in_clk = arc.root_input "clk" {offset = 0 : i32} : !arc.state<i1>
+  %out_o = arc.root_output "o" {offset = 3 : i32} : !arc.state<i8>
 }
-func.func private @counter_initial(!arc.storage)
-func.func private @counter_eval(!arc.storage)
-func.func private @counter_final(!arc.storage)
+func.func private @counter_initial(!arc.context)
+func.func private @counter_eval(!arc.context)
+func.func private @counter_final(!arc.context)
 
 func.func @main() {
   %zero = arith.constant 0 : i1
@@ -61,8 +61,8 @@ func.func @main() {
 // CHECK-NOT: llvm.func @arcRuntimeIR_
 
 arc.model @counter io !hw.modty<input clk : i1, output o : i8> storageBytes 4 eval @counter_eval {
-^bb0(%arg0: !arc.storage):
-  %in_clk = arc.root_input "clk", %arg0 {offset = 0 : i32} : (!arc.storage) -> !arc.state<i1>
-  %out_o = arc.root_output "o", %arg0 {offset = 3 : i32} : (!arc.storage) -> !arc.state<i8>
+^bb0(%arg0: !arc.context):
+  %in_clk = arc.root_input "clk" {offset = 0 : i32} : !arc.state<i1>
+  %out_o = arc.root_output "o" {offset = 3 : i32} : !arc.state<i8>
 }
-func.func private @counter_eval(!arc.storage)
+func.func private @counter_eval(!arc.context)

@@ -55,12 +55,12 @@ arc.model @MissingArg io !hw.modty<> {
 
 // expected-error @below {{op must have exactly one argument}}
 arc.model @TooManyArgs io !hw.modty<> {
-^bb0(%arg0: !arc.storage, %arg1: !arc.storage):
+^bb0(%arg0: !arc.context, %arg1: !arc.context):
 }
 
 // -----
 
-// expected-error @below {{op argument must be of storage type}}
+// expected-error @below {{op argument must be of context type}}
 arc.model @WrongArgType io !hw.modty<> {
 ^bb0(%arg0: i32):
 }
@@ -438,28 +438,28 @@ func.func @InvalidStateType(%arg0: !arc.state<index>)
 
 // expected-error @below {{initializer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> initial @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // -----
 
 // expected-error @below {{finalizer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 final @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // -----
 
 // expected-error @below {{eval function 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 eval @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // -----
 
 // expected-error @below {{initializer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 initial @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 hw.module @Bar() {
 }
@@ -468,7 +468,7 @@ hw.module @Bar() {
 
 // expected-error @below {{finalizer 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 final @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 hw.module @Bar() {
 }
@@ -477,7 +477,7 @@ hw.module @Bar() {
 
 // expected-error @below {{eval function 'Bar' does not reference a valid function}}
 arc.model @Foo io !hw.modty<> storageBytes 42 eval @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 hw.module @Bar() {
 }
@@ -486,7 +486,7 @@ hw.module @Bar() {
 
 // expected-error @below {{initializer 'Bar' arguments must match arguments of model}}
 arc.model @Foo io !hw.modty<> storageBytes 42 initial @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // expected-note @below {{initializer declared here:}}
@@ -499,7 +499,7 @@ func.func @Bar(!arc.state<i1>) {
 
 // expected-error @below {{finalizer 'Bar' arguments must match arguments of model}}
 arc.model @Foo io !hw.modty<> storageBytes 42 final @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // expected-note @below {{finalizer declared here:}}
@@ -512,7 +512,7 @@ func.func @Bar(!arc.state<i1>) {
 
 // expected-error @below {{eval function 'Bar' arguments must match arguments of model}}
 arc.model @Foo io !hw.modty<> storageBytes 42 eval @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // expected-note @below {{eval function declared here:}}
@@ -525,31 +525,31 @@ func.func @Bar(!arc.state<i1>) {
 
 // expected-error @below {{initializer 'Bar' must return nothing}}
 arc.model @Foo io !hw.modty<> storageBytes 42 initial @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // expected-note @below {{initializer declared here:}}
-func.func private @Bar(!arc.storage) -> i32
+func.func private @Bar(!arc.context) -> i32
 
 // -----
 
 // expected-error @below {{finalizer 'Bar' must return nothing}}
 arc.model @Foo io !hw.modty<> storageBytes 42 final @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // expected-note @below {{finalizer declared here:}}
-func.func private @Bar(!arc.storage) -> i32
+func.func private @Bar(!arc.context) -> i32
 
 // -----
 
 // expected-error @below {{eval function 'Bar' must return nothing}}
 arc.model @Foo io !hw.modty<> storageBytes 42 eval @Bar {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 // expected-note @below {{eval function declared here:}}
-func.func private @Bar(!arc.storage) -> i32
+func.func private @Bar(!arc.context) -> i32
 
 // -----
 
@@ -818,24 +818,42 @@ arc.runtime.model @Foo "Foo" numStateBytes 42 eval @Bar
 
 // -----
 
-// expected-error @below {{initializer 'Bar' must take a single storage argument}}
+// expected-error @below {{initializer 'Bar' must take a single context argument}}
 arc.runtime.model @Foo "Foo" numStateBytes 42 initial @Bar eval @Baz
 // expected-note @below {{initializer declared here:}}
 func.func private @Bar()
-func.func private @Baz(!arc.storage)
+func.func private @Baz(!arc.context)
 
 // -----
 
 // expected-error @below {{finalizer 'Bar' must return nothing}}
 arc.runtime.model @Foo "Foo" numStateBytes 42 eval @Baz final @Bar
 // expected-note @below {{finalizer declared here:}}
-func.func private @Bar(!arc.storage) -> i42
-func.func private @Baz(!arc.storage)
+func.func private @Bar(!arc.context) -> i42
+func.func private @Baz(!arc.context)
 
 // -----
 
 func.func @ContextStateOffsetNegative(%arg0: !arc.context) {
   // expected-error @below {{attribute 'offset' failed to satisfy constraint: 32-bit signless integer attribute whose value is non-negative}}
   %0 = arc.context.state_offset %arg0[-1] : !arc.state<i1>
+  return
+}
+
+// -----
+
+arc.model @Foo io !hw.modty<> {
+^bb0(%arg0: !arc.context):
+  arc.initial {
+    // expected-error @below {{'arc.alloc_state' op expects parent op 'arc.model'}}
+    arc.alloc_state : !arc.state<i1>
+  }
+}
+
+// -----
+
+func.func @Foo() {
+  // expected-error @below {{'arc.root_input' op expects parent op 'arc.model'}}
+  arc.root_input "a" : !arc.state<i1>
   return
 }

@@ -1,7 +1,7 @@
 // RUN: circt-opt %s --lower-arc-to-llvm --split-input-file --verify-diagnostics
 
 arc.model @Foo io !hw.modty<> storageBytes 16 {
-^bb0(%arg0: !arc.storage):
+^bb0(%arg0: !arc.context):
 }
 
 func.func @InstantiateWithoutRuntime() -> i64 {
