@@ -5524,3 +5524,13 @@ module ModuleWithAttrs();
   (* keep_hierarchy *)
   Dummy arr [1:0] ();
 endmodule
+
+// CHECK-LABEL: moore.module @StreamUnpackedArray
+module StreamUnpackedArray(input logic [7:0] a [0:1], output logic [15:0] x);
+  // CHECK: [[A:%.+]] = moore.read %a
+  // CHECK-NEXT: [[A1:%.+]] = moore.extract [[A]] from 1 : uarray<2 x l8> -> l8
+  // CHECK-NEXT: [[A0:%.+]] = moore.extract [[A]] from 0 : uarray<2 x l8> -> l8
+  // CHECK-NEXT: [[CAT:%.+]] = moore.concat [[A1]], [[A0]] : (!moore.l8, !moore.l8) -> l16
+  // CHECK-NEXT: moore.assign %x, [[CAT]] : ref<l16>
+  assign x = {>>{a}};
+endmodule

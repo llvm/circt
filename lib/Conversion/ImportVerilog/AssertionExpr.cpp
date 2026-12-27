@@ -459,9 +459,13 @@ Value Context::convertSampledValueCallExpression(
 
   // Convert the first argument to int type.
   firstArgVal = this->convertRvalueExpression(*args[0]);
-  if (isa<moore::PackedType>(firstArgVal.getType())) {
-    firstArgVal = materializePackedToSBVConversion(firstArgVal, loc,
-                                                   /*fallible=*/false);
+  if (!firstArgVal)
+    return {};
+  // Packed values and fixed-size unpacked arrays are handled through their
+  // simple bit vector, and the result is converted back to the original type
+  // at the end.
+  if (isa<moore::PackedType, moore::UnpackedArrayType>(firstArgVal.getType())) {
+    firstArgVal = convertToSimpleBitVector(firstArgVal);
     if (!firstArgVal)
       return {};
   }

@@ -1890,3 +1890,45 @@ module ReadMemBuiltins;
     $readmemh("mem.data", mem, startDyn, finishDyn);
   end
 endmodule
+
+// Sampled value functions on fixed-size unpacked arrays work on the
+// concatenation of the elements, with the left element in the upper bits.
+// CHECK-LABEL: moore.module @SampledUnpackedArrays
+module SampledUnpackedArrays(input logic clk, input logic [7:0] a [0:1],
+                             input logic [3:0] b [2][3]);
+  // CHECK: [[A:%.+]] = moore.read %a
+  // CHECK-NEXT: [[A1:%.+]] = moore.extract [[A]] from 1 : uarray<2 x l8> -> l8
+  // CHECK-NEXT: [[A0:%.+]] = moore.extract [[A]] from 0 : uarray<2 x l8> -> l8
+  // CHECK-NEXT: [[CAT:%.+]] = moore.concat [[A1]], [[A0]] : (!moore.l8, !moore.l8) -> l16
+  // CHECK-NEXT: [[INT:%.+]] = moore.logic_to_int [[CAT]] : l16
+  // CHECK-NEXT: [[CUR:%.+]] = moore.to_builtin_int [[INT]] : i16
+  // CHECK-NEXT: [[PAST:%.+]] = ltl.past [[CUR]], 1 clk {{%.+}} : i16
+  // CHECK-NEXT: comb.icmp eq [[PAST]], [[CUR]] : i16
+  assert property (@(posedge clk) $stable(a));
+
+  // CHECK: [[B:%.+]] = moore.read %b
+  // CHECK-NEXT: [[B1:%.+]] = moore.extract [[B]] from 1 : uarray<2 x uarray<3 x l4>> -> uarray<3 x l4>
+  // CHECK-NEXT: [[B12:%.+]] = moore.extract [[B1]] from 2 : uarray<3 x l4> -> l4
+  // CHECK-NEXT: [[B11:%.+]] = moore.extract [[B1]] from 1 : uarray<3 x l4> -> l4
+  // CHECK-NEXT: [[B10:%.+]] = moore.extract [[B1]] from 0 : uarray<3 x l4> -> l4
+  // CHECK-NEXT: [[CAT1:%.+]] = moore.concat [[B12]], [[B11]], [[B10]] : (!moore.l4, !moore.l4, !moore.l4) -> l12
+  // CHECK-NEXT: [[B0:%.+]] = moore.extract [[B]] from 0 : uarray<2 x uarray<3 x l4>> -> uarray<3 x l4>
+  // CHECK: [[CAT0:%.+]] = moore.concat {{.*}} -> l12
+  // CHECK-NEXT: [[CAT:%.+]] = moore.concat [[CAT1]], [[CAT0]] : (!moore.l12, !moore.l12) -> l24
+  // CHECK-NEXT: [[INT:%.+]] = moore.logic_to_int [[CAT]] : l24
+  // CHECK-NEXT: [[CUR:%.+]] = moore.to_builtin_int [[INT]] : i24
+  // CHECK-NEXT: [[PAST:%.+]] = ltl.past [[CUR]], 1 clk {{%.+}} : i24
+  // CHECK-NEXT: comb.icmp ne [[PAST]], [[CUR]] : i24
+  assert property (@(posedge clk) $changed(b));
+
+  // `$past` converts the result back to the array type.
+  // CHECK: [[PAST:%.+]] = ltl.past {{%.+}}, 1 clk {{%.+}} : i16
+  // CHECK-NEXT: [[PAST_INT:%.+]] = moore.from_builtin_int [[PAST]] : i16
+  // CHECK-NEXT: [[PAST_LOGIC:%.+]] = moore.int_to_logic [[PAST_INT]] : i16
+  // CHECK-NEXT: [[E1:%.+]] = moore.extract [[PAST_LOGIC]] from 8 : l16 -> l8
+  // CHECK-NEXT: [[E0:%.+]] = moore.extract [[PAST_LOGIC]] from 0 : l16 -> l8
+  // CHECK-NEXT: [[ARR:%.+]] = moore.array_create [[E1]], [[E0]] : !moore.l8, !moore.l8 -> uarray<2 x l8>
+  // CHECK-NEXT: [[A:%.+]] = moore.read %a
+  // CHECK-NEXT: moore.uarray_cmp eq [[ARR]], [[A]] : <2 x l8> -> i1
+  assert property (@(posedge clk) $past(a) == a);
+endmodule

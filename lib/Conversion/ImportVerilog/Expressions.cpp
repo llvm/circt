@@ -2979,8 +2979,12 @@ Value Context::materializeFixedSizeUnpackedArrayType(
 Value Context::materializeConstant(const slang::ConstantValue &constant,
                                    const slang::ast::Type &type, Location loc) {
 
+  // A call that could not be evaluated, such as `$past(x)` on an unpacked
+  // array, yields a bad constant without elements.
   if (auto *arr = type.as_if<slang::ast::FixedSizeUnpackedArrayType>())
-    return materializeFixedSizeUnpackedArrayType(constant, *arr, loc);
+    return constant.isUnpacked()
+               ? materializeFixedSizeUnpackedArrayType(constant, *arr, loc)
+               : Value{};
   if (constant.isInteger())
     return materializeSVInt(constant.integer(), type, loc);
   if (constant.isReal() || constant.isShortReal())
@@ -3011,6 +3015,27 @@ Value Context::convertToBool(Value value, Domain domain) {
   return materializeConversion(type, value, false, value.getLoc());
 }
 
+/// Returns the simple bit vector type that a fixed-size unpacked array is
+/// flattened to, or null if `type` is not such an array or one of its elements
+/// has no simple bit vector representation. Nested unpacked arrays are
+/// flattened recursively.
+static moore::IntType getUnpackedArraySBVType(Type type) {
+  auto arrayType = dyn_cast<moore::UnpackedArrayType>(type);
+  if (!arrayType)
+    return {};
+  Type elementType = arrayType.getElementType();
+  moore::IntType elementSBVType;
+  if (auto packed = dyn_cast<moore::PackedType>(elementType))
+    elementSBVType = packed.getSimpleBitVector();
+  else
+    elementSBVType = getUnpackedArraySBVType(elementType);
+  if (!elementSBVType)
+    return {};
+  return moore::IntType::get(type.getContext(),
+                             elementSBVType.getWidth() * arrayType.getSize(),
+                             elementSBVType.getDomain());
+}
+
 Value Context::convertToSimpleBitVector(Value value) {
   if (!value)
     return {};
@@ -3024,6 +3049,11 @@ Value Context::convertToSimpleBitVector(Value value) {
   if (auto packed = dyn_cast<moore::PackedType>(value.getType()))
     if (auto sbvType = packed.getSimpleBitVector())
       return materializeConversion(sbvType, value, false, value.getLoc());
+
+  // Fixed-size unpacked arrays of packed elements, for example the operands of
+  // a streaming concatenation, are flattened like a bit-stream cast.
+  if (auto sbvType = getUnpackedArraySBVType(value.getType()))
+    return materializeConversion(sbvType, value, false, value.getLoc());
 
   mlir::emitError(value.getLoc()) << "expression of type " << value.getType()
                                   << " cannot be cast to a simple bit vector";
@@ -3103,6 +3133,65 @@ static Value materializeSBVToPackedConversion(Context &context,
   return builder.createOrFold<moore::SBVToPackedOp>(loc, packedType, value);
 }
 
+/// Concatenate the elements of a fixed-size unpacked array, as accepted by
+/// `getUnpackedArraySBVType`, into a simple bit vector. As in a bit-stream
+/// cast, the element at the left end of the array's range ends up in the most
+/// significant bits.
+static Value materializeUnpackedArrayToSBVConversion(Context &context,
+                                                     Value value, Location loc,
+                                                     bool fallible) {
+  auto arrayType = cast<moore::UnpackedArrayType>(value.getType());
+  Type elementType = arrayType.getElementType();
+  SmallVector<Value> elements;
+  // Element 0 is the one at the right end of the range, so start at the top.
+  for (unsigned i = arrayType.getSize(); i-- > 0;) {
+    Value element =
+        moore::ExtractOp::create(context.builder, loc, elementType, value, i);
+    if (isa<moore::UnpackedArrayType>(elementType))
+      element = materializeUnpackedArrayToSBVConversion(context, element, loc,
+                                                        fallible);
+    else
+      element =
+          context.materializePackedToSBVConversion(element, loc, fallible);
+    if (!element)
+      return {};
+    elements.push_back(element);
+  }
+  return moore::ConcatOp::create(context.builder, loc, elements);
+}
+
+/// Split a simple bit vector into the elements of a fixed-size unpacked array.
+/// This is the inverse of `materializeUnpackedArrayToSBVConversion`.
+static Value materializeSBVToUnpackedArrayConversion(
+    Context &context, moore::UnpackedArrayType arrayType, Value value,
+    Location loc, bool fallible) {
+  Type elementType = arrayType.getElementType();
+  moore::IntType elementSBVType;
+  if (auto packed = dyn_cast<moore::PackedType>(elementType))
+    elementSBVType = packed.getSimpleBitVector();
+  else
+    elementSBVType = getUnpackedArraySBVType(elementType);
+  assert(elementSBVType);
+  SmallVector<Value> elements;
+  for (unsigned i = arrayType.getSize(); i-- > 0;) {
+    Value element =
+        moore::ExtractOp::create(context.builder, loc, elementSBVType, value,
+                                 i * elementSBVType.getWidth());
+    if (auto elementArrayType = dyn_cast<moore::UnpackedArrayType>(elementType))
+      element = materializeSBVToUnpackedArrayConversion(
+          context, elementArrayType, element, loc, fallible);
+    else
+      element = materializeSBVToPackedConversion(
+          context, cast<moore::PackedType>(elementType), element, loc,
+          fallible);
+    if (!element)
+      return {};
+    elements.push_back(element);
+  }
+  return moore::ArrayCreateOp::create(context.builder, loc, arrayType,
+                                      elements);
+}
+
 /// Check whether the actual handle is a subclass of another handle type
 /// and return a properly upcast version if so.
 static mlir::Value maybeUpcastHandle(Context &context, mlir::Value actualHandle,
@@ -3160,6 +3249,28 @@ Value Context::materializeConversion(Type type, Value value, bool isSigned,
   auto srcPacked = dyn_cast<moore::PackedType>(value.getType());
   auto dstInt = dstPacked ? dstPacked.getSimpleBitVector() : moore::IntType();
   auto srcInt = srcPacked ? srcPacked.getSimpleBitVector() : moore::IntType();
+
+  // A fixed-size unpacked array can be converted to and from a packed type
+  // through its flattened simple bit vector, like a bit-stream cast.
+  if (dstInt) {
+    if (auto srcSBVType = getUnpackedArraySBVType(value.getType())) {
+      value =
+          materializeUnpackedArrayToSBVConversion(*this, value, loc, fallible);
+      if (!value)
+        return {};
+      assert(value.getType() == srcSBVType);
+      return materializeConversion(type, value, isSigned, loc, fallible);
+    }
+  }
+  if (srcInt) {
+    if (auto dstSBVType = getUnpackedArraySBVType(type)) {
+      value = materializeConversion(dstSBVType, value, isSigned, loc, fallible);
+      if (!value)
+        return {};
+      return materializeSBVToUnpackedArrayConversion(
+          *this, cast<moore::UnpackedArrayType>(type), value, loc, fallible);
+    }
+  }
 
   if (dstInt && srcInt) {
     // Convert the value to a simple bit vector if it isn't one already.
