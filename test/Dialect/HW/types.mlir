@@ -58,4 +58,25 @@ module {
     %arg0: !hw.array<4x!hw.union<u8: i8, u16: i16>>) {
     return
   }
+
+  // CHECK-LABEL: func @zeroLengthArrayHexPrefix
+  func.func @zeroLengthArrayHexPrefix(
+    // CHECK: %arg0: !hw.inout<array<0xarray<2xi8>>>,
+    %arg0: !hw.inout<!hw.array<0x!hw.array<2xi8>>>,
+    // CHECK: %arg1: !hw.uarray<0xenum<A, B>>,
+    %arg1: !hw.uarray<0x!hw.enum<A, B>>,
+    // CHECK: %arg2: !hw.array<0xf32>,
+    %arg2: !hw.array<0xf32>,
+    // CHECK: %arg3: !hw.array<0xbf16>
+    %arg3: !hw.array<0xbf16>) {
+    return
+  }
+
+  // CHECK-LABEL: hw.module @zeroLengthArrayConst
+  // CHECK-SAME: out o : !hw.array<0xarray<2xi8>>
+  hw.module @zeroLengthArrayConst(out o : !hw.array<0x!hw.array<2xi8>>) {
+    // CHECK: hw.aggregate_constant [] : !hw.array<0xarray<2xi8>>
+    %c = hw.aggregate_constant [] : !hw.array<0x!hw.array<2xi8>>
+    hw.output %c : !hw.array<0x!hw.array<2xi8>>
+  }
 }

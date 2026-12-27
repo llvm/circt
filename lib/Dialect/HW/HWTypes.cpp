@@ -651,15 +651,25 @@ std::optional<int64_t> EnumType::getBitWidth() const {
 //===----------------------------------------------------------------------===//
 
 static ParseResult parseHWArray(AsmParser &p, Attribute &dim, Type &inner) {
-  uint64_t dimLiteral;
   auto int64Type = p.getBuilder().getIntegerType(64);
+  SmallVector<int64_t, 1> dims;
 
-  if (auto res = p.parseOptionalInteger(dimLiteral); res.has_value()) {
-    if (failed(*res))
-      return failure();
-    dim = p.getBuilder().getI64IntegerAttr(dimLiteral);
-  } else if (auto res64 = p.parseOptionalAttribute(dim, int64Type);
-             res64.has_value()) {
+  // Use parseDimensionList so MLIR splits `0x<hex>` (e.g. `0xarray<...>` or
+  // `0xf32`) into dimension `0`, `x`, and the element type.
+  if (failed(p.parseDimensionList(dims, /*allowDynamic=*/false,
+                                  /*withTrailingX=*/true)))
+    return failure();
+
+  if (dims.size() > 1)
+    return p.emitError(p.getNameLoc(), "hw.array only supports one dimension");
+
+  if (dims.size() == 1) {
+    dim = p.getBuilder().getI64IntegerAttr(dims[0]);
+    return parseHWElementType(p, inner);
+  }
+
+  if (auto res64 = p.parseOptionalAttribute(dim, int64Type);
+      res64.has_value()) {
     if (failed(*res64))
       return failure();
   } else
