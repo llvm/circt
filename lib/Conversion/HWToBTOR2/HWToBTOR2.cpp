@@ -314,7 +314,7 @@ private:
 
     if (operands.size() == 0) {
       op->emitError("variadic operations with no operands are not supported");
-      return;
+      return signalPassFailure();
     }
 
     // If there's only one operand, then we don't generate a BTOR2 instruction,
@@ -651,13 +651,13 @@ private:
 
     // Exit if an invalid register op was detected
     if (failed(extract))
-      return;
+      return signalPassFailure();
 
     // Check for multiple clocks
     if (foundClock) {
       if (clk != foundClock) {
         op->emitError("Multi-clock designs are not currently supported.");
-        return;
+        return signalPassFailure();
       }
     } else {
       foundClock = clk;
@@ -722,9 +722,11 @@ private:
     } else {
       // Sanity check: next should have been assigned
       if (nextLID == noLID) {
-        next.getDefiningOp()->emitError(
-            "Register input does not point to a valid op!");
-        return;
+        if (auto *defOp = next.getDefiningOp())
+          defOp->emitError("Register input does not point to a valid op!");
+        else
+          op->emitError("Register input does not point to a valid op!");
+        return signalPassFailure();
       }
       // Associate the register with an input LID
       regToInputLIDMap[op] = nextLID;
@@ -1143,19 +1145,21 @@ public:
           reg->emitError(
               "Reset value must be emitted directly by a hw.constant "
               "op when --assume-init-reset is in use.");
-          return;
+          return signalPassFailure();
         }
       } else {
         if (!init.getDefiningOp<seq::InitialOp>()) {
           reg->emitError(
               "Initial value must be emitted directly by a seq.initial op");
-          return;
+          return signalPassFailure();
         }
         // Check that the initial value is a non-null constant
         initialConstant = circt::seq::unwrapImmutableValue(init)
                               .getDefiningOp<hw::ConstantOp>();
-        if (!initialConstant)
+        if (!initialConstant) {
           reg->emitError("initial value must be constant");
+          return signalPassFailure();
+        }
       }
 
       // Visit the initial Value to generate the constant
@@ -1197,6 +1201,7 @@ public:
     if (!isa<BlockArgument>(op.getInput())) {
       op->emitError("This pass only supports seq.to_clock operations that take "
                     "a top-level input as their argument.");
+      signalPassFailure();
     }
     // Make sure this clock is never used by anything other than a register so
     // we can safely make it implicit
