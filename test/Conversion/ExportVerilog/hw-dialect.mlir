@@ -1302,6 +1302,13 @@ hw.module @parameterizedTypes<param: i32 = 1, wire: i32 = 2>
 hw.module @moduleWithComment()
   attributes {comment = "moduleWithComment has a comment\nhello"} {}
 
+// CHECK-LABEL: // moduleWithBlankCommentLine
+// CHECK-NEXT:  //{{$}}
+// CHECK-NEXT:  // after blank line
+// CHECK-NEXT:  module moduleWithBlankCommentLine
+hw.module @moduleWithBlankCommentLine()
+  attributes {comment = "moduleWithBlankCommentLine\n\nafter blank line"} {}
+
 
 // CHECK-LABEL: module Foo(
 // https://github.com/llvm/circt/issues/2363
