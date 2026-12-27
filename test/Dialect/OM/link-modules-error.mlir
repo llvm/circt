@@ -133,3 +133,19 @@ module {
     om.class @Mixed() { om.class.fields }
   }
 }
+
+// -----
+
+module {
+  module {
+    // expected-error @+1 {{class "PrivateDefinition" is declared as an external class but there is no definition}}
+    om.class.extern @PrivateDefinition() {}
+    om.class @Caller() {
+      %0 = om.object @PrivateDefinition() : () -> !om.class.type<@PrivateDefinition>
+      om.class.fields
+    }
+  }
+  module {
+    om.class private @PrivateDefinition() { om.class.fields }
+  }
+}

@@ -130,3 +130,31 @@ module {
     om.class private @Local() { om.class.fields }
   }
 }
+
+// -----
+
+// CHECK-LABEL: om.class @Caller()
+// CHECK-NEXT:    om.object @Target() : () -> !om.class.type<@Target>
+// CHECK-LABEL: om.class @Target()
+// CHECK-LABEL: om.class private @Target_C()
+// CHECK-LABEL: om.class @UsePrivate()
+// CHECK-NEXT:    om.object @Target_C() : () -> !om.class.type<@Target_C>
+module {
+  module attributes {om.namespace = "A"} {
+    om.class.extern @Target() {}
+    om.class @Caller() {
+      %0 = om.object @Target() : () -> !om.class.type<@Target>
+      om.class.fields
+    }
+  }
+  module attributes {om.namespace = "B"} {
+    om.class @Target() { om.class.fields }
+  }
+  module attributes {om.namespace = "C"} {
+    om.class private @Target() { om.class.fields }
+    om.class @UsePrivate() {
+      %0 = om.object @Target() : () -> !om.class.type<@Target>
+      om.class.fields
+    }
+  }
+}
