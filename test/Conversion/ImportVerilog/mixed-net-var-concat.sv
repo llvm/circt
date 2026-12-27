@@ -1,6 +1,7 @@
 // RUN: circt-verilog --import-only %s | FileCheck %s
 // RUN: circt-verilog --ir-moore %s -o /dev/null
 // REQUIRES: slang
+// UNSUPPORTED: valgrind
 
 // CHECK-LABEL: moore.module @NetFirst
 module NetFirst(input logic [1:0] in);
