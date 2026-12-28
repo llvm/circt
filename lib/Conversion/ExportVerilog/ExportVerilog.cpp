@@ -6444,8 +6444,15 @@ LogicalResult StmtEmitter::emitDeclaration(Operation *op) {
         // Check that the source value is OK to inline in the current emission
         // point. A port or constant is fine, otherwise check that the assign is
         // next to the operation.
+        // Reading a wire declared above this one is also safe to inline.
+        bool readsEarlierWire = false;
+        if (auto read = dyn_cast_or_null<ReadInOutOp>(source))
+          if (auto *decl = read.getInput().getDefiningOp())
+            readsEarlierWire = isa<sv::WireOp>(decl) &&
+                               decl->getBlock() == op->getBlock() &&
+                               decl->isBeforeInBlock(op);
         if (!source || isa<ConstantOp>(source) ||
-            op->getNextNode() == singleAssign) {
+            op->getNextNode() == singleAssign || readsEarlierWire) {
           ps << PP::space << "=" << PP::space;
           ps.scopedBox(PP::ibox0, [&]() {
             emitExpression(singleAssign.getSrc(), opsForLocation,
