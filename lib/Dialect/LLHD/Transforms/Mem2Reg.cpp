@@ -987,6 +987,12 @@ LogicalResult Promoter::promote() {
   if (slots.empty())
     return success();
 
+  // Move the slots that are projections of signals declared outside the region
+  // out of the region, such that they are treated like regular signals.
+  for (auto slot : slots)
+    if (isProjection(slot.getDefiningOp()))
+      hoistSlot(slot.getDefiningOp());
+
   // Run the lattice analysis and rewrite once per slot. Each iteration gets
   // its own fresh lattice with O(1)-sized state per program point, so the
   // total cost is linear in the number of slots times the number of ops that
@@ -1109,6 +1115,14 @@ void Promoter::findPromotableSlots() {
     // which leaves delta projection drives without a reaching definition.
     if (node->hasProjection() && node->hasInRegionBlockingDrive(region) &&
         node->hasInRegionDeltaDrive(region))
+      continue;
+
+    // Projections of region-local signals stay where they are. A probe inserted
+    // there does not see pending delta drives, which leaves delta projection
+    // drives without a reaching definition.
+    if (!isa<SignalOp>(node->op) && node->hasProjection() &&
+        node->hasInRegionDeltaDrive(region) &&
+        getRootSignal(node->op->getResult(0))->getParentRegion() == &region)
       continue;
 
     // Mem2Reg may have to materialize a zero value for promoted slots. Skip

@@ -1760,3 +1760,59 @@ hw.module @SkipWaitCapturedSlot(in %u: !hw.array<2xi8>, in %v: i8, in %w: i8) {
     llhd.halt
   }
 }
+
+// Regression check: Delta drives to a dynamic index into a struct field used to
+// crash due to a missing reaching definition.
+// CHECK-LABEL: @DeltaDriveToStructFieldIndex
+hw.module @DeltaDriveToStructFieldIndex(in %clk: i1, in %i: i1, in %d: i1) {
+  %0 = llhd.constant_time <0ns, 1d>
+  %r = llhd.sig : <!hw.struct<b: i2>>
+  // CHECK: [[B:%.+]] = llhd.sig.struct_extract %r["b"]
+  // CHECK: llhd.process
+  llhd.process {
+    cf.br ^bb1
+  ^bb1:
+    // CHECK: llhd.drv [[B]], {{%.+}} after {{%.+}} if {{%.+}} : i2
+    // CHECK-NEXT: llhd.wait
+    llhd.wait (%clk : i1), ^bb2
+  ^bb2:
+    // CHECK: llhd.prb [[B]] : i2
+    // CHECK-NOT: llhd.drv
+    %1 = llhd.sig.struct_extract %r["b"] : <!hw.struct<b: i2>>
+    %2 = llhd.sig.extract %1 from %i : <i2> -> <i1>
+    llhd.drv %2, %d after %0 : i1
+    cf.br ^bb1
+  }
+}
+
+// Regression check: Delta drives to a struct field in a loop have to accumulate
+// across iterations. The field must not be probed again in the loop body.
+// CHECK-LABEL: @DeltaDriveToStructFieldInLoop
+hw.module @DeltaDriveToStructFieldInLoop(in %clk: i1, in %d: i1) {
+  %0 = llhd.constant_time <0ns, 1d>
+  %false = hw.constant false
+  %true = hw.constant true
+  %r = llhd.sig : <!hw.struct<b: i2>>
+  // CHECK: [[B:%.+]] = llhd.sig.struct_extract %r["b"]
+  // CHECK: llhd.process
+  llhd.process {
+    cf.br ^bb1
+  ^bb1:
+    // CHECK: llhd.wait {{.*}}, ^[[BB2:.+]]
+    llhd.wait (%clk : i1), ^bb2
+  // CHECK: ^[[BB2]]:
+  ^bb2:
+    // CHECK: [[OLD:%.+]] = llhd.prb [[B]] : i2
+    // CHECK: cf.br ^[[BB3:.+]]({{%.+}}, [[OLD]] : i1, i2)
+    cf.br ^bb3(%false : i1)
+  // CHECK: ^[[BB3]]({{%.+}}: i1, {{%.+}}: i2):
+  ^bb3(%k: i1):
+    // CHECK-NOT: llhd.prb
+    // CHECK-NOT: llhd.drv
+    // CHECK: cf.cond_br
+    %1 = llhd.sig.struct_extract %r["b"] : <!hw.struct<b: i2>>
+    %2 = llhd.sig.extract %1 from %k : <i2> -> <i1>
+    llhd.drv %2, %d after %0 : i1
+    cf.cond_br %k, ^bb1, ^bb3(%true : i1)
+  }
+}
