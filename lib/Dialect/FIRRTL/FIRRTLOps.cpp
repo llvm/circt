@@ -7071,6 +7071,49 @@ LogicalResult RefResolveOp::verify() {
       "ambient layers are insufficient to resolve reference");
 }
 
+LogicalResult LocalPathOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
+  auto module = (*this)->getParentOfType<FModuleOp>();
+  auto targetRef = getTarget();
+  if (targetRef.getModule() != module.getModuleNameAttr())
+    return emitOpError("has non-local target");
+
+  auto target = ns.lookup(targetRef);
+  if (!target)
+    return emitOpError() << "has target that cannot be resolved: " << targetRef;
+
+  if (getTargetKind() == TargetKind::Instance &&
+      (target.isPort() || !isa<InstanceOp>(target.getOp())))
+    return emitOpError("invalid target for instance path");
+
+  Type type;
+  if (target.isPort()) {
+    type = module.getPortType(target.getPort());
+  } else {
+    auto symOp = cast<hw::InnerSymbolOpInterface>(target.getOp());
+    if (auto result = symOp.getTargetResult())
+      type = result.getType();
+    else if (symOp->getDialect() != getOperation()->getDialect())
+      return emitOpError("cannot target a non-FIRRTL declaration");
+  }
+
+  if (type) {
+    auto baseType = type_dyn_cast<FIRRTLBaseType>(type);
+    if (!baseType)
+      return emitOpError() << "cannot target non-hardware type " << type;
+    auto leafType =
+        hw::FieldIdImpl::getFinalTypeByFieldID(baseType, target.getField());
+    if (type_isa<BundleType, FVectorType>(leafType))
+      return emitOpError() << "cannot target aggregate type " << leafType;
+  }
+
+  // NOTE: RWProbe additionally checks that it is dominated by its target. We
+  // have not made the same restriction here, so currently a local path op may
+  // target anything under the same module: even an op under a layerblock-op or
+  // when-op.
+
+  return success();
+}
+
 LogicalResult RWProbeOp::verifyInnerRefs(hw::InnerRefNamespace &ns) {
   auto targetRef = getTarget();
   if (targetRef.getModule() !=
