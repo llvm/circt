@@ -154,13 +154,16 @@ void MemoryAllocationPass::runOnOperation() {
     // Calculate aligned address
     APInt bias(bitWidth, !nextFree.isZero());
     APInt ceilDiv = (nextFree - bias).udiv(alignment) + bias;
-    APInt nextFreeAligned = ceilDiv * alignment;
+    bool alignmentOverflow;
+    APInt nextFreeAligned = ceilDiv.umul_ov(alignment, alignmentOverflow);
 
-    memBlock.nextFree = nextFreeAligned + size;
-    if (memBlock.nextFree.ugt(memBlock.maxAddr)) {
+    bool endOverflow;
+    APInt end = nextFreeAligned.uadd_ov(size, endOverflow);
+    if (alignmentOverflow || endOverflow || end.ugt(memBlock.maxAddr)) {
       mem->emitError("memory block not large enough to fit all allocations");
       return signalPassFailure();
     }
+    memBlock.nextFree = end;
 
     ++numMemoriesAllocated;
 
