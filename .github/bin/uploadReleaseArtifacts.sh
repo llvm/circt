@@ -157,6 +157,23 @@ done
 configStatic=$(cat <<EOF
 [
   {
+    "runner": "ubuntu-latest",
+    "cmake_build_type": "$OPT_CMAKE_BUILD_TYPE",
+    "llvm_enable_assertions": "$OPT_ASSERTIONS",
+    "run_tests": $OPT_RUN_TESTS,
+    "run_integration_tests": $OPT_RUN_INTEGRATION_TESTS,
+    "install_target": "$binaryTargets",
+    "package_name_prefix": "firrtl-bin"
+  }
+]
+EOF
+)
+
+# Configuration for a run of the static UBTI script on an ARM64 runner.
+configStaticArmRunner=$(cat <<EOF
+[
+  {
+    "runner": "ubuntu-24.04-arm",
     "cmake_build_type": "$OPT_CMAKE_BUILD_TYPE",
     "llvm_enable_assertions": "$OPT_ASSERTIONS",
     "run_tests": $OPT_RUN_TESTS,
@@ -173,15 +190,6 @@ configLinuxRunner=$(cat <<EOF
 [
   {
     "runner": "ubuntu-24.04",
-    "cmake_c_compiler": "clang"
-  }
-]
-EOF
-)
-configLinuxArmRunner=$(cat <<EOF
-[
-  {
-    "runner": "ubuntu-24.04-arm",
     "cmake_c_compiler": "clang"
   }
 ]
@@ -271,19 +279,18 @@ EOF
 for os in "${OPT_OS[@]}"; do
   case "$os" in
     # Linux gets:
-    #   1. Static firtool binary
-    #   2. Native full shared
-    #   3. Native full static
-    #   4. Native firtool binary (ARM64)
+    #   1. Static firtool binary (x86_64)
+    #   2. Static firtool binary (ARM64)
+    #   3. Native full shared
+    #   4. Native full static
     "linux")
       # Static:
       config=$(echo "$config" | jq '.static += $a' --argjson a "$configStatic")
+      config=$(echo "$config" | jq '.static += $a' --argjson a "$configStaticArmRunner")
       # Native:
       native=$(echo "$configNativeFullShared" "$configNativeFullStatic" | jq -s 'add')
       native=$(echo "$native" "$configLinuxRunner" | jq -s '[combinations | add]')
-      nativeFirtoolArm=$(echo "$configNativeFirtool" "$configLinuxArmRunner" | jq -s '[combinations | add]')
       config=$(echo "$config" | jq '.native += $a' --argjson a "$native")
-      config=$(echo "$config" | jq '.native += $a' --argjson a "$nativeFirtoolArm")
       ;;
     # MacOS gets:
     #   1. Native firtool binary
@@ -318,7 +325,7 @@ done
 #
 # and the following for the static UBTI build:
 #
-#   <build-type>/<asserts>(/test)?(/install-(full|<n>))?
+#   <runner>/<build-type>/<asserts>(/test)?(/install-(full|<n>))?
 #
 # This is intended to be used to set the matrix job name in order to make this
 # readable on GitHub when trying to see what is running or what failed.
@@ -333,7 +340,7 @@ config=$(echo "$config" | jq '
     else "/install-\(.install_target | split(" ") | map(select(. != "")) | length)"
     end;
   .native |= map(. + {name: "native/\(.runner)/\(.cmake_c_compiler)/\(.cmake_build_type)/\(libs)-libs/asserts-\(asserts)\(tests)\(integrationTests)\(install)"}) |
-  .static |= map(. + {name: "static/\(.cmake_build_type)/asserts-\(asserts)\(tests)\(integrationTests)\(install)"})
+  .static |= map(. + {name: "static/\(.runner)/\(.cmake_build_type)/asserts-\(asserts)\(tests)\(integrationTests)\(install)"})
 ')
 
 # Return the final `config` JSON.

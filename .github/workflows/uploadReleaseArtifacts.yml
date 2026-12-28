@@ -143,6 +143,7 @@ jobs:
       actions: write
     uses: ./.github/workflows/unifiedBuildTestAndInstallStatic.yml
     with:
+      runner: ${{ matrix.generated.runner }}
       cmake_build_type: ${{ matrix.generated.cmake_build_type }}
       llvm_enable_assertions: ${{ matrix.generated.llvm_enable_assertions }}
       run_tests: ${{ matrix.generated.run_tests }}
