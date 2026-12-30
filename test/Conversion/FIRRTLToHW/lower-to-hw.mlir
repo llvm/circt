@@ -989,7 +989,7 @@ firrtl.circuit "Simple"   attributes {annotations = [{class =
   firrtl.module private @InvalidClock() {
     %a = firrtl.wire : !firrtl.clock
     %b = firrtl.invalidvalue : !firrtl.clock
-    firrtl.strictconnect %a, %b : !firrtl.clock
+    firrtl.matchingconnect %a, %b : !firrtl.clock
   }
 
   // CHECK-LABEL: ASQ
