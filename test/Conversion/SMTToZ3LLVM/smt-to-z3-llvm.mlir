@@ -1,5 +1,6 @@
 // RUN: circt-opt %s --lower-smt-to-z3-llvm | FileCheck %s
 // RUN: circt-opt %s --lower-smt-to-z3-llvm="debug=true" | FileCheck %s --check-prefix=CHECK-DEBUG
+// RUN: circt-opt %s --lower-smt-to-z3-llvm="print-model-and-proof=true" | FileCheck %s --check-prefix=CHECK-MODEL-PROOF
 // RUN: circt-opt %s --lower-smt-to-z3-llvm="print-only-first-counterexample=false" | FileCheck %s --check-prefix=CHECK-MULTI
 
 // CHECK-LABEL: llvm.mlir.global internal @ctx_0()
@@ -27,6 +28,7 @@ llvm.mlir.global internal @solver() {alignment = 8 : i64} : !llvm.ptr {
 // CHECK-DEBUG: [[PROOF_STR:%.+]] = llvm.mlir.addressof @str{{.*}} : !llvm.ptr
 // CHECK-DEBUG: [[TRUE_STR:%.+]] = llvm.mlir.addressof @str{{.*}} : !llvm.ptr
 // CHECK-DEBUG: llvm.call @Z3_set_param_value({{.*}}, [[PROOF_STR]], [[TRUE_STR]]) : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
+// CHECK-MODEL-PROOF: llvm.call @Z3_set_param_value({{.*}}) : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
 // CHECK:   [[CTX:%.+]] = llvm.call @Z3_mk_context([[CONFIG]]) : (!llvm.ptr) -> !llvm.ptr
 // CHECK:   [[CTX_ADDR:%.+]] = llvm.mlir.addressof @ctx_0 : !llvm.ptr
 // CHECK:   llvm.store [[CTX]], [[CTX_ADDR]] : !llvm.ptr, !llvm.ptr
@@ -184,6 +186,7 @@ func.func @test(%arg0: i32) {
     // CHECK-DEBUG: [[SOLVER_STR:%.+]] = llvm.call @Z3_solver_to_string({{.*}}, {{.*}}) : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
     // CHECK-DEBUG: [[FMT_STR:%.+]] = llvm.mlir.addressof @str{{.*}} : !llvm.ptr
     // CHECK-DEBUG: llvm.call @printf([[FMT_STR]], [[SOLVER_STR]]) vararg(!llvm.func<void (ptr, ...)>) : (!llvm.ptr, !llvm.ptr) -> ()
+    // CHECK-MODEL-PROOF-NOT: llvm.call @Z3_solver_to_string
     // CHECK:   [[CHECK:%.+]] = llvm.call @Z3_solver_check([[CTX]], [[S]]) : (!llvm.ptr, !llvm.ptr) -> i32
     // CHECK:   [[C1:%.+]] = llvm.mlir.constant(1 : i32) : i32
     // CHECK:   [[IS_SAT:%.+]] = llvm.icmp "eq" [[CHECK]], [[C1]] : i32
@@ -210,6 +213,10 @@ func.func @test(%arg0: i32) {
     // CHECK-DEBUG: [[MODEL_STR:%.+]] = llvm.call @Z3_model_to_string({{.*}}, [[DEBUG_MODEL]]) : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
     // CHECK-DEBUG: [[FMT_STR:%.+]] = llvm.mlir.addressof @str{{.*}} : !llvm.ptr
     // CHECK-DEBUG: llvm.call @printf([[FMT_STR]], [[MODEL_STR]]) vararg(!llvm.func<void (ptr, ...)>) : (!llvm.ptr, !llvm.ptr) -> ()
+    // CHECK-MODEL-PROOF: llvm.call @circt_bmc_print_trace
+    // CHECK-MODEL-PROOF: [[MP_MODEL:%.+]] = llvm.call @Z3_solver_get_model({{.*}}) : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+    // CHECK-MODEL-PROOF: [[MP_MODEL_STR:%.+]] = llvm.call @Z3_model_to_string({{.*}}, [[MP_MODEL]]) : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+    // CHECK-MODEL-PROOF: llvm.call @printf({{.*}}) vararg(!llvm.func<void (ptr, ...)>) : (!llvm.ptr, !llvm.ptr) -> ()
     // CHECK-DEBUG: llvm.call @Z3_solver_push
     // CHECK:   [[C1:%.+]] = llvm.mlir.constant(1 : i32) : i32
     // CHECK:   llvm.br ^[[BB7:.+]]([[C1]] : i32)
@@ -224,6 +231,9 @@ func.func @test(%arg0: i32) {
     // CHECK-DEBUG: [[PROOF_STR:%.+]] = llvm.call @Z3_ast_to_string([[CTX1]], [[PROOF]]) : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
     // CHECK-DEBUG: [[FMT_STR:%.+]] = llvm.mlir.addressof @str{{.*}} : !llvm.ptr
     // CHECK-DEBUG: llvm.call @printf([[FMT_STR]], [[PROOF_STR]]) vararg(!llvm.func<void (ptr, ...)>) : (!llvm.ptr, !llvm.ptr) -> ()
+    // CHECK-MODEL-PROOF: [[MP_PROOF:%.+]] = llvm.call @Z3_solver_get_proof({{.*}}) : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+    // CHECK-MODEL-PROOF: [[MP_PROOF_STR:%.+]] = llvm.call @Z3_ast_to_string({{.*}}, [[MP_PROOF]]) : (!llvm.ptr, !llvm.ptr) -> !llvm.ptr
+    // CHECK-MODEL-PROOF: llvm.call @printf({{.*}}) vararg(!llvm.func<void (ptr, ...)>) : (!llvm.ptr, !llvm.ptr) -> ()
     // CHECK:   [[CNEG1:%.+]] = llvm.mlir.constant(-1 : i32) : i32
     // CHECK:   llvm.br ^[[BB5:.+]]([[CNEG1:%.+]] : i32)
     // CHECK: ^[[BB4]]:

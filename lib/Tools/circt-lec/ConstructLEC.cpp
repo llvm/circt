@@ -73,8 +73,11 @@ Value ConstructLECPass::constructMiter(OpBuilder builder, Location loc,
                                        bool withResult) {
 
   // Create the miter circuit that return equivalence result.
-  auto lecOp =
-      verif::LogicEquivalenceCheckingOp::create(builder, loc, withResult);
+  ArrayAttr outputNames;
+  if (includeOutputNames)
+    outputNames = builder.getArrayAttr(moduleA.getOutputNames());
+  auto lecOp = verif::LogicEquivalenceCheckingOp::create(
+      builder, loc, withResult, outputNames);
 
   builder.cloneRegionBefore(moduleA.getBody(), lecOp.getFirstCircuit(),
                             lecOp.getFirstCircuit().end());

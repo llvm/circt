@@ -141,6 +141,30 @@ func.func @test_lec(%arg0: !smt.bv<1>) -> (i1, i1, i1) {
   return %1, %2, %3 : i1, i1, i1
 }
 
+// CHECK-LABEL: @lec_output_names
+func.func @lec_output_names() {
+  // CHECK: smt.solver() : () -> () {
+  // CHECK:   [[V0:%.+]] = smt.declare_fun : !smt.bv<32>
+  // CHECK:   [[D0:%.+]] = smt.distinct [[V0]], [[V0]] : !smt.bv<32>
+  // CHECK:   [[D1:%.+]] = smt.distinct [[V0]], [[V0]] : !smt.bv<32>
+  // CHECK:   [[N0:%.+]] = smt.declare_fun "diff_o1" : !smt.bool
+  // CHECK:   [[E0:%.+]] = smt.eq [[N0]], [[D0]] : !smt.bool
+  // CHECK:   smt.assert [[E0]]
+  // CHECK:   [[N1:%.+]] = smt.declare_fun "diff_o2" : !smt.bool
+  // CHECK:   [[E1:%.+]] = smt.eq [[N1]], [[D1]] : !smt.bool
+  // CHECK:   smt.assert [[E1]]
+  // CHECK:   [[OR:%.+]] = smt.or [[D0]], [[D1]]
+  // CHECK:   smt.assert [[OR]]
+  verif.lec {outputNames = ["o1", "o2"]} first {
+  ^bb0(%arg0: i32):
+    verif.yield %arg0, %arg0 : i32, i32
+  } second {
+  ^bb0(%arg0: i32):
+    verif.yield %arg0, %arg0 : i32, i32
+  }
+  return
+}
+
 // CHECK-LABEL:  func.func @test_bmc() -> i1 {
 // CHECK:    [[BMC:%.+]] = smt.solver
 // CHECK:      [[INIT:%.+]]:2 = func.call @bmc_init()

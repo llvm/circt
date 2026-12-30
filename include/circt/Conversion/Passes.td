@@ -824,6 +824,9 @@ def LowerSMTToZ3LLVM : Pass<"lower-smt-to-z3-llvm", "mlir::ModuleOp"> {
     Option<"debug", "debug", "bool", "false",
            "Insert additional printf calls printing the solver's state to "
            "stdout (e.g. at check-sat operations) for debugging purposes">,
+    Option<"printModelAndProof", "print-model-and-proof", "bool", "false",
+           "Insert printf calls printing the solver's model on sat and proof "
+           "on unsat without printing the full solver assertions">,
     Option<"printOnlyFirstCounterexample", "print-only-first-counterexample",
            "bool", "true",
            "Suppress counterexample printing after the first successfully "

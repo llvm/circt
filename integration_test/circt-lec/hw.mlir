@@ -65,6 +65,20 @@ hw.module @constZeroOne(in %in: i1, out o1: i1, out o2: i1) {
 //  RUN: circt-lec %s -c1=constZeroZero -c2=constZeroOne --shared-libs=%libz3 | FileCheck %s --check-prefix=TWOOUTPUTSFAIL
 //  TWOOUTPUTSFAIL: c1 != c2
 
+// RUN: circt-lec %s -c1=constZeroZero -c2=constZeroOne --print-solver-output --shared-libs=%libz3 | FileCheck %s --check-prefix=SOLVER_OUTPUT
+// SOLVER_OUTPUT: --- Solver ---
+// SOLVER_OUTPUT: --- Model ---
+// SOLVER_OUTPUT-DAG: diff_o1!{{[0-9]+}} -> false
+// SOLVER_OUTPUT-DAG: diff_o2!{{[0-9]+}} -> true
+// SOLVER_OUTPUT: c1 != c2
+
+// RUN: circt-lec %s -c1=constZeroZero -c2=constZeroOne --print-model-and-proof --shared-libs=%libz3 | FileCheck %s --check-prefix=MODEL
+// MODEL-NOT: --- Solver ---
+// MODEL: --- Model ---
+// MODEL-DAG: diff_o1!{{[0-9]+}} -> false
+// MODEL-DAG: diff_o2!{{[0-9]+}} -> true
+// MODEL: c1 != c2
+
 hw.module @onePlusTwoNonSSA(out out: i2) {
   %three = comb.add bin %one, %two : i2
   %one = hw.constant 1 : i2

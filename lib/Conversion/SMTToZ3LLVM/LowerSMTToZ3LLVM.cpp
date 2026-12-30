@@ -585,9 +585,9 @@ struct SolverOpLowering : public SMTLoweringPattern<SolverOp> {
                              LLVM::LLVMFunctionType::get(ptrTy, {}), {})
                        .getResult();
 
-    // In debug-mode, we enable proofs such that we can fetch one in the 'unsat'
-    // region of each 'smt.check' operation.
-    if (options.debug) {
+    // When debugging or printing model/proof, enable proofs such that we can
+    // fetch one in the 'unsat' region of each 'smt.check' operation.
+    if (options.debug || options.printModelAndProof) {
       Value paramKey = buildString(rewriter, loc, "proof");
       Value paramValue = buildString(rewriter, loc, "true");
       buildCall(rewriter, loc, "Z3_set_param_value",
@@ -965,7 +965,7 @@ struct CheckOpLowering : public SMTLoweringPattern<CheckOp> {
     // Print the model before the original SAT region, which may mutate the
     // solver state. Keep this adjacent to trace materialization so both observe
     // the model returned by the solver check above.
-    if (options.debug) {
+    if (options.debug || options.printModelAndProof) {
       if (traceEmissionOp)
         rewriter.setInsertionPointAfter(traceEmissionOp);
       else
@@ -999,9 +999,8 @@ struct CheckOpLowering : public SMTLoweringPattern<CheckOp> {
 
     rewriter.replaceOp(op, satIfOp->getResults());
 
-    if (options.debug) {
-      // In debug-mode, if the assertions are unsatisfiable we can print the
-      // proof.
+    if (options.debug || options.printModelAndProof) {
+      // If the assertions are unsatisfiable we can print the proof.
       rewriter.setInsertionPointToStart(unsatIfOp.thenBlock());
       auto proof = buildPtrAPICall(rewriter, op.getLoc(), "Z3_solver_get_proof",
                                    {solver});
@@ -1727,6 +1726,7 @@ void circt::populateSMTToZ3LLVMConversionPatterns(
 void LowerSMTToZ3LLVMPass::runOnOperation() {
   LowerSMTToZ3LLVMOptions options;
   options.debug = debug;
+  options.printModelAndProof = printModelAndProof;
   options.printOnlyFirstCounterexample = printOnlyFirstCounterexample;
 
   // Check that the lowering is possible

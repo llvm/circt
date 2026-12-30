@@ -99,6 +99,18 @@ static cl::opt<bool>
                  cl::desc("Run the verifier after each transformation pass"),
                  cl::init(true), cl::cat(mainCategory));
 
+static cl::opt<bool> printSolverOutput(
+    "print-solver-output",
+    cl::desc("Print the solver assertions and the model or proof, with named "
+             "output differences in the model"),
+    cl::cat(mainCategory));
+
+static cl::opt<bool> printModelAndProof(
+    "print-model-and-proof",
+    cl::desc("Print the solver model on mismatch or proof on equivalence, "
+             "with named output differences in the model"),
+    cl::cat(mainCategory));
+
 static cl::opt<bool>
     verbosePassExecutions("verbose-pass-executions",
                           cl::desc("Log executions of toplevel module passes"),
@@ -236,6 +248,7 @@ static LogicalResult executeLEC(MLIRContext &context) {
     ConstructLECOptions opts;
     opts.firstModule = firstModuleName;
     opts.secondModule = secondModuleName;
+    opts.includeOutputNames = printSolverOutput || printModelAndProof;
     if (outputFormat == OutputSMTLIB)
       opts.insertMode = lec::InsertAdditionalModeEnum::None;
     pm.addPass(createConstructLEC(opts));
@@ -249,7 +262,10 @@ static LogicalResult executeLEC(MLIRContext &context) {
   pm.nestAny().addPass(createSimpleCanonicalizerPass());
 
   if (outputFormat != OutputMLIR && outputFormat != OutputSMTLIB) {
-    pm.addPass(createLowerSMTToZ3LLVM());
+    LowerSMTToZ3LLVMOptions options;
+    options.debug = printSolverOutput;
+    options.printModelAndProof = printModelAndProof;
+    pm.addPass(createLowerSMTToZ3LLVM(options));
     auto &anyPM = pm.nestAny();
     anyPM.addPass(createCSEPass());
     anyPM.addPass(createSimpleCanonicalizerPass());

@@ -269,6 +269,17 @@ struct LogicEquivalenceCheckingOpConversion
     createOutputsDifferentOps(firstOutputs, secondOutputs, loc, rewriter,
                               outputsDifferent);
 
+    // Expose each port comparison as a Boolean in the solver model.
+    if (auto names = op.getOutputNamesAttr()) {
+      for (auto [name, difference] : llvm::zip_equal(names, outputsDifferent)) {
+        auto prefix =
+            rewriter.getStringAttr("diff_" + cast<StringAttr>(name).getValue());
+        Value named = smt::DeclareFunOp::create(rewriter, loc,
+                                                difference.getType(), prefix);
+        Value equal = smt::EqOp::create(rewriter, loc, named, difference);
+        smt::AssertOp::create(rewriter, loc, equal);
+      }
+    }
     rewriter.eraseOp(firstOutputs);
     rewriter.eraseOp(secondOutputs);
 

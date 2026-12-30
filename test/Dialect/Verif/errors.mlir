@@ -1,5 +1,14 @@
 // RUN: circt-opt %s --split-input-file --verify-diagnostics
 
+// expected-error @below {{expected one output name per yielded value}}
+verif.lec {outputNames = ["extra"]} first {
+  verif.yield
+} second {
+  verif.yield
+}
+
+// -----
+
 // expected-error @below {{types of the yielded values of both regions must match}}
 verif.lec first {
 ^bb0(%arg0: i32):
