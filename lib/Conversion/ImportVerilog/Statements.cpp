@@ -1590,13 +1590,19 @@ struct StmtVisitor {
           return true;
         }
         if (args.size() == 2) {
-          auto index = context.convertRvalueExpression(*args[1]);
+          auto index = context.convertRvalueExpression(
+              *args[1], moore::IntType::getInt(builder.getContext(), 32));
+          if (!index)
+            return failure();
           moore::QueueDeleteOp::create(builder, loc, queue, index);
           return true;
         }
       } else if (nameId == ksn::Insert && args.size() == 3) {
-        auto index = context.convertRvalueExpression(*args[1]);
+        auto index = context.convertRvalueExpression(
+            *args[1], moore::IntType::getInt(builder.getContext(), 32));
         auto item = context.convertRvalueExpression(*args[2]);
+        if (!index || !item)
+          return failure();
 
         moore::QueueInsertOp::create(builder, loc, queue, index, item);
         return true;
