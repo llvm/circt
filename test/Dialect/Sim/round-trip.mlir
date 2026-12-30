@@ -101,6 +101,8 @@ func.func @DynamicStrings(%idx: i32, %jdx: i32) {
   %char = sim.string.get %str[%idx]
   // CHECK: sim.string.string_to_int
   %int = sim.string.string_to_int %str : i32
+  // CHECK: sim.string.atoi
+  %atoi = sim.string.atoi %str : i32
   // CHECK: sim.string.substr
   %substr = sim.string.substr %str[%idx:%jdx]
   return

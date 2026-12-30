@@ -2661,3 +2661,10 @@ moore.module @TypedInstanceWithAttrs(in %a : !moore.l1, out y : !moore.l1) {
   %y = moore.instance "u0" @TypedChild(in: %a: !moore.l1) -> (out: !moore.l1) {sv.attributes = [#sv.attribute<"keep_hierarchy">]}
   moore.output %y : !moore.l1
 }
+
+// CHECK-LABEL: func.func @StringAtoiConversion
+func.func @StringAtoiConversion(%arg0: !moore.string) {
+  // CHECK-NEXT: sim.string.atoi %arg0 : i32
+  %0 = moore.string.atoi %arg0 : l32
+  return
+}
