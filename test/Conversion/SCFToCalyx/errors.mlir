@@ -74,3 +74,59 @@ module {
   }
 }
 
+
+// -----
+
+// The wrapper component built for the memref arguments of @main must not hide
+// this error.
+
+module {
+  func.func @main(%a: memref<4xi32>, %b: memref<4xi32>) {
+    %c0 = arith.constant 0 : index
+    // expected-error @+1 {{Unhandled operation during BuildOpGroups()}}
+    %s = memref.subview %a[0] [2] [1] : memref<4xi32> to memref<2xi32, strided<[1]>>
+    %0 = memref.load %s[%c0] : memref<2xi32, strided<[1]>>
+    memref.store %0, %b[%c0] : memref<4xi32>
+    return
+  }
+}
+
+// -----
+
+module {
+  func.func @main(%a: memref<4xi32>, %b: memref<4xi32>, %o: memref<4xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c3 = arith.constant 3 : index
+    %r = scf.for %i = %c0 to %c3 step %c1 iter_args(%m = %a) -> (memref<4xi32>) {
+      // expected-error @+1 {{Currently do not support non-empty yield operations inside for loops}}
+      scf.yield %b : memref<4xi32>
+    }
+    %v = memref.load %r[%c0] : memref<4xi32>
+    memref.store %v, %o[%c0] : memref<4xi32>
+    return
+  }
+}
+
+// -----
+
+module {
+  func.func @main(%o: memref<4xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c3 = arith.constant 3 : index
+    %z = arith.constant 0 : i32
+    // expected-error @+1 {{do-while loops not supported}}
+    %r:2 = scf.while (%x = %z, %i = %c0) : (i32, index) -> (i32, index) {
+      %p = arith.cmpi slt, %i, %c3 : index
+      %y = arith.addi %x, %x : i32
+      scf.condition(%p) %y, %i : i32, index
+    } do {
+    ^bb0(%x: i32, %i: index):
+      %j = arith.addi %i, %c1 : index
+      scf.yield %x, %j : i32, index
+    }
+    memref.store %r#0, %o[%c0] : memref<4xi32>
+    return
+  }
+}

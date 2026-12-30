@@ -632,13 +632,19 @@ public:
 
     // Do the actual rewrite, marking this op as updated. Because the op is
     // marked as updated, the pattern driver will re-enqueue the op again.
-    rewriter.modifyOpInPlace(
-        op, [&] { partialPatternRes = partiallyLower(op, rewriter); });
+    LogicalResult result = failure();
+    rewriter.modifyOpInPlace(op,
+                             [&] { result = partiallyLower(op, rewriter); });
 
     // Mark that this pattern has been applied to this op.
     patternState[this].insert(op);
 
-    return partialPatternRes;
+    // The pattern may apply to several ops. Once it has failed on one of them,
+    // a later success must not hide that failure from the pass.
+    if (failed(result))
+      anyFailed = true;
+    partialPatternRes = success(!anyFailed);
+    return result;
   }
 
   // Hook for subclasses to lower the op using the rewriter.
@@ -657,6 +663,7 @@ public:
 private:
   LogicalResult &partialPatternRes;
   PatternApplicationState &patternState;
+  mutable bool anyFailed = false;
 };
 
 /// Helper to update the top-level ModuleOp to set the entrypoing function.
