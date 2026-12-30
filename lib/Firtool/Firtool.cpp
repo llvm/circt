@@ -31,6 +31,8 @@ using namespace circt;
 static LogicalResult
 addPreprocessCircuitPasses(mlir::OpPassManager &cpm,
                            const firtool::FirtoolOptions &opt) {
+  if (opt.shouldEnableObjectPromotion())
+    cpm.nest<firrtl::FModuleOp>().addPass(firrtl::createPromoteObjects());
   cpm.addPass(firrtl::createCheckRecursiveInstantiation());
   cpm.addPass(firrtl::createCheckLayers());
   // Legalize away "open" aggregates to hw-only versions.
@@ -648,6 +650,12 @@ public:
       llvm::cl::desc("Disable optimizations"),
   };
 
+  llvm::cl::opt<bool> enableObjectPromotion{
+      "enable-object-promotion",
+      llvm::cl::desc(
+          "Enable promotion of object declarations to object.create"),
+      llvm::cl::init(false)};
+
   llvm::cl::opt<bool> vbToBV{
       "vb-to-bv",
       llvm::cl::desc("Transform vectors of bundles to bundles of vectors"),
@@ -974,7 +982,8 @@ circt::firtool::FirtoolOptions::FirtoolOptions()
       disableWireElimination(false), lintStaticAsserts(true),
       lintXmrsInDesign(true), emitAllBindFiles(false),
       inlineInputOnlyModules(false), domainMode(DomainMode::Disable),
-      stripDomain(true), linkLowFIRRTL(false), linkTimeOptimize(false) {
+      stripDomain(true), enableObjectPromotion(false), linkLowFIRRTL(false),
+      linkTimeOptimize(false) {
   if (!clOptions.isConstructed())
     return;
   outputFilename = clOptions->outputFilename;
@@ -988,6 +997,7 @@ circt::firtool::FirtoolOptions::FirtoolOptions()
   buildMode = clOptions->buildMode;
   disableLayerSink = clOptions->disableLayerSink;
   disableOptimization = clOptions->disableOptimization;
+  enableObjectPromotion = clOptions->enableObjectPromotion;
   vbToBV = clOptions->vbToBV;
   noDedup = clOptions->noDedup;
   companionMode = clOptions->companionMode;
