@@ -72,24 +72,24 @@ hw.module @Constants(in %x: i4, out o1: i4, out o2: i8) {
 // CHECK-LABEL: module ArrayGet(
 hw.module @ArrayGet(in %v: !hw.array<4xi1>, in %i: i2, in %d: i1, in %a_long_array_name: !hw.array<4xi1>) {
   %c1_i2 = hw.constant 1 : i2
-  %r = sv.reg : !hw.inout<i1>
-  // CHECK: wire _at_v_i = v[i];
+  %r = sv.var : !sv.var<i1>
+  // CHECK: wire      _at_v_i = v[i];
   // CHECK-NEXT: always @(posedge _at_v_i)
   %get = hw.array_get %v[%i] : !hw.array<4xi1>, i2
   sv.always posedge %get {
-    sv.passign %r, %d : i1
+    sv.passign %r, %d : !sv.var<i1>, i1
   }
-  // CHECK: wire _at_v_1 = v[2'h1];
+  // CHECK: wire      _at_v_1 = v[2'h1];
   // CHECK-NEXT: always @(posedge _at_v_1)
   %get1 = hw.array_get %v[%c1_i2] : !hw.array<4xi1>, i2
   sv.always posedge %get1 {
-    sv.passign %r, %d : i1
+    sv.passign %r, %d : !sv.var<i1>, i1
   }
-  // DEFAULT: wire _at_a_long_array_name_i = a_long_array_name[i];
-  // SHORT: wire _at = a_long_array_name[i];
+  // DEFAULT: wire      _at_a_long_array_name_i = a_long_array_name[i];
+  // SHORT: wire      _at = a_long_array_name[i];
   %get2 = hw.array_get %a_long_array_name[%i] : !hw.array<4xi1>, i2
   sv.always posedge %get2 {
-    sv.passign %r, %d : i1
+    sv.passign %r, %d : !sv.var<i1>, i1
   }
 }
 
@@ -101,10 +101,10 @@ hw.module @UserNamesWin(in %a: i4, in %b: i4, out o1: i4, out o2: i4, out o3: i4
   %hint = comb.and %a, %b {sv.namehint = "hint"} : i4
   // CHECK-NEXT: wire [3:0] w;
   // CHECK-NEXT: assign w = a | b;
-  %w = sv.wire : !hw.inout<i4>
+  %w = sv.wire : !sv.net<i4>
   %or = comb.or %a, %b : i4
-  sv.assign %w, %or : i4
-  %wRead = sv.read_inout %w : !hw.inout<i4>
+  sv.assign %w, %or : !sv.net<i4>, i4
+  %wRead = sv.read_inout %w : !sv.net<i4>
   // CHECK-NEXT: wire [3:0] _GEN = {a[1:0], b[1:0]} ^ a;
   %aLow = comb.extract %a from 0 : (i4) -> i2
   %bLow = comb.extract %b from 0 : (i4) -> i2
@@ -142,9 +142,9 @@ hw.module @Collisions(in %a: i4, in %b: i4, in %a_very_long_port_name: i4, in %a
 hw.module @WireBeforeTemporary(in %a: i4, in %b: i4, out o1: i4, out o2: i4) {
   // CHECK: wire [3:0] _and2_a_b{{( = b)?}};
   // CHECK: wire [3:0] _and2_a_b_0 = a & b;
-  %w = sv.wire name "_and2_a_b" : !hw.inout<i4>
-  sv.assign %w, %b : i4
-  %r = sv.read_inout %w : !hw.inout<i4>
+  %w = sv.wire name "_and2_a_b" : !sv.net<i4>
+  sv.assign %w, %b : !sv.net<i4>, i4
+  %r = sv.read_inout %w : !sv.net<i4>
   %0 = comb.and %a, %b : i4
   %1 = comb.add %0, %0 : i4
   hw.output %r, %1 : i4, i4
@@ -156,9 +156,9 @@ hw.module @WireAfterTemporary(in %a: i4, in %b: i4, out o1: i4, out o2: i4) {
   // CHECK: wire [3:0] _and2_a_b_0{{( = b)?}};
   %0 = comb.and %a, %b : i4
   %1 = comb.add %0, %0 : i4
-  %w = sv.wire name "_and2_a_b" : !hw.inout<i4>
-  sv.assign %w, %b : i4
-  %r = sv.read_inout %w : !hw.inout<i4>
+  %w = sv.wire name "_and2_a_b" : !sv.net<i4>
+  sv.assign %w, %b : !sv.net<i4>, i4
+  %r = sv.read_inout %w : !sv.net<i4>
   hw.output %r, %1 : i4, i4
 }
 
@@ -170,9 +170,9 @@ hw.module @VerilogNameAfterTemporary(in %a: i4, in %b: i4, out o1: i4, out o2: i
   // CHECK: wire [3:0] _and2_a_b{{( = b)?}};
   %0 = comb.and %a, %b : i4
   %1 = comb.add %0, %0 : i4
-  %w = sv.wire {hw.verilogName = "_and2_a_b"} : !hw.inout<i4>
-  sv.assign %w, %b : i4
-  %r = sv.read_inout %w : !hw.inout<i4>
+  %w = sv.wire {hw.verilogName = "_and2_a_b"} : !sv.net<i4>
+  sv.assign %w, %b : !sv.net<i4>, i4
+  %r = sv.read_inout %w : !sv.net<i4>
   hw.output %r, %1 : i4, i4
 }
 
