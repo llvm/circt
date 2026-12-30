@@ -400,32 +400,39 @@ circuit Top :
     ; YAML:             - name: MyInterface
     ; YAML-NEXT:          fields:
     ; YAML-NEXT:            - name: uint
-    ; YAML-NEXT:              description: 'a wire called ''uint'''
+    ; YAML-NEXT:              description: |-
+    ; YAML-NEXT:                a wire called 'uint'
     ; YAML-NEXT:              dimensions: [  ]
     ; YAML-NEXT:              width: 1
     ; YAML-NEXT:            - name: vec
-    ; YAML-NEXT:              description: 'a vector called ''vec'''
+    ; YAML-NEXT:              description: |-
+    ; YAML-NEXT:                a vector called 'vec'
     ; YAML-NEXT:              dimensions: [ 2 ]
     ; YAML-NEXT:              width: 1
     ; YAML-NEXT:            - name: multivec
-    ; YAML-NEXT:              description: 'a 2D vector called ''multivec'''
+    ; YAML-NEXT:              description: |-
+    ; YAML-NEXT:                a 2D vector called 'multivec'
     ; YAML-NEXT:              dimensions: [ 3, 2 ]
     ; YAML-NEXT:              width: 1
     ; YAML-NEXT:            - name: sub_uint
-    ; YAML-NEXT:              description: 'a wire called ''uint'' in the submodule'
+    ; YAML-NEXT:              description: |-
+    ; YAML-NEXT:                a wire called 'uint' in the submodule
     ; YAML-NEXT:              dimensions: [  ]
     ; YAML-NEXT:              width: 1
     ; YAML-NEXT:            - name: sub_vec
-    ; YAML-NEXT:              description: 'a vector called ''vec'' in the submodule'
+    ; YAML-NEXT:              description: |-
+    ; YAML-NEXT:                a vector called 'vec' in the submodule
     ; YAML-NEXT:              dimensions: [ 2 ]
     ; YAML-NEXT:              width: 1
     ; YAML-NEXT:            - name: ext_port_1
-    ; YAML-NEXT:              description: The second element of an external port
+    ; YAML-NEXT:              description: |-
+    ; YAML-NEXT:                The second element of an external port
     ; YAML-NEXT:              dimensions: [ ]
     ; YAML-NEXT:              width: 1
     ; YAML-NEXT:          instances:
     ; YAML-NEXT:            - name: vecOfBundle
-    ; YAML-NEXT:              description: a vector of a bundle
+    ; YAML-NEXT:              description: |-
+    ; YAML-NEXT:                a vector of a bundle
     ; YAML-NEXT:              dimensions: [ 2 ]
     ; YAML-NEXT:              interface:
     ; YAML-NEXT:                name: VecOfBundle
@@ -438,7 +445,8 @@ circuit Top :
     ; YAML-NEXT:                    width: 4
     ; YAML-NEXT:                instances: []
     ; YAML-NEXT:            - name: otherOther
-    ; YAML-NEXT:              description: another bundle
+    ; YAML-NEXT:              description: |-
+    ; YAML-NEXT:                another bundle
     ; YAML-NEXT:              dimensions: [  ]
     ; YAML-NEXT:              interface:
     ; YAML-NEXT:                name: OtherOther
@@ -457,7 +465,9 @@ circuit Top :
     ; YAML-NEXT:                          width: 4
     ; YAML-NEXT:                      instances: []
     ; YAML-NEXT:            - name: sub_vecOfBundle
-    ; YAML-NEXT:              description: "a vector of a bundle in the submodule with a\nmultiline comment"
+    ; YAML-NEXT:              description: |-
+    ; YAML-NEXT:                a vector of a bundle in the submodule with a
+    ; YAML-NEXT:                multiline comment
     ; YAML-NEXT:              dimensions: [ 2 ]
     ; YAML-NEXT:              interface:
     ; YAML-NEXT:                name: Sub_vecOfBundle

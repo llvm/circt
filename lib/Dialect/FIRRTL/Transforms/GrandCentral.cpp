@@ -85,6 +85,13 @@ struct Context {
   DenseMap<Attribute, sv::InterfaceOp> &interfaceMap;
 };
 
+/// YAML block scalar wrapper
+struct Description {
+  std::string value;
+
+  bool operator==(const Description &rhs) const { return value == rhs.value; }
+};
+
 /// A representation of an `sv::InterfaceSignalOp` that includes additional
 /// description information.
 ///
@@ -161,6 +168,25 @@ std::string static stripComment(StringRef str) {
   return descriptionString;
 }
 
+/// Emit block scalar
+template <>
+struct BlockScalarTraits<Description> {
+  static void output(const Description &value, void *, llvm::raw_ostream &out) {
+    out << value.value;
+  }
+
+  static StringRef input(StringRef scalar, void *, Description &value) {
+    value.value = scalar.str();
+    return StringRef();
+  }
+};
+
+static std::optional<Description> toDescription(StringAttr attr) {
+  if (!attr)
+    return std::nullopt;
+  return Description{stripComment(attr.getValue())};
+}
+
 /// Conversion from a `DescribedSignal` to YAML.  This is
 /// implemented using YAML normalization to first convert this to an internal
 /// `Field` structure which has a one-to-one mapping to the YAML representation.
@@ -172,7 +198,7 @@ struct MappingContextTraits<DescribedSignal, Context> {
     StringRef name;
 
     /// An optional, textual description of what the field is.
-    std::optional<std::string> description;
+    std::optional<Description> description;
 
     /// The dimensions of the field.
     SmallVector<unsigned, 2> dimensions;
@@ -183,13 +209,8 @@ struct MappingContextTraits<DescribedSignal, Context> {
     /// Construct a `Field` from a `DescribedSignal` (an `sv::InterfaceSignalOp`
     /// with an optional description).
     Field(IO &io, DescribedSignal &op)
-        : name(op.signal.getSymNameAttr().getValue()) {
-
-      // Convert the description from a `StringAttr` (which may be null) to an
-      // `optional<StringRef>`.  This aligns exactly with the YAML
-      // representation.
-      if (op.description)
-        description = stripComment(op.description.getValue());
+        : name(op.signal.getSymNameAttr().getValue()),
+          description(toDescription(op.description)) {
 
       // Unwrap the type of the field into an array of dimensions and a width.
       // By example, this is going from the following hardware type:
@@ -253,7 +274,7 @@ struct MappingContextTraits<DescribedInstance, Context> {
     StringRef name;
 
     /// An optional textual description of the interface.
-    std::optional<std::string> description = std::nullopt;
+    std::optional<Description> description;
 
     /// An array describing the dimensionality of the interface.
     SmallVector<int64_t, 2> dimensions;
@@ -262,13 +283,8 @@ struct MappingContextTraits<DescribedInstance, Context> {
     FlatSymbolRefAttr interface;
 
     Instance(IO &io, DescribedInstance &op)
-        : name(op.name.getValue()), interface(op.interface) {
-
-      // Convert the description from a `StringAttr` (which may be null) to an
-      // `optional<StringRef>`.  This aligns exactly with the YAML
-      // representation.
-      if (op.description)
-        description = stripComment(op.description.getValue());
+        : name(op.name.getValue()), description(toDescription(op.description)),
+          interface(op.interface) {
 
       for (auto &d : op.dimensions) {
         auto dimension = dyn_cast<IntegerAttr>(d);

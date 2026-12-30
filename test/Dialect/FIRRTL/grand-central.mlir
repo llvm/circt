@@ -384,11 +384,17 @@ firrtl.circuit "InterfaceGroundType" attributes {
 // CHECK-SAME:   - name: GroundView
 // CHECK-SAME:     fields:
 // CHECK-SAME:       - name: foo
-// CHECK-SAME:         description: description of foo
+// CHECK-SAME:         description: |-
+// CHECK-SAME:           description of foo
 // CHECK-SAME:         dimensions: [ ]
 // CHECK-SAME:         width: 1
 // CHECK-SAME:       - name: bar
-// CHECK-SAME:         description: \22multi\\nline\\ndescription\\nof\\nbar\22
+// CHECK-SAME:         description: |-
+// CHECK-SAME:           multi
+// CHECK-SAME:           line
+// CHECK-SAME:           description
+// CHECK-SAME:           of
+// CHECK-SAME:           bar
 // CHECK-SAME:         dimensions: [ ]
 // CHECK-SAME:         width: 2
 // CHECK-SAME:     instances: []

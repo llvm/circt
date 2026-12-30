@@ -1228,16 +1228,19 @@ def GrandCentralHierarchyFileAnnotation : NoTargetAnnotation {
     - name: Foo
       fields:
         - name: a
-          description: A 4-bit type
+          description: |-
+            A 4-bit type
           dimensions: [  ]
           width: 4
         - name: b
-          description: A 2D vector of an 8-bit type
+          description: |-
+            A 2D vector of an 8-bit type
           dimensions: [ 1, 2 ]
           width: 8
       instances:
         - name: bar
-          description: A 1D vector of instances of Bar
+          description: |-
+            A 1D vector of instances of Bar
           dimensions: [ 4 ]
           interface:
             name: Bar
