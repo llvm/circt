@@ -85,7 +85,9 @@ void MemoryAllocationPass::runOnOperation() {
     slot.maxAddr = memBlock.getEndAddress();
   }
 
-  // Propagate memory block declarations from target to test.
+  // Resolve each test argument to its target declaration. Multiple arguments
+  // may name the same block and must share its allocation cursor.
+  DenseMap<Value, Value> blockDeclarations;
   auto targetYields = targetOp.getBody()->getTerminator()->getOperands();
   auto targetEntries = targetOp.getTarget().getEntries();
   auto testEntries = testOp.getTargetType().getEntries();
@@ -99,10 +101,9 @@ void MemoryAllocationPass::runOnOperation() {
 
     if (targetIdx < targetEntries.size() &&
         targetEntries[targetIdx].name.getValue() == testEntry.name.getValue()) {
-      auto targetYield = targetYields[targetIdx];
-      auto it = nextFreeMap.find(targetYield);
-      if (it != nextFreeMap.end())
-        nextFreeMap[testArg] = it->second;
+      Value targetYield = targetYields[targetIdx];
+      if (nextFreeMap.contains(targetYield))
+        blockDeclarations.try_emplace(testArg, targetYield);
     }
   }
 
@@ -113,7 +114,8 @@ void MemoryAllocationPass::runOnOperation() {
     if (!mem)
       continue;
 
-    auto iter = nextFreeMap.find(mem.getMemoryBlock());
+    auto iter =
+        nextFreeMap.find(blockDeclarations.lookup(mem.getMemoryBlock()));
     if (iter == nextFreeMap.end()) {
       mem->emitError("memory block not found");
       return signalPassFailure();
