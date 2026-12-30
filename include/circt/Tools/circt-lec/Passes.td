@@ -38,6 +38,8 @@ def ConstructLEC : Pass<"construct-lec", "::mlir::ModuleOp"> {
     Option<"secondModule", "second-module", "std::string",
            /*default=*/"",
            "Name of the second of the two modules to compare.">,
+    Option<"includeOutputNames", "include-output-names", "bool", "true",
+           "Attach output port names to the equivalence check.">,
     Option<"insertMode", "insert-mode", "lec::InsertAdditionalModeEnum",
            /*default=*/"lec::InsertAdditionalModeEnum::Reporting",           
             "Select what additional code to add.",

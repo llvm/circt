@@ -241,7 +241,13 @@ static LogicalResult verifyCircuitRelationCheckOpRegions(OpTy &op) {
 //===----------------------------------------------------------------------===//
 
 LogicalResult LogicEquivalenceCheckingOp::verifyRegions() {
-  return verifyCircuitRelationCheckOpRegions(*this);
+  if (failed(verifyCircuitRelationCheckOpRegions(*this)))
+    return failure();
+  if (auto names = getOutputNamesAttr())
+    if (names.size() !=
+        getFirstCircuit().front().getTerminator()->getNumOperands())
+      return emitOpError("expected one output name per yielded value");
+  return success();
 }
 
 //===----------------------------------------------------------------------===//

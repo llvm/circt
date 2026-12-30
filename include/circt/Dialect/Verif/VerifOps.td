@@ -247,7 +247,15 @@ def LogicEquivalenceCheckingOp : CircuitRelationCheckOp<"lec"> {
     of the two circuits has been proven. The result can be omitted for use-cases
     which do not allow further processing (e.g., SMT-LIB exporting).
   }];
-
+  let builders = [
+    OpBuilder<(ins "bool":$hasResult,
+                   CArg<"::mlir::ArrayAttr", "{}">:$outputNames), [{
+      build($_builder, $_state,
+            hasResult ? $_builder.getI1Type() : ::mlir::Type{},
+            outputNames);
+    }]>
+  ];
+  let arguments = (ins OptionalAttr<StrArrayAttr>:$outputNames);
   let hasRegionVerifier = true;
 }
 
