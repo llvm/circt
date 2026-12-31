@@ -182,3 +182,29 @@ firrtl.circuit "MuxSelTooWide" {
     firrtl.connect %0, %c2_ui2 : !firrtl.uint, !firrtl.uint<2>
   }
 }
+
+// -----
+
+// Acyclic dshl overflow must still be caught on trivial SCCs.
+firrtl.circuit "AcyclicDshlOverflow" {
+  // expected-error @below {{'firrtl.module' op is constrained to be wider than itself}}
+  firrtl.module @AcyclicDshlOverflow(in %a: !firrtl.uint<4>, in %b: !firrtl.uint<31>, out %out: !firrtl.uint) {
+    %wb = firrtl.wire : !firrtl.uint
+    firrtl.connect %wb, %b : !firrtl.uint, !firrtl.uint<31>
+    // expected-error @below {{'firrtl.wire' op is constrained to be wider than itself}}
+    // expected-note @below {{constrained width W >= 0W here:}}
+    %w = firrtl.wire : !firrtl.uint
+    // expected-note @below {{constrained width W >= 0W here:}}
+    // expected-note @below {{constrained width W >= 0W here:}}
+    // expected-note @below {{constrained width W >= 0W here:}}
+    // expected-note @below {{constrained width W >= 0W here:}}
+    // expected-note @below {{constrained width W >= 0W here:}}
+    // expected-note @below {{constrained width W >= 0W here:}}
+    %0 = firrtl.dshl %a, %wb : (!firrtl.uint<4>, !firrtl.uint) -> !firrtl.uint
+    // expected-note @below {{constrained width W >= 0W here:}}
+    // expected-note @below {{constrained width W >= 0W here:}}
+    firrtl.connect %w, %0 : !firrtl.uint, !firrtl.uint
+    // expected-note @below {{constrained width W >= 0W here:}}
+    firrtl.connect %out, %w : !firrtl.uint, !firrtl.uint
+  }
+}
