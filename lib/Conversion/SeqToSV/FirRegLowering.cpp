@@ -250,6 +250,13 @@ FirRegLowering::FirRegLowering(TypeConverter &typeConverter,
 void FirRegLowering::lower() {
   lowerInBlock(module.getBodyBlock());
   createInitialBlock();
+
+  // Replace the old registers only now. Async reset signals and values saved
+  // during lowering may be the results of these registers.
+  for (auto [reg, replacement] : regsToReplace) {
+    reg.replaceAllUsesWith(replacement);
+    reg.erase();
+  }
   module->removeAttr("firrtl.random_init_width");
 }
 
@@ -786,8 +793,7 @@ void FirRegLowering::lowerReg(FirRegOp reg) {
   Value replacement = regVal.getResult();
   if (isa<seq::ClockType>(reg.getType()) && !reg.use_empty())
     replacement = seq::ToClockOp::create(builder, loc, regVal.getResult());
-  reg.replaceAllUsesWith(replacement);
-  reg.erase();
+  regsToReplace.emplace_back(reg, replacement);
 }
 
 // Initialize registers by assigning each element recursively instead of
@@ -925,8 +931,7 @@ void FirRegLowering::addToAlwaysBlock(
       auto createIfOp = [&]() {
         // It is weird but intended. Here we want to create an empty sv.if
         // with an else block.
-        insideIfOp = sv::IfOp::create(
-            builder, reset, []() {}, []() {});
+        insideIfOp = sv::IfOp::create(builder, reset, []() {}, []() {});
       };
       if (resetStyle == sv::ResetType::AsyncReset) {
         sv::EventControl events[] = {clockEdge, resetEdge};

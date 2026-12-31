@@ -197,6 +197,9 @@ private:
   /// A map from async reset signal to the registers that use it.
   llvm::MapVector<Value, SmallVector<RegLowerInfo>> asyncResets;
 
+  /// Lowered registers and the values that replace them.
+  SmallVector<std::pair<seq::FirRegOp, Value>> regsToReplace;
+
   std::unique_ptr<ReachableMuxes> reachableMuxes;
 
   const PathTable &pathTable;
