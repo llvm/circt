@@ -106,36 +106,9 @@ public:
   MlirDiagnosticClient(MLIRContext *context) : context(context) {}
 
   void report(const slang::ReportedDiagnostic &diag) override {
-    // Generate the primary MLIR diagnostic.
-    auto &diagEngine = context->getDiagEngine();
-    Location loc = !diag.ranges.empty() ? convertLocation(diag.ranges[0])
-                                        : convertLocation(diag.location);
-
-    auto mlirDiag = diagEngine.emit(loc, getSeverity(diag.severity));
-    mlirDiag << diag.formattedMessage;
-
-    // Append the name of the option that can be used to control this
-    // diagnostic.
-    auto optionName = engine->getOptionName(diag.originalDiagnostic.code);
-    if (!optionName.empty())
-      mlirDiag << " [-W" << optionName << "]";
-
-    // Write out macro expansions, if we have any, in reverse order.
-    for (auto loc : std::views::reverse(diag.expansionLocs)) {
-      auto &note = mlirDiag.attachNote(
-          convertLocation(sourceManager->getFullyOriginalLoc(loc)));
-      auto macroName = sourceManager->getMacroName(loc);
-      if (macroName.empty())
-        note << "expanded from here";
-      else
-        note << "expanded from macro '" << macroName << "'";
-    }
-
-    // Write out the include stack.
-    slang::SmallVector<slang::SourceLocation> includeStack;
-    getIncludeStack(diag.location.buffer(), includeStack);
-    for (auto &loc : std::views::reverse(includeStack))
-      mlirDiag.attachNote(convertLocation(loc)) << "included from here";
+    emitDiagnostic(diag, diag.severity);
+    for (const auto &note : diag.notes)
+      emitDiagnostic(note, slang::DiagnosticSeverity::Note);
   }
 
   /// Convert a slang `SourceLocation` to an MLIR `Location`.
@@ -164,6 +137,40 @@ public:
   }
 
 private:
+  void emitDiagnostic(const slang::ReportedDiagnosticInfo &diag,
+                      slang::DiagnosticSeverity severity) {
+    // Emit the MLIR diagnostic.
+    auto &diagEngine = context->getDiagEngine();
+    Location loc = !diag.ranges.empty() ? convertLocation(diag.ranges[0])
+                                        : convertLocation(diag.location);
+
+    auto mlirDiag = diagEngine.emit(loc, getSeverity(severity));
+    mlirDiag << diag.formattedMessage;
+
+    // Append the name of the option that can be used to control this
+    // diagnostic.
+    auto optionName = engine->getOptionName(diag.originalDiagnostic.code);
+    if (!optionName.empty())
+      mlirDiag << " [-W" << optionName << "]";
+
+    // Write out macro expansions, if we have any, in reverse order.
+    for (auto loc : std::views::reverse(diag.expansionLocs)) {
+      auto &note = mlirDiag.attachNote(
+          convertLocation(sourceManager->getFullyOriginalLoc(loc)));
+      auto macroName = sourceManager->getMacroName(loc);
+      if (macroName.empty())
+        note << "expanded from here";
+      else
+        note << "expanded from macro '" << macroName << "'";
+    }
+
+    // Write out the include stack.
+    slang::SmallVector<slang::SourceLocation> includeStack;
+    getIncludeStack(diag.location.buffer(), includeStack);
+    for (auto &loc : std::views::reverse(includeStack))
+      mlirDiag.attachNote(convertLocation(loc)) << "included from here";
+  }
+
   MLIRContext *context;
 };
 } // namespace

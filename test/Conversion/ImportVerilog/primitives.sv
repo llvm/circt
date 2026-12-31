@@ -1303,7 +1303,7 @@ primitive udp_seq_shorthands(q, clk, d);
         r    0 : ? : 0 ;
         (0?) 1 : ? : 1 ;
         f    ? : ? : - ;
-        *    ? : ? : - ;
+        ?    * : ? : - ;
     endtable
 endprimitive
 

@@ -1697,7 +1697,8 @@ module Expressions;
     struct0 = '{int: 1337};
 
     // CHECK: [[TMP0:%.+]] = moore.constant 420
-    // CHECK: moore.struct_create [[TMP0]], [[TMP0]] : !moore.i32, !moore.i32 -> struct<{a: i32, b: i32}>
+    // CHECK: [[TMP1:%.+]] = moore.constant 420
+    // CHECK: moore.struct_create [[TMP0]], [[TMP1]] : !moore.i32, !moore.i32 -> struct<{a: i32, b: i32}>
     struct0 = '{2{420}};
 
     // CHECK: [[TMP0:%.+]] = moore.constant 42
@@ -3719,9 +3720,9 @@ function void TimeFormat(time x);
   $display("%42t", x);
   // CHECK: moore.fmt.int decimal {{%.+}}, align left, pad space width 42
   $display("%-42t", x);
-  // CHECK: moore.fmt.int decimal {{%.+}}, align right, pad zero width 20
+  // CHECK: moore.fmt.int decimal {{%.+}}, align right, pad space width 0
   $display("%0t", x);
-  // CHECK: moore.fmt.int decimal {{%.+}}, align right, pad zero width 0
+  // CHECK: moore.fmt.int decimal {{%.+}}, align right, pad space width 0
   $display("%00t", x);
 endfunction
 
@@ -4478,9 +4479,11 @@ endmodule
 // CHECK:      moore.push_front [[QSIZER]] into [[Q]] : <queue<i32, 0>>
 // CHECK:      [[POPB:%.+]] = moore.pop_back from [[Q]] : <queue<i32, 0>>
 // CHECK:      [[POPF:%.+]] = moore.pop_front from [[Q]] : <queue<i32, 0>>
+// CHECK:      moore.constant 1 : l32
 // CHECK:      [[ONE:%.+]] = moore.constant 1 : i32
 // CHECK:      moore.queue.delete index [[ONE]] of [[Q]] : <queue<i32, 0>>
 // CHECK:      moore.queue.clear [[Q]] : <queue<i32, 0>>
+// CHECK:      moore.constant 0 : l32
 // CHECK:      [[ZERO:%.+]] = moore.constant 0 : i32
 // CHECK:      [[ONE:%.+]] = moore.constant 1 : i32
 // CHECK:      moore.queue.insert [[ONE]] into [[Q]] at [[ZERO]] : <queue<i32, 0>>

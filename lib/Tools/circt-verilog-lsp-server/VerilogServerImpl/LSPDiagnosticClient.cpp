@@ -32,13 +32,19 @@ getSeverity(slang::DiagnosticSeverity severity) {
 }
 
 void LSPDiagnosticClient::report(const slang::ReportedDiagnostic &slangDiag) {
-  auto loc = document.getLspLocation(slangDiag.location);
-  // Show only the diagnostics in the current file.
-  if (loc.uri != document.getURI())
-    return;
-  auto &mlirDiag = diags.emplace_back();
-  mlirDiag.severity = getSeverity(slangDiag.severity);
-  mlirDiag.range = loc.range;
-  mlirDiag.source = "slang";
-  mlirDiag.message = slangDiag.formattedMessage;
+  auto reportDiag = [&](const slang::ReportedDiagnosticInfo &info,
+                        slang::DiagnosticSeverity severity) {
+    auto loc = document.getLspLocation(info.location);
+    // Show only the diagnostics in the current file.
+    if (loc.uri != document.getURI())
+      return;
+    auto &diag = diags.emplace_back();
+    diag.severity = getSeverity(severity);
+    diag.range = loc.range;
+    diag.source = "slang";
+    diag.message = info.formattedMessage;
+  };
+  reportDiag(slangDiag, slangDiag.severity);
+  for (const auto &note : slangDiag.notes)
+    reportDiag(note, slang::DiagnosticSeverity::Note);
 }
