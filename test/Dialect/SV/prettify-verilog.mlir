@@ -633,3 +633,20 @@ hw.module @Issue4030(in %a: i1, in %clock: i1, in %in1: !hw.array<2xi1>, out b: 
   }
   hw.output %2 : !hw.array<5xi1>
 }
+
+// CHECK-LABEL: hw.module @unary_recursive_no_duplicate
+// https://github.com/llvm/circt/issues/4269
+hw.module @unary_recursive_no_duplicate(out a: i1, out b: i1, out c: i1) {
+  %true = hw.constant true
+
+  // CHECK: [[A:%.+]] = comb.xor [[A]], %true : i1
+  %a = comb.xor %a, %true : i1
+
+  // CHECK: [[B:%.+]] = comb.xor [[C:%.+]], %true : i1
+  // CHECK: [[C]] = comb.xor [[B]], %true : i1
+  %b = comb.xor %c, %true : i1
+  %c = comb.xor %b, %true : i1
+
+  // CHECK: hw.output [[A]], [[B]], [[C]] : i1, i1, i1
+  hw.output %a, %b, %c : i1, i1, i1
+}

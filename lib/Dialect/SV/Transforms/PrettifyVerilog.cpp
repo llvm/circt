@@ -27,6 +27,7 @@
 #include "mlir/IR/Matchers.h"
 #include "mlir/Pass/Pass.h"
 #include "llvm/ADT/SetVector.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/TypeSwitch.h"
 
 namespace circt {
@@ -75,6 +76,16 @@ static bool isPrettifiableUnaryOperator(Operation *op) {
     return xorOp.isBinaryNot();
 
   return false;
+}
+
+/// Return true if the unary operator `op` uses itself, directly or through
+/// other unary operators.
+static bool isRecursiveUnaryOperator(Operation *op) {
+  SmallPtrSet<Operation *, 4> visited;
+  Operation *def = op;
+  while (def && isPrettifiableUnaryOperator(def) && visited.insert(def).second)
+    def = def->getOperand(0).getDefiningOp();
+  return def == op;
 }
 
 /// Helper to convert a value to a constant integer if it is one.
@@ -338,6 +349,11 @@ bool PrettifyVerilogPass::prettifyUnaryOperator(Operation *op) {
   // This is particularly helpful when the operand of the unary op has multiple
   // uses as well.
   if (op->use_empty() || op->hasOneUse())
+    return false;
+
+  // If this operation uses itself, every duplicate is another user, so don't
+  // duplicate it.
+  if (isRecursiveUnaryOperator(op))
     return false;
 
   // If this operation has any users that cannot inline the operation, then
