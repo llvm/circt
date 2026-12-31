@@ -1,5 +1,5 @@
 // RUN: circt-translate --import-verilog %s | FileCheck %s
-// RUN: circt-verilog --ir-moore %s
+// RUN: circt-verilog --ir-moore %s | FileCheck %s --check-prefix=MOORE
 // REQUIRES: slang
 
 // Internal issue in Slang v3 about jump depending on uninitialised value.
@@ -971,6 +971,28 @@ module PastWithGlobalClocking(input bit fast, slow, a, b);
   // CHECK-NEXT: [[PROP:%.+]] = ltl.clock [[EQ_I1]], posedge [[CLK_I1]] : i1
   // CHECK-NEXT: verif.assert [[PROP]] : !ltl.sequence
   assert property (@(posedge fast) $past(a) == $past_gclk(b));
+endmodule
+
+// Edge detection uses the global clock, even in a property on another clock.
+// MOORE-LABEL: moore.module @EdgesWithGlobalClocking(
+module EdgesWithGlobalClocking(input bit fast, slow, a);
+  global clocking gc @(posedge slow); endclocking
+
+  // MOORE: [[SLOW:%.+]] = moore.to_builtin_int %slow : i1
+  // MOORE: [[A:%.+]] = moore.to_builtin_int %a : i1
+  // MOORE: [[PAST:%.+]] = ltl.past [[A]], 1 clk [[SLOW]] : i1
+  // MOORE: [[ROSE:%.+]] = comb.icmp ult [[PAST]], [[A]] : i1
+  // MOORE: [[R:%.+]] = moore.from_builtin_int [[ROSE]] : i1
+  // MOORE: [[R_I1:%.+]] = moore.to_builtin_int [[R]] : i1
+  // MOORE: [[FAST:%.+]] = moore.to_builtin_int %fast : i1
+  // MOORE: verif.clocked_assert [[R_I1]], posedge [[FAST]] : i1
+  assert property (@(posedge fast) $rose_gclk(a));
+
+  // MOORE: [[FELL:%.+]] = comb.icmp ugt [[PAST]], [[A]] : i1
+  // MOORE: [[F:%.+]] = moore.from_builtin_int [[FELL]] : i1
+  // MOORE: [[F_I1:%.+]] = moore.to_builtin_int [[F]] : i1
+  // MOORE: verif.clocked_assert [[F_I1]], posedge [[FAST]] : i1
+  assert property (@(posedge fast) $fell_gclk(a));
 endmodule
 
 // IEEE 1800-2023 § 16.9.3 "Sampled value functions": $past with an explicit
