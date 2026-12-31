@@ -930,8 +930,10 @@ struct ExprVisitor {
 // NOLINTBEGIN(misc-no-recursion)
 namespace {
 struct RvalueExprVisitor : public ExprVisitor {
-  RvalueExprVisitor(Context &context, Location loc)
-      : ExprVisitor(context, loc, /*isLvalue=*/false) {}
+  bool isStrong;
+
+  RvalueExprVisitor(Context &context, Location loc, bool isStrong)
+      : ExprVisitor(context, loc, /*isLvalue=*/false), isStrong(isStrong) {}
   using ExprVisitor::visit;
 
   // Handle references to the left-hand side of a parent assignment.
@@ -2488,7 +2490,7 @@ struct RvalueExprVisitor : public ExprVisitor {
   }
 
   Value visit(const slang::ast::AssertionInstanceExpression &expr) {
-    return context.convertAssertionExpression(expr.body, loc);
+    return context.convertAssertionExpression(expr.body, loc, isStrong);
   }
 
   Value visit(const slang::ast::UnboundedLiteral &expr) {
@@ -2818,9 +2820,9 @@ Context::buildHierValueKey(
 //===----------------------------------------------------------------------===//
 
 Value Context::convertRvalueExpression(const slang::ast::Expression &expr,
-                                       Type requiredType) {
+                                       Type requiredType, bool isStrong) {
   auto loc = convertLocation(expr.sourceRange);
-  auto value = expr.visit(RvalueExprVisitor(*this, loc));
+  auto value = expr.visit(RvalueExprVisitor(*this, loc, isStrong));
   if (value && requiredType)
     value =
         materializeConversion(requiredType, value, expr.type->isSigned(), loc);

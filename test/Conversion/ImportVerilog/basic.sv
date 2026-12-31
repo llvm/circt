@@ -2749,33 +2749,36 @@ module ConcurrentAssert(input clk);
   // CHECK: [[READ_A:%.+]] = moore.read [[A]] : ref<i1>
   // CHECK: [[CONV_A:%.+]] = moore.to_builtin_int [[READ_A]] : i1
   // CHECK: [[REPEAT_OP:%.+]] = ltl.repeat [[CONV_A]], 1 : i1
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[REPEAT_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[REPEAT_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) a [+]);
 
   // CHECK-NOT: moore.procedure always
   // CHECK: [[READ_A:%.+]] = moore.read [[A]] : ref<i1>
   // CHECK: [[CONV_A:%.+]] = moore.to_builtin_int [[READ_A]] : i1
   // CHECK: [[NONCONCATREPEAT_OP:%.+]] = ltl.non_consecutive_repeat [[CONV_A]], 2, 0 : i1
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[NONCONCATREPEAT_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[NONCONCATREPEAT_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) a [= 2]);
 
   // CHECK-NOT: moore.procedure always
   // CHECK: [[READ_A:%.+]] = moore.read [[A]] : ref<i1>
   // CHECK: [[CONV_A:%.+]] = moore.to_builtin_int [[READ_A]] : i1
   // CHECK: [[GOTO_OP:%.+]] = ltl.goto_repeat [[CONV_A]], 2, 2 : i1
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[GOTO_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[GOTO_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) a [-> 2:4]);
 
   // CHECK-NOT: moore.procedure always
@@ -2787,11 +2790,12 @@ module ConcurrentAssert(input clk);
   // CHECK: [[CONV_B:%.+]] = moore.to_builtin_int [[READ_B_INT]] : i1
   // CHECK: [[DELAY_B:%.+]] = ltl.delay [[CONV_B]], 0, 0 : i1
   // CHECK: [[CONCAT_OP:%.+]] = ltl.concat [[DELAY_A]], [[DELAY_B]] : !ltl.sequence, !ltl.sequence
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[CONCAT_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[CONCAT_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) a ##0 b);
 
   // CHECK-NOT: moore.procedure always
@@ -2806,11 +2810,12 @@ module ConcurrentAssert(input clk);
   // CHECK: [[CONV_A2:%.+]] = moore.to_builtin_int [[READ_A2]] : i1
   // CHECK: [[DELAY_A2:%.+]] = ltl.delay [[CONV_A2]], 3, 2 : i1
   // CHECK: [[CONCAT_OP:%.+]] = ltl.concat [[DELAY_A]], [[DELAY_B]], [[DELAY_A2]] : !ltl.sequence, !ltl.sequence, !ltl.sequence
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[CONCAT_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[CONCAT_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) a ##[+] b ##[3:5] a);
 
 
@@ -2841,44 +2846,48 @@ module ConcurrentAssert(input clk);
   // CHECK: [[READ_A:%.+]] = moore.read [[A]] : ref<i1>
   // CHECK: [[CONV_A:%.+]] = moore.to_builtin_int [[READ_A]] : i1
   // CHECK: [[REPEAT_OP:%.+]] = ltl.repeat [[CONV_A]], 0 : i1
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[REPEAT_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[REPEAT_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) always a);
 
   // CHECK-NOT: moore.procedure always
   // CHECK: [[READ_A:%.+]] = moore.read [[A]] : ref<i1>
   // CHECK: [[CONV_A:%.+]] = moore.to_builtin_int [[READ_A]] : i1
   // CHECK: [[REPEAT_OP:%.+]] = ltl.repeat [[CONV_A]], 2, 1 : i1
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[REPEAT_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[REPEAT_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) always [2:3] a);
 
   // CHECK-NOT: moore.procedure always
   // CHECK: [[READ_A:%.+]] = moore.read [[A]] : ref<i1>
   // CHECK: [[CONV_A:%.+]] = moore.to_builtin_int [[READ_A]] : i1
   // CHECK: [[DELAY_OP:%.+]] = ltl.delay [[CONV_A]], 1, 0 : i1
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[DELAY_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[DELAY_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) nexttime a);
 
   // CHECK-NOT: moore.procedure always
   // CHECK: [[READ_A:%.+]] = moore.read [[A]] : ref<i1>
   // CHECK: [[CONV_A:%.+]] = moore.to_builtin_int [[READ_A]] : i1
   // CHECK: [[DELAY_OP:%.+]] = ltl.delay [[CONV_A]], 5, 0 : i1
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[DELAY_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[DELAY_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) nexttime [5] a);
 
 
@@ -2933,11 +2942,12 @@ module ConcurrentAssert(input clk);
   // CHECK: [[CONV_B:%.+]] = moore.to_builtin_int [[READ_B_INT]] : i1
   // CHECK: [[REPEAT_A:%.+]] = ltl.repeat [[CONV_A]], 0 : i1
   // CHECK: [[INTER_OP:%.+]] = ltl.intersect [[REPEAT_A]], [[CONV_B]] : !ltl.sequence, i1
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[INTER_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[INTER_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) a throughout b);
 
   // CHECK-NOT: moore.procedure always
@@ -2952,11 +2962,12 @@ module ConcurrentAssert(input clk);
   // CHECK: [[DELAY_A:%.+]] = ltl.delay [[CONV_A]], 1, 0 : i1
   // CHECK: [[CONCAT_OP:%.+]] = ltl.concat [[DELAY_RT]], [[DELAY_A]], [[CONST_T]] : !ltl.sequence, !ltl.sequence, i1
   // CHECK: [[INTER_OP:%.+]] = ltl.intersect [[CONCAT_OP]], [[CONV_B]] : !ltl.sequence, i1
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[INTER_OP]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[INTER_OP]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   assert property (@(posedge clk) a within b);
 
   // CHECK-NOT: moore.procedure always
@@ -3109,11 +3120,12 @@ module ConcurrentAssert(input clk);
   // CHECK: [[B:%.+]] = moore.to_builtin_int [[TMP_INT]] : i1
   // CHECK: [[DB:%.+]] = ltl.delay [[B]], 1, 0 : i1
   // CHECK: [[RES:%.+]] = ltl.concat [[DA]], [[DB]] : !ltl.sequence, !ltl.sequence
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[RES]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[RES]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   sequence s1;
     a ##1 b;
   endsequence
@@ -3131,11 +3143,12 @@ module ConcurrentAssert(input clk);
   // CHECK: [[OP3:%.+]] = ltl.delay [[B]], 1, 0 : i1
   // CHECK: [[OP4:%.+]] = ltl.concat [[OP2]], [[OP3]], [[TRUE]] : !ltl.sequence, !ltl.sequence, i1
   // CHECK: [[RES:%.+]] = ltl.intersect [[OP4]], [[A]] : !ltl.sequence, i1
+  // CHECK: [[WEAK:%.+]] = ltl.weak [[RES]] : !ltl.sequence
   // CHECK: [[READ_CLK:%.+]] = moore.read [[CLK]] : net<l1>
   // CHECK: [[READ_CLK_INT:%.+]] = moore.logic_to_int [[READ_CLK]] : l1
   // CHECK: [[CONV_CLK:%.+]] = moore.to_builtin_int [[READ_CLK_INT]] : i1
-  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[RES]], posedge [[CONV_CLK]] : !ltl.sequence
-  // CHECK: verif.assert [[CLK_OP]] : !ltl.sequence
+  // CHECK: [[CLK_OP:%.+]] = ltl.clock [[WEAK]], posedge [[CONV_CLK]] : !ltl.property
+  // CHECK: verif.assert [[CLK_OP]] : !ltl.property
   sequence s2(x, y);
     x within y;
   endsequence

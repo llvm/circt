@@ -33,9 +33,11 @@ struct AssertionExprVisitor {
   Context &context;
   Location loc;
   OpBuilder &builder;
+  bool isStrong;
 
-  AssertionExprVisitor(Context &context, Location loc)
-      : context(context), loc(loc), builder(context.builder) {}
+  AssertionExprVisitor(Context &context, Location loc, bool isStrong)
+      : context(context), loc(loc), builder(context.builder),
+        isStrong(isStrong) {}
 
   /// Helper to convert a range (min, optional max) to MLIR integer attributes
   std::pair<mlir::IntegerAttr, mlir::IntegerAttr>
@@ -86,7 +88,8 @@ struct AssertionExprVisitor {
 
   Value visit(const slang::ast::SimpleAssertionExpr &expr) {
     // Handle expression
-    auto value = context.convertRvalueExpression(expr.expr);
+    auto value = context.convertRvalueExpression(expr.expr, /*requiredType=*/{},
+                                                 isStrong);
     if (!value)
       return {};
     auto loc = context.convertLocation(expr.expr.sourceRange);
@@ -119,8 +122,8 @@ struct AssertionExprVisitor {
     SmallVector<Value> sequenceElements;
 
     for (const auto &concatElement : expr.elements) {
-      Value sequenceValue =
-          context.convertAssertionExpression(*concatElement.sequence, loc);
+      Value sequenceValue = context.convertAssertionExpression(
+          *concatElement.sequence, loc, isStrong);
       if (!sequenceValue)
         return {};
 
@@ -138,7 +141,7 @@ struct AssertionExprVisitor {
   }
 
   Value visit(const slang::ast::UnaryAssertionExpr &expr) {
-    auto value = context.convertAssertionExpression(expr.expr, loc);
+    auto value = context.convertAssertionExpression(expr.expr, loc, isStrong);
     if (!value)
       return {};
     using slang::ast::UnaryAssertionOperator;
@@ -181,12 +184,19 @@ struct AssertionExprVisitor {
   }
 
   Value visit(const slang::ast::BinaryAssertionExpr &expr) {
-    auto lhs = context.convertAssertionExpression(expr.left, loc);
-    auto rhs = context.convertAssertionExpression(expr.right, loc);
+    using slang::ast::BinaryAssertionOperator;
+    auto lhs = context.convertAssertionExpression(expr.left, loc, isStrong);
+    // Only the consequent of an implication is a property.
+    bool isImplication =
+        expr.op == BinaryAssertionOperator::OverlappedImplication ||
+        expr.op == BinaryAssertionOperator::NonOverlappedImplication;
+    auto rhs =
+        isImplication
+            ? context.convertPropertyExpression(expr.right, loc, isStrong)
+            : context.convertAssertionExpression(expr.right, loc, isStrong);
     if (!lhs || !rhs)
       return {};
     SmallVector<Value, 2> operands = {lhs, rhs};
-    using slang::ast::BinaryAssertionOperator;
     switch (expr.op) {
     case BinaryAssertionOperator::And:
       return ltl::AndOp::create(builder, loc, operands);
@@ -280,7 +290,8 @@ struct AssertionExprVisitor {
   }
 
   Value visit(const slang::ast::ClockingAssertionExpr &expr) {
-    auto assertionExpr = context.convertAssertionExpression(expr.expr, loc);
+    auto assertionExpr =
+        context.convertAssertionExpression(expr.expr, loc, isStrong);
     if (!assertionExpr)
       return {};
     return context.convertLTLTimingControl(expr.clocking, assertionExpr);
@@ -511,9 +522,28 @@ Value Context::convertSampledValueCallExpression(
 }
 
 Value Context::convertAssertionExpression(const slang::ast::AssertionExpr &expr,
-                                          Location loc) {
-  AssertionExprVisitor visitor{*this, loc};
+                                          Location loc, bool isStrong) {
+  AssertionExprVisitor visitor{*this, loc, isStrong};
   return expr.visit(visitor);
+}
+
+Value Context::convertPropertyExpression(const slang::ast::AssertionExpr &expr,
+                                         Location loc, bool isStrong) {
+  // Keep the clock outside the property so Verif can fold it into the check.
+  if (auto *clocking = expr.as_if<slang::ast::ClockingAssertionExpr>()) {
+    auto property = convertPropertyExpression(clocking->expr, loc, isStrong);
+    if (!property)
+      return {};
+    return convertLTLTimingControl(clocking->clocking, property);
+  }
+
+  auto value = convertAssertionExpression(expr, loc, isStrong);
+  if (!value || !mlir::isa<ltl::SequenceType>(value.getType()))
+    return value;
+
+  if (isStrong)
+    return ltl::StrongOp::create(builder, loc, value);
+  return ltl::WeakOp::create(builder, loc, value);
 }
 // NOLINTEND(misc-no-recursion)
 

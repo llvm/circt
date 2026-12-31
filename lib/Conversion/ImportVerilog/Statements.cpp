@@ -993,6 +993,20 @@ struct StmtVisitor {
 
   // Handle concurrent assertion statements.
   LogicalResult visit(const slang::ast::ConcurrentAssertionStatement &stmt) {
+    // A sequence used as a property defaults to weak for assert and assume.
+    bool isStrong = false;
+    switch (stmt.assertionKind) {
+    case slang::ast::AssertionKind::Assert:
+    case slang::ast::AssertionKind::Assume:
+      break;
+    case slang::ast::AssertionKind::CoverProperty:
+      isStrong = true;
+      break;
+    default:
+      // Unsupported assertion kinds are diagnosed below.
+      break;
+    }
+
     auto loc = context.convertLocation(stmt.sourceRange);
 
     // Check for a `disable iff` expression:
@@ -1025,12 +1039,15 @@ struct StmtVisitor {
       if (clocking) {
         auto clockingExpr = slang::ast::ClockingAssertionExpr(
             clocking->clocking, disableIff->expr);
-        property = context.convertAssertionExpression(clockingExpr, loc);
+        property =
+            context.convertPropertyExpression(clockingExpr, loc, isStrong);
       } else {
-        property = context.convertAssertionExpression(disableIff->expr, loc);
+        property =
+            context.convertPropertyExpression(disableIff->expr, loc, isStrong);
       }
     } else {
-      property = context.convertAssertionExpression(stmt.propertySpec, loc);
+      property =
+          context.convertPropertyExpression(stmt.propertySpec, loc, isStrong);
     }
 
     if (!property)
