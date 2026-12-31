@@ -709,13 +709,44 @@ private:
 
   void emitUninferredWidthError(VarExpr *var);
 
-  LinIneq checkCycles(VarExpr *var, Expr *expr,
-                      SmallPtrSetImpl<Expr *> &seenVars,
-                      InFlightDiagnostic *reportInto = nullptr,
-                      unsigned indent = 1);
+  std::pair<LinIneq, bool>
+  checkCycles(VarExpr *var, Expr *expr, SmallPtrSetImpl<Expr *> &seenVars,
+              const DenseMap<Expr *, LinIneq> *globalTrivialMemo = nullptr,
+              DenseMap<Expr *, LinIneq> *perVarMemo = nullptr,
+              InFlightDiagnostic *reportInto = nullptr,
+              SmallPtrSetImpl<Expr *> *reportedExprs = nullptr,
+              bool externalRoot = false, unsigned indent = 1);
 };
 
 } // namespace
+
+/// Invoke `fn` on each direct child expression traversed by `checkCycles`.
+static void forEachConstraintChild(Expr *expr,
+                                   llvm::function_ref<void(Expr *)> fn) {
+  switch (expr->getKind()) {
+  case Expr::Kind::Var:
+    if (auto *constraint = cast<VarExpr>(expr)->constraint)
+      fn(constraint);
+    return;
+  case Expr::Kind::Id:
+    fn(cast<IdExpr>(expr)->arg);
+    return;
+  case Expr::Kind::Pow:
+    fn(cast<PowExpr>(expr)->arg);
+    return;
+  case Expr::Kind::Add:
+  case Expr::Kind::Max:
+  case Expr::Kind::Min: {
+    auto *bin = static_cast<BinaryExpr *>(expr);
+    fn(bin->lhs());
+    fn(bin->rhs());
+    return;
+  }
+  case Expr::Kind::Known:
+  case Expr::Kind::Derived:
+    return;
+  }
+}
 
 /// Print all constraints in the solver to an output stream.
 #if !defined(NDEBUG) || defined(LLVM_ENABLE_DUMP)
@@ -741,72 +772,102 @@ inline llvm::raw_ostream &operator<<(llvm::raw_ostream &os, const LinIneq &l) {
 /// used as a recursion breaker. Occurrences of `var` itself within the
 /// expression are mapped to the `a` coefficient in the inequality. Any other
 /// variables are substituted and, in the presence of a recursion in a variable
-/// other than `var`, treated as zero. `info` is a mapping from constraint
-/// expressions to values and operations that produced the expression, and is
-/// used during error reporting. If `reportInto` is present, the function will
-/// additionally attach unsatisfiable inequalities as notes to the diagnostic as
-/// it encounters them.
-LinIneq ConstraintSolver::checkCycles(VarExpr *var, Expr *expr,
-                                      SmallPtrSetImpl<Expr *> &seenVars,
-                                      InFlightDiagnostic *reportInto,
-                                      unsigned indent) {
-  auto ineq =
-      TypeSwitch<Expr *, LinIneq>(expr)
-          .Case<KnownExpr>(
-              [&](auto *expr) { return LinIneq(expr->getValue()); })
-          .Case<VarExpr>([&](auto *expr) {
+/// other than `var`, treated as zero. Returns the computed inequality together
+/// with a boolean indicating whether any variable other than `var` hit a
+/// recursion in `seenVars`; results with `hitOtherCycle == false` depend only
+/// on `var` and are safely memoized in `perVarMemo`. If `globalTrivialMemo` is
+/// provided, expressions belonging to trivial SCCs are looked up directly in
+/// O(1). If `reportInto` is present, the function will additionally attach
+/// unsatisfiable inequalities as notes to the diagnostic as it encounters them
+/// (at most once per expression when `reportedExprs` is provided).
+std::pair<LinIneq, bool> ConstraintSolver::checkCycles(
+    VarExpr *var, Expr *expr, SmallPtrSetImpl<Expr *> &seenVars,
+    const DenseMap<Expr *, LinIneq> *globalTrivialMemo,
+    DenseMap<Expr *, LinIneq> *perVarMemo, InFlightDiagnostic *reportInto,
+    SmallPtrSetImpl<Expr *> *reportedExprs, bool externalRoot,
+    unsigned indent) {
+  if (globalTrivialMemo) {
+    if (auto it = globalTrivialMemo->find(expr); it != globalTrivialMemo->end())
+      return {it->second, false};
+  }
+  if (perVarMemo) {
+    if (auto it = perVarMemo->find(expr); it != perVarMemo->end())
+      return {it->second, false};
+  }
+
+  auto [ineq, hitOtherCycle] =
+      TypeSwitch<Expr *, std::pair<LinIneq, bool>>(expr)
+          .Case<KnownExpr>([&](auto *expr) {
+            return std::make_pair(LinIneq(expr->getValue()), false);
+          })
+          .Case<VarExpr>([&](auto *expr) -> std::pair<LinIneq, bool> {
             if (expr == var)
-              return LinIneq(1, 0); // x >= 1*x + 0
+              return {externalRoot ? LinIneq(0) : LinIneq(1, 0),
+                      false}; // x >= 1*x + 0 (or 0 when breaking external root)
+            if (!expr->constraint)
+              // Count unconstrained variables as `x >= 0`.
+              return {LinIneq(0), false};
             if (!seenVars.insert(expr).second)
               // Count recursions in other variables as 0. This is sane
               // since the cycle is either breakable, in which case the
               // recursion does not modify the resulting value of the
               // variable, or it is not breakable and will be caught by
               // this very function once it is called on that variable.
-              return LinIneq(0);
-            if (!expr->constraint)
-              // Count unconstrained variables as `x >= 0`.
-              return LinIneq(0);
-            auto l = checkCycles(var, expr->constraint, seenVars, reportInto,
-                                 indent + 1);
+              return {LinIneq(0), true};
+            auto res = checkCycles(var, expr->constraint, seenVars,
+                                   globalTrivialMemo, perVarMemo, reportInto,
+                                   reportedExprs, externalRoot, indent + 1);
             seenVars.erase(expr);
-            return l;
+            return res;
           })
           .Case<IdExpr>([&](auto *expr) {
-            return checkCycles(var, expr->arg, seenVars, reportInto,
-                               indent + 1);
+            return checkCycles(var, expr->arg, seenVars, globalTrivialMemo,
+                               perVarMemo, reportInto, reportedExprs,
+                               externalRoot, indent + 1);
           })
-          .Case<PowExpr>([&](auto *expr) {
+          .Case<PowExpr>([&](auto *expr) -> std::pair<LinIneq, bool> {
             // If we can evaluate `2**arg` to a sensible constant, do
             // so. This is the case if a == 0 and c < 31 such that 2**c is
             // representable.
-            auto arg =
-                checkCycles(var, expr->arg, seenVars, reportInto, indent + 1);
+            auto [arg, hit] = checkCycles(
+                var, expr->arg, seenVars, globalTrivialMemo, perVarMemo,
+                reportInto, reportedExprs, externalRoot, indent + 1);
             if (arg.recScale != 0 || arg.nonrecBias < 0 || arg.nonrecBias >= 31)
-              return LinIneq::unsat();
-            return LinIneq(1 << arg.nonrecBias); // x >= 2**arg
+              return {LinIneq::unsat(), hit};
+            return {LinIneq(1 << arg.nonrecBias), hit}; // x >= 2**arg
           })
           .Case<AddExpr>([&](auto *expr) {
-            return LinIneq::add(
-                checkCycles(var, expr->lhs(), seenVars, reportInto, indent + 1),
-                checkCycles(var, expr->rhs(), seenVars, reportInto,
-                            indent + 1));
+            auto [lhs, lhsHit] = checkCycles(
+                var, expr->lhs(), seenVars, globalTrivialMemo, perVarMemo,
+                reportInto, reportedExprs, externalRoot, indent + 1);
+            auto [rhs, rhsHit] = checkCycles(
+                var, expr->rhs(), seenVars, globalTrivialMemo, perVarMemo,
+                reportInto, reportedExprs, externalRoot, indent + 1);
+            return std::make_pair(LinIneq::add(lhs, rhs), lhsHit || rhsHit);
           })
           .Case<MaxExpr, MinExpr>([&](auto *expr) {
             // Combine the inequalities of the LHS and RHS into a single overly
             // pessimistic inequality. We treat `MinExpr` the same as `MaxExpr`,
             // since `max(a,b)` is an upper bound to `min(a,b)`.
-            return LinIneq::max(
-                checkCycles(var, expr->lhs(), seenVars, reportInto, indent + 1),
-                checkCycles(var, expr->rhs(), seenVars, reportInto,
-                            indent + 1));
+            auto [lhs, lhsHit] = checkCycles(
+                var, expr->lhs(), seenVars, globalTrivialMemo, perVarMemo,
+                reportInto, reportedExprs, externalRoot, indent + 1);
+            auto [rhs, rhsHit] = checkCycles(
+                var, expr->rhs(), seenVars, globalTrivialMemo, perVarMemo,
+                reportInto, reportedExprs, externalRoot, indent + 1);
+            return std::make_pair(LinIneq::max(lhs, rhs), lhsHit || rhsHit);
           })
-          .Default([](auto) { return LinIneq::unsat(); });
+          .Default(
+              [](auto) { return std::make_pair(LinIneq::unsat(), false); });
+
+  if (perVarMemo && !hitOtherCycle)
+    (*perVarMemo)[expr] = ineq;
 
   // If we were passed an in-flight diagnostic and the current inequality is
   // unsatisfiable, attach notes to the diagnostic indicating the values or
   // operations that contributed to this part of the constraint expression.
-  if (reportInto && !ineq.sat()) {
+  if (reportInto && !ineq.sat() &&
+      (!reportedExprs || reportedExprs->insert(expr).second)) {
     auto report = [&](Location loc) {
       auto &note = reportInto->attachNote(loc);
       note << "constrained width W >= ";
@@ -830,7 +891,7 @@ LinIneq ConstraintSolver::checkCycles(VarExpr *var, Expr *expr,
     LLVM_DEBUG(llvm::dbgs().indent(indent * 2)
                << "- Visited " << *expr << ": " << ineq << "\n");
 
-  return ineq;
+  return {ineq, hitOtherCycle};
 }
 
 using ExprSolution = std::pair<std::optional<int32_t>, bool>;
@@ -1020,6 +1081,147 @@ LogicalResult ConstraintSolver::solve() {
   SmallPtrSet<Expr *, 16> seenVars;
   bool anyFailed = false;
 
+  // Run iterative Tarjan's SCC algorithm over the constraint expression graph
+  // in O(V + E). Expressions in trivial SCCs (size 1, no self-loop) cannot
+  // reach any active recursion ancestor or target variable, so their LinIneq
+  // is completely independent of `var` and `seenVars` and can be memoized
+  // globally in reverse topological order (preserving acyclic PowExpr overflow
+  // checks).
+  DenseMap<Expr *, uint32_t> tarjanIndex;
+  DenseMap<Expr *, uint32_t> tarjanLowlink;
+  DenseSet<Expr *> onTarjanStack;
+  SmallVector<Expr *> tarjanStack;
+  SmallVector<Expr *> trivialTopoOrder;
+  uint32_t nextTarjanIndex = 1;
+
+  struct TarjanFrame {
+    Expr *node;
+    SmallVector<Expr *, 2> children;
+    uint32_t childIdx = 0;
+  };
+  SmallVector<TarjanFrame> dfsStack;
+
+  auto pushTarjanNode = [&](Expr *node) {
+    tarjanIndex[node] = tarjanLowlink[node] = nextTarjanIndex++;
+    tarjanStack.push_back(node);
+    onTarjanStack.insert(node);
+    TarjanFrame frame{node, {}, 0};
+    forEachConstraintChild(node, [&](Expr *c) { frame.children.push_back(c); });
+    dfsStack.push_back(std::move(frame));
+  };
+
+  for (auto *root : varExprs) {
+    if (!root->constraint || tarjanIndex.count(root))
+      continue;
+    pushTarjanNode(root);
+    while (!dfsStack.empty()) {
+      auto &frame = dfsStack.back();
+      if (frame.childIdx < frame.children.size()) {
+        Expr *child = frame.children[frame.childIdx++];
+        auto it = tarjanIndex.find(child);
+        if (it == tarjanIndex.end()) {
+          pushTarjanNode(child);
+        } else if (onTarjanStack.contains(child)) {
+          auto &low = tarjanLowlink[frame.node];
+          low = std::min(low, it->second);
+        }
+      } else {
+        Expr *node = frame.node;
+        uint32_t nodeIdx = tarjanIndex[node];
+        uint32_t nodeLow = tarjanLowlink[node];
+        dfsStack.pop_back();
+        if (!dfsStack.empty()) {
+          auto &parentLow = tarjanLowlink[dfsStack.back().node];
+          parentLow = std::min(parentLow, nodeLow);
+        }
+        if (nodeLow == nodeIdx) {
+          SmallVector<Expr *, 4> sccNodes;
+          while (true) {
+            Expr *w = tarjanStack.pop_back_val();
+            onTarjanStack.erase(w);
+            sccNodes.push_back(w);
+            if (w == node)
+              break;
+          }
+          bool trivial = (sccNodes.size() == 1);
+          if (trivial) {
+            forEachConstraintChild(node, [&](Expr *c) {
+              if (c == node)
+                trivial = false;
+            });
+          }
+          if (trivial)
+            trivialTopoOrder.push_back(node);
+        }
+      }
+    }
+  }
+
+  // Evaluate every trivial-SCC expression once in reverse topological order
+  // (children before parents). If a trivial-SCC expression references a node
+  // inside a downstream non-trivial SCC, evaluate that entry point once with
+  // `var = nullptr` and empty `seenVars`, caching it in `externalSCCMemo`.
+  DenseMap<Expr *, LinIneq> globalTrivialMemo;
+  DenseMap<Expr *, LinIneq> externalSCCMemo;
+  DenseMap<Expr *, LinIneq> perVarMemo;
+
+  auto evalTrivialChild = [&](Expr *child) -> LinIneq {
+    if (auto it = globalTrivialMemo.find(child); it != globalTrivialMemo.end())
+      return it->second;
+    if (auto it = externalSCCMemo.find(child); it != externalSCCMemo.end())
+      return it->second;
+    perVarMemo.clear();
+    seenVars.clear();
+    LinIneq ineq;
+    if (auto *childVar = dyn_cast<VarExpr>(child)) {
+      if (!childVar->constraint) {
+        ineq = LinIneq(0);
+      } else {
+        seenVars.insert(childVar);
+        ineq = checkCycles(childVar, childVar->constraint, seenVars,
+                           &globalTrivialMemo, &perVarMemo,
+                           /*reportInto=*/nullptr, /*reportedExprs=*/nullptr,
+                           /*externalRoot=*/true)
+                   .first;
+      }
+    } else {
+      ineq = checkCycles(/*var=*/nullptr, child, seenVars, &globalTrivialMemo,
+                         &perVarMemo)
+                 .first;
+    }
+    seenVars.clear();
+    externalSCCMemo[child] = ineq;
+    return ineq;
+  };
+
+  for (Expr *expr : trivialTopoOrder) {
+    LinIneq ineq =
+        TypeSwitch<Expr *, LinIneq>(expr)
+            .Case<KnownExpr>([&](auto *e) { return LinIneq(e->getValue()); })
+            .Case<VarExpr>([&](auto *e) {
+              return e->constraint ? evalTrivialChild(e->constraint)
+                                   : LinIneq(0);
+            })
+            .Case<IdExpr>([&](auto *e) { return evalTrivialChild(e->arg); })
+            .Case<PowExpr>([&](auto *e) {
+              auto arg = evalTrivialChild(e->arg);
+              if (arg.recScale != 0 || arg.nonrecBias < 0 ||
+                  arg.nonrecBias >= 31)
+                return LinIneq::unsat();
+              return LinIneq(1 << arg.nonrecBias);
+            })
+            .Case<AddExpr>([&](auto *e) {
+              return LinIneq::add(evalTrivialChild(e->lhs()),
+                                  evalTrivialChild(e->rhs()));
+            })
+            .Case<MaxExpr, MinExpr>([&](auto *e) {
+              return LinIneq::max(evalTrivialChild(e->lhs()),
+                                  evalTrivialChild(e->rhs()));
+            })
+            .Default([](auto) { return LinIneq::unsat(); });
+    globalTrivialMemo[expr] = ineq;
+  }
+
   for (auto *var : varExprs) {
     if (!var->constraint)
       continue;
@@ -1028,10 +1230,19 @@ LogicalResult ConstraintSolver::solve() {
 
     // Canonicalize the variable's constraint expression into a form that allows
     // us to easily determine if any recursion leads to an unsatisfiable
-    // constraint. The `seenVars` set acts as a recursion breaker.
-    seenVars.insert(var);
-    auto ineq = checkCycles(var, var->constraint, seenVars);
-    seenVars.clear();
+    // constraint. Trivial-SCC variables are looked up directly in O(1);
+    // non-trivial SCC variables use per-variable memoization.
+    LinIneq ineq;
+    if (auto it = globalTrivialMemo.find(var); it != globalTrivialMemo.end()) {
+      ineq = it->second;
+    } else {
+      perVarMemo.clear();
+      seenVars.insert(var);
+      ineq = checkCycles(var, var->constraint, seenVars, &globalTrivialMemo,
+                         &perVarMemo)
+                 .first;
+      seenVars.clear();
+    }
 
     // If the constraint is satisfiable, we're done.
     // TODO: It's possible that this result is already sufficient to arrive at a
@@ -1061,8 +1272,15 @@ LogicalResult ConstraintSolver::solve() {
       diag << "is constrained to be wider than itself";
 
       // Re-run the cycle checking, but this time reporting into the diagnostic.
+      // Omit `globalTrivialMemo` so trivial-SCC expressions (e.g. acyclic
+      // `dshl` overflow) still emit notes, while keeping `perVarMemo` and
+      // `reportedExprs` to prevent exponential duplicate notes on diamonds.
+      perVarMemo.clear();
+      SmallPtrSet<Expr *, 16> reportedExprs;
       seenVars.insert(var);
-      checkCycles(var, var->constraint, seenVars, &diag);
+      checkCycles(var, var->constraint, seenVars,
+                  /*globalTrivialMemo=*/nullptr, &perVarMemo, &diag,
+                  &reportedExprs);
       seenVars.clear();
     }
   }

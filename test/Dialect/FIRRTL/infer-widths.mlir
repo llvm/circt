@@ -1034,4 +1034,330 @@ firrtl.circuit "Foo" {
   firrtl.module private @NullaryCat() {
     %0 = firrtl.cat : () -> !firrtl.uint<0>
   }
+
+  // https://github.com/llvm/circt/issues/6742
+  // Deep diamond width-constraint DAG should complete in linear time rather
+  // than exponential O(2^D) during cycle checking.
+  // CHECK-LABEL: firrtl.module private @Issue6742DiamondShlXor
+  // CHECK-SAME: out %out: !firrtl.uint<66>
+  firrtl.module private @Issue6742DiamondShlXor(in %data: !firrtl.uint<2>, out %out: !firrtl.uint) {
+    %w_0 = firrtl.wire : !firrtl.uint
+    %w_1 = firrtl.wire : !firrtl.uint
+    %w_2 = firrtl.wire : !firrtl.uint
+    %w_3 = firrtl.wire : !firrtl.uint
+    %w_4 = firrtl.wire : !firrtl.uint
+    %w_5 = firrtl.wire : !firrtl.uint
+    %w_6 = firrtl.wire : !firrtl.uint
+    %w_7 = firrtl.wire : !firrtl.uint
+    %w_8 = firrtl.wire : !firrtl.uint
+    %w_9 = firrtl.wire : !firrtl.uint
+    %w_10 = firrtl.wire : !firrtl.uint
+    %w_11 = firrtl.wire : !firrtl.uint
+    %w_12 = firrtl.wire : !firrtl.uint
+    %w_13 = firrtl.wire : !firrtl.uint
+    %w_14 = firrtl.wire : !firrtl.uint
+    %w_15 = firrtl.wire : !firrtl.uint
+    %w_16 = firrtl.wire : !firrtl.uint
+    %w_17 = firrtl.wire : !firrtl.uint
+    %w_18 = firrtl.wire : !firrtl.uint
+    %w_19 = firrtl.wire : !firrtl.uint
+    %w_20 = firrtl.wire : !firrtl.uint
+    %w_21 = firrtl.wire : !firrtl.uint
+    %w_22 = firrtl.wire : !firrtl.uint
+    %w_23 = firrtl.wire : !firrtl.uint
+    %w_24 = firrtl.wire : !firrtl.uint
+    %w_25 = firrtl.wire : !firrtl.uint
+    %w_26 = firrtl.wire : !firrtl.uint
+    %w_27 = firrtl.wire : !firrtl.uint
+    %w_28 = firrtl.wire : !firrtl.uint
+    %w_29 = firrtl.wire : !firrtl.uint
+    %w_30 = firrtl.wire : !firrtl.uint
+    %w_31 = firrtl.wire : !firrtl.uint
+    %w_32 = firrtl.wire : !firrtl.uint
+    %w_33 = firrtl.wire : !firrtl.uint
+    %w_34 = firrtl.wire : !firrtl.uint
+    %w_35 = firrtl.wire : !firrtl.uint
+    %w_36 = firrtl.wire : !firrtl.uint
+    %w_37 = firrtl.wire : !firrtl.uint
+    %w_38 = firrtl.wire : !firrtl.uint
+    %w_39 = firrtl.wire : !firrtl.uint
+    %w_40 = firrtl.wire : !firrtl.uint
+    %w_41 = firrtl.wire : !firrtl.uint
+    %w_42 = firrtl.wire : !firrtl.uint
+    %w_43 = firrtl.wire : !firrtl.uint
+    %w_44 = firrtl.wire : !firrtl.uint
+    %w_45 = firrtl.wire : !firrtl.uint
+    %w_46 = firrtl.wire : !firrtl.uint
+    %w_47 = firrtl.wire : !firrtl.uint
+    %w_48 = firrtl.wire : !firrtl.uint
+    %w_49 = firrtl.wire : !firrtl.uint
+    %w_50 = firrtl.wire : !firrtl.uint
+    %w_51 = firrtl.wire : !firrtl.uint
+    %w_52 = firrtl.wire : !firrtl.uint
+    %w_53 = firrtl.wire : !firrtl.uint
+    %w_54 = firrtl.wire : !firrtl.uint
+    %w_55 = firrtl.wire : !firrtl.uint
+    %w_56 = firrtl.wire : !firrtl.uint
+    %w_57 = firrtl.wire : !firrtl.uint
+    %w_58 = firrtl.wire : !firrtl.uint
+    %w_59 = firrtl.wire : !firrtl.uint
+    %w_60 = firrtl.wire : !firrtl.uint
+    %w_61 = firrtl.wire : !firrtl.uint
+    %w_62 = firrtl.wire : !firrtl.uint
+    %w_63 = firrtl.wire : !firrtl.uint
+    %s_0 = firrtl.shl %data, 1 : (!firrtl.uint<2>) -> !firrtl.uint<3>
+    %x_0 = firrtl.xor %data, %s_0 : (!firrtl.uint<2>, !firrtl.uint<3>) -> !firrtl.uint<3>
+    firrtl.connect %w_0, %x_0 : !firrtl.uint, !firrtl.uint<3>
+    %s_1 = firrtl.shl %w_0, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_1 = firrtl.xor %w_0, %s_1 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_1, %x_1 : !firrtl.uint, !firrtl.uint
+    %s_2 = firrtl.shl %w_1, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_2 = firrtl.xor %w_1, %s_2 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_2, %x_2 : !firrtl.uint, !firrtl.uint
+    %s_3 = firrtl.shl %w_2, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_3 = firrtl.xor %w_2, %s_3 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_3, %x_3 : !firrtl.uint, !firrtl.uint
+    %s_4 = firrtl.shl %w_3, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_4 = firrtl.xor %w_3, %s_4 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_4, %x_4 : !firrtl.uint, !firrtl.uint
+    %s_5 = firrtl.shl %w_4, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_5 = firrtl.xor %w_4, %s_5 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_5, %x_5 : !firrtl.uint, !firrtl.uint
+    %s_6 = firrtl.shl %w_5, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_6 = firrtl.xor %w_5, %s_6 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_6, %x_6 : !firrtl.uint, !firrtl.uint
+    %s_7 = firrtl.shl %w_6, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_7 = firrtl.xor %w_6, %s_7 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_7, %x_7 : !firrtl.uint, !firrtl.uint
+    %s_8 = firrtl.shl %w_7, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_8 = firrtl.xor %w_7, %s_8 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_8, %x_8 : !firrtl.uint, !firrtl.uint
+    %s_9 = firrtl.shl %w_8, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_9 = firrtl.xor %w_8, %s_9 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_9, %x_9 : !firrtl.uint, !firrtl.uint
+    %s_10 = firrtl.shl %w_9, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_10 = firrtl.xor %w_9, %s_10 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_10, %x_10 : !firrtl.uint, !firrtl.uint
+    %s_11 = firrtl.shl %w_10, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_11 = firrtl.xor %w_10, %s_11 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_11, %x_11 : !firrtl.uint, !firrtl.uint
+    %s_12 = firrtl.shl %w_11, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_12 = firrtl.xor %w_11, %s_12 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_12, %x_12 : !firrtl.uint, !firrtl.uint
+    %s_13 = firrtl.shl %w_12, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_13 = firrtl.xor %w_12, %s_13 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_13, %x_13 : !firrtl.uint, !firrtl.uint
+    %s_14 = firrtl.shl %w_13, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_14 = firrtl.xor %w_13, %s_14 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_14, %x_14 : !firrtl.uint, !firrtl.uint
+    %s_15 = firrtl.shl %w_14, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_15 = firrtl.xor %w_14, %s_15 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_15, %x_15 : !firrtl.uint, !firrtl.uint
+    %s_16 = firrtl.shl %w_15, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_16 = firrtl.xor %w_15, %s_16 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_16, %x_16 : !firrtl.uint, !firrtl.uint
+    %s_17 = firrtl.shl %w_16, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_17 = firrtl.xor %w_16, %s_17 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_17, %x_17 : !firrtl.uint, !firrtl.uint
+    %s_18 = firrtl.shl %w_17, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_18 = firrtl.xor %w_17, %s_18 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_18, %x_18 : !firrtl.uint, !firrtl.uint
+    %s_19 = firrtl.shl %w_18, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_19 = firrtl.xor %w_18, %s_19 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_19, %x_19 : !firrtl.uint, !firrtl.uint
+    %s_20 = firrtl.shl %w_19, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_20 = firrtl.xor %w_19, %s_20 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_20, %x_20 : !firrtl.uint, !firrtl.uint
+    %s_21 = firrtl.shl %w_20, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_21 = firrtl.xor %w_20, %s_21 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_21, %x_21 : !firrtl.uint, !firrtl.uint
+    %s_22 = firrtl.shl %w_21, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_22 = firrtl.xor %w_21, %s_22 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_22, %x_22 : !firrtl.uint, !firrtl.uint
+    %s_23 = firrtl.shl %w_22, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_23 = firrtl.xor %w_22, %s_23 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_23, %x_23 : !firrtl.uint, !firrtl.uint
+    %s_24 = firrtl.shl %w_23, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_24 = firrtl.xor %w_23, %s_24 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_24, %x_24 : !firrtl.uint, !firrtl.uint
+    %s_25 = firrtl.shl %w_24, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_25 = firrtl.xor %w_24, %s_25 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_25, %x_25 : !firrtl.uint, !firrtl.uint
+    %s_26 = firrtl.shl %w_25, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_26 = firrtl.xor %w_25, %s_26 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_26, %x_26 : !firrtl.uint, !firrtl.uint
+    %s_27 = firrtl.shl %w_26, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_27 = firrtl.xor %w_26, %s_27 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_27, %x_27 : !firrtl.uint, !firrtl.uint
+    %s_28 = firrtl.shl %w_27, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_28 = firrtl.xor %w_27, %s_28 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_28, %x_28 : !firrtl.uint, !firrtl.uint
+    %s_29 = firrtl.shl %w_28, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_29 = firrtl.xor %w_28, %s_29 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_29, %x_29 : !firrtl.uint, !firrtl.uint
+    %s_30 = firrtl.shl %w_29, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_30 = firrtl.xor %w_29, %s_30 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_30, %x_30 : !firrtl.uint, !firrtl.uint
+    %s_31 = firrtl.shl %w_30, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_31 = firrtl.xor %w_30, %s_31 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_31, %x_31 : !firrtl.uint, !firrtl.uint
+    %s_32 = firrtl.shl %w_31, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_32 = firrtl.xor %w_31, %s_32 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_32, %x_32 : !firrtl.uint, !firrtl.uint
+    %s_33 = firrtl.shl %w_32, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_33 = firrtl.xor %w_32, %s_33 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_33, %x_33 : !firrtl.uint, !firrtl.uint
+    %s_34 = firrtl.shl %w_33, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_34 = firrtl.xor %w_33, %s_34 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_34, %x_34 : !firrtl.uint, !firrtl.uint
+    %s_35 = firrtl.shl %w_34, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_35 = firrtl.xor %w_34, %s_35 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_35, %x_35 : !firrtl.uint, !firrtl.uint
+    %s_36 = firrtl.shl %w_35, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_36 = firrtl.xor %w_35, %s_36 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_36, %x_36 : !firrtl.uint, !firrtl.uint
+    %s_37 = firrtl.shl %w_36, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_37 = firrtl.xor %w_36, %s_37 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_37, %x_37 : !firrtl.uint, !firrtl.uint
+    %s_38 = firrtl.shl %w_37, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_38 = firrtl.xor %w_37, %s_38 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_38, %x_38 : !firrtl.uint, !firrtl.uint
+    %s_39 = firrtl.shl %w_38, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_39 = firrtl.xor %w_38, %s_39 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_39, %x_39 : !firrtl.uint, !firrtl.uint
+    %s_40 = firrtl.shl %w_39, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_40 = firrtl.xor %w_39, %s_40 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_40, %x_40 : !firrtl.uint, !firrtl.uint
+    %s_41 = firrtl.shl %w_40, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_41 = firrtl.xor %w_40, %s_41 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_41, %x_41 : !firrtl.uint, !firrtl.uint
+    %s_42 = firrtl.shl %w_41, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_42 = firrtl.xor %w_41, %s_42 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_42, %x_42 : !firrtl.uint, !firrtl.uint
+    %s_43 = firrtl.shl %w_42, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_43 = firrtl.xor %w_42, %s_43 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_43, %x_43 : !firrtl.uint, !firrtl.uint
+    %s_44 = firrtl.shl %w_43, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_44 = firrtl.xor %w_43, %s_44 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_44, %x_44 : !firrtl.uint, !firrtl.uint
+    %s_45 = firrtl.shl %w_44, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_45 = firrtl.xor %w_44, %s_45 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_45, %x_45 : !firrtl.uint, !firrtl.uint
+    %s_46 = firrtl.shl %w_45, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_46 = firrtl.xor %w_45, %s_46 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_46, %x_46 : !firrtl.uint, !firrtl.uint
+    %s_47 = firrtl.shl %w_46, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_47 = firrtl.xor %w_46, %s_47 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_47, %x_47 : !firrtl.uint, !firrtl.uint
+    %s_48 = firrtl.shl %w_47, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_48 = firrtl.xor %w_47, %s_48 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_48, %x_48 : !firrtl.uint, !firrtl.uint
+    %s_49 = firrtl.shl %w_48, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_49 = firrtl.xor %w_48, %s_49 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_49, %x_49 : !firrtl.uint, !firrtl.uint
+    %s_50 = firrtl.shl %w_49, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_50 = firrtl.xor %w_49, %s_50 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_50, %x_50 : !firrtl.uint, !firrtl.uint
+    %s_51 = firrtl.shl %w_50, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_51 = firrtl.xor %w_50, %s_51 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_51, %x_51 : !firrtl.uint, !firrtl.uint
+    %s_52 = firrtl.shl %w_51, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_52 = firrtl.xor %w_51, %s_52 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_52, %x_52 : !firrtl.uint, !firrtl.uint
+    %s_53 = firrtl.shl %w_52, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_53 = firrtl.xor %w_52, %s_53 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_53, %x_53 : !firrtl.uint, !firrtl.uint
+    %s_54 = firrtl.shl %w_53, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_54 = firrtl.xor %w_53, %s_54 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_54, %x_54 : !firrtl.uint, !firrtl.uint
+    %s_55 = firrtl.shl %w_54, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_55 = firrtl.xor %w_54, %s_55 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_55, %x_55 : !firrtl.uint, !firrtl.uint
+    %s_56 = firrtl.shl %w_55, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_56 = firrtl.xor %w_55, %s_56 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_56, %x_56 : !firrtl.uint, !firrtl.uint
+    %s_57 = firrtl.shl %w_56, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_57 = firrtl.xor %w_56, %s_57 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_57, %x_57 : !firrtl.uint, !firrtl.uint
+    %s_58 = firrtl.shl %w_57, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_58 = firrtl.xor %w_57, %s_58 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_58, %x_58 : !firrtl.uint, !firrtl.uint
+    %s_59 = firrtl.shl %w_58, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_59 = firrtl.xor %w_58, %s_59 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_59, %x_59 : !firrtl.uint, !firrtl.uint
+    %s_60 = firrtl.shl %w_59, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_60 = firrtl.xor %w_59, %s_60 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_60, %x_60 : !firrtl.uint, !firrtl.uint
+    %s_61 = firrtl.shl %w_60, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_61 = firrtl.xor %w_60, %s_61 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_61, %x_61 : !firrtl.uint, !firrtl.uint
+    %s_62 = firrtl.shl %w_61, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_62 = firrtl.xor %w_61, %s_62 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_62, %x_62 : !firrtl.uint, !firrtl.uint
+    %s_63 = firrtl.shl %w_62, 1 : (!firrtl.uint) -> !firrtl.uint
+    %x_63 = firrtl.xor %w_62, %s_63 : (!firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_63, %x_63 : !firrtl.uint, !firrtl.uint
+    firrtl.connect %out, %w_63 : !firrtl.uint, !firrtl.uint
+  }
+
+  // Intra-SCC breakable cyclic diamond should complete in polynomial time via
+  // per-variable memoization.
+  // CHECK-LABEL: firrtl.module private @Issue6742BreakableCyclicDiamond
+  // CHECK-SAME: out %out: !firrtl.uint<8>
+  firrtl.module private @Issue6742BreakableCyclicDiamond(
+      in %clk: !firrtl.clock, in %sel: !firrtl.uint<1>,
+      in %data: !firrtl.uint<8>, out %out: !firrtl.uint) {
+    %r = firrtl.reg %clk : !firrtl.clock, !firrtl.uint
+    %w_0 = firrtl.wire : !firrtl.uint
+    %w_1 = firrtl.wire : !firrtl.uint
+    %w_2 = firrtl.wire : !firrtl.uint
+    %w_3 = firrtl.wire : !firrtl.uint
+    %w_4 = firrtl.wire : !firrtl.uint
+    %w_5 = firrtl.wire : !firrtl.uint
+    %w_6 = firrtl.wire : !firrtl.uint
+    %w_7 = firrtl.wire : !firrtl.uint
+    %w_8 = firrtl.wire : !firrtl.uint
+    %w_9 = firrtl.wire : !firrtl.uint
+    %w_10 = firrtl.wire : !firrtl.uint
+    %w_11 = firrtl.wire : !firrtl.uint
+    %w_12 = firrtl.wire : !firrtl.uint
+    %w_13 = firrtl.wire : !firrtl.uint
+    %w_14 = firrtl.wire : !firrtl.uint
+    %w_15 = firrtl.wire : !firrtl.uint
+    %m_0 = firrtl.mux(%sel, %r, %r) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_0, %m_0 : !firrtl.uint, !firrtl.uint
+    %m_1 = firrtl.mux(%sel, %w_0, %w_0) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_1, %m_1 : !firrtl.uint, !firrtl.uint
+    %m_2 = firrtl.mux(%sel, %w_1, %w_1) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_2, %m_2 : !firrtl.uint, !firrtl.uint
+    %m_3 = firrtl.mux(%sel, %w_2, %w_2) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_3, %m_3 : !firrtl.uint, !firrtl.uint
+    %m_4 = firrtl.mux(%sel, %w_3, %w_3) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_4, %m_4 : !firrtl.uint, !firrtl.uint
+    %m_5 = firrtl.mux(%sel, %w_4, %w_4) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_5, %m_5 : !firrtl.uint, !firrtl.uint
+    %m_6 = firrtl.mux(%sel, %w_5, %w_5) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_6, %m_6 : !firrtl.uint, !firrtl.uint
+    %m_7 = firrtl.mux(%sel, %w_6, %w_6) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_7, %m_7 : !firrtl.uint, !firrtl.uint
+    %m_8 = firrtl.mux(%sel, %w_7, %w_7) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_8, %m_8 : !firrtl.uint, !firrtl.uint
+    %m_9 = firrtl.mux(%sel, %w_8, %w_8) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_9, %m_9 : !firrtl.uint, !firrtl.uint
+    %m_10 = firrtl.mux(%sel, %w_9, %w_9) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_10, %m_10 : !firrtl.uint, !firrtl.uint
+    %m_11 = firrtl.mux(%sel, %w_10, %w_10) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_11, %m_11 : !firrtl.uint, !firrtl.uint
+    %m_12 = firrtl.mux(%sel, %w_11, %w_11) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_12, %m_12 : !firrtl.uint, !firrtl.uint
+    %m_13 = firrtl.mux(%sel, %w_12, %w_12) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_13, %m_13 : !firrtl.uint, !firrtl.uint
+    %m_14 = firrtl.mux(%sel, %w_13, %w_13) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_14, %m_14 : !firrtl.uint, !firrtl.uint
+    %m_15 = firrtl.mux(%sel, %w_14, %w_14) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint) -> !firrtl.uint
+    firrtl.connect %w_15, %m_15 : !firrtl.uint, !firrtl.uint
+    %fb = firrtl.mux(%sel, %w_15, %data) : (!firrtl.uint<1>, !firrtl.uint, !firrtl.uint<8>) -> !firrtl.uint
+    firrtl.connect %r, %fb : !firrtl.uint, !firrtl.uint
+    firrtl.connect %out, %r : !firrtl.uint, !firrtl.uint
+  }
 }
