@@ -53,6 +53,33 @@ hw.module @bailOnRecursiveOps(in %a: i1, in %b: i1, out z0: i42, out z1: i1) {
   hw.output %z0, %z1 : i42, i1
 }
 
+// CHECK-LABEL: @bailOnRecursiveMuxChains
+hw.module @bailOnRecursiveMuxChains(in %a: i1, in %b: i1, in %c: i1, in %d: i1, in %y: i8, out z0: i8, out z1: i8, out z2: i8, out z3: i8) {
+  // CHECK: [[TMP:%.+]] = comb.mux %a, %y, [[TMP]] : i8
+  %0 = comb.mux %a, %y, %0 : i8
+  // CHECK: [[Z0:%.+]] = comb.mux %d, %y, [[TMP]] : i8
+  %z0 = comb.mux %d, %y, %0 : i8
+
+  // CHECK: [[Z1:%.+]] = comb.mux %d, %y, [[TMP1:%.+]] : i8
+  %z1 = comb.mux %d, %y, %1 : i8
+  %2 = comb.mux %b, %y, %3 : i8
+  %3 = comb.mux %c, %y, %1 : i8
+  // CHECK: [[OR:%.+]] = comb.or %a, %b, %c : i1
+  // CHECK: [[TMP1]] = comb.mux [[OR]], %y, [[TMP1]] : i8
+  %1 = comb.mux %a, %y, %2 : i8
+
+  // Multi-use cycle where every mux has more than one use.
+  // CHECK: [[Z2:%.+]] = comb.mux %d, %y, [[TMP4:%.+]] : i8
+  %z2 = comb.mux %d, %y, %4 : i8
+  // CHECK: [[TMP4]] = comb.mux %a, %y, [[TMP5:%.+]] : i8
+  %4 = comb.mux %a, %y, %5 : i8
+  // CHECK: [[TMP5]] = comb.mux %b, %y, [[TMP4]] : i8
+  %5 = comb.mux %b, %y, %4 : i8
+
+  // CHECK: hw.output [[Z0]], [[Z1]], [[Z2]], [[TMP5]] : i8, i8, i8, i8
+  hw.output %z0, %z1, %z2, %5 : i8, i8, i8, i8
+}
+
 // CHECK-LABEL: @narrowMux
 hw.module @narrowMux(in %a: i8, in %b: i8, in %c: i1, out o: i4) {
 // CHECK-NEXT: %0 = comb.extract %a from 1 : (i8) -> i4
