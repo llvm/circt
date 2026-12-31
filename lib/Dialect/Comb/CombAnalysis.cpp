@@ -9,9 +9,123 @@
 #include "circt/Dialect/Comb/CombOps.h"
 #include "circt/Dialect/HW/HWOps.h"
 #include "llvm/Support/KnownBits.h"
+#include "llvm/Support/MathExtras.h"
 
 using namespace circt;
 using namespace comb;
+
+/// Compute known bits for `comb.shl` (`isLeftShift == true`) or `comb.shru`
+/// (`isLeftShift == false`) in O(W log W) using a barrel-shifter
+/// decomposition over the bit positions of `rhs`.
+///
+/// Unlike `llvm::KnownBits::{shl,lshr}`, CIRCT `comb` shifts produce 0 when the
+/// shift amount is >= bitWidth rather than poison. Shifting with 0-fill by a
+/// sum of powers of two composes associatively (`T_{a+b}(x) = T_b(T_a(x))`) and
+/// distributes over `KnownBits::intersectWith`, so folding bit-by-bit across
+/// `rhs` yields the exact bit-level meet over all valid shift amounts.
+static KnownBits computeShiftKnownBits(const KnownBits &lhs,
+                                       const KnownBits &rhs, bool isLeftShift) {
+  unsigned bitWidth = lhs.getBitWidth();
+  if (bitWidth == 0)
+    return KnownBits(0);
+  if (rhs.hasConflict() || rhs.One.uge(bitWidth))
+    return KnownBits::makeConstant(APInt::getZero(bitWidth));
+  if (lhs.isZero())
+    return lhs;
+
+  // Since rhs.One < bitWidth, rhs.One fits in unsigned.
+  unsigned minShift = static_cast<unsigned>(rhs.One.getZExtValue());
+  if (lhs.isUnknown()) {
+    KnownBits res(bitWidth);
+    if (isLeftShift)
+      res.Zero.setLowBits(minShift);
+    else
+      res.Zero.setHighBits(minShift);
+    return res;
+  }
+
+  auto shiftZeroInPlace = [isLeftShift](APInt &zero, unsigned shiftAmt) {
+    if (isLeftShift) {
+      zero <<= shiftAmt;
+      zero.setLowBits(shiftAmt);
+    } else {
+      zero.lshrInPlace(shiftAmt);
+      zero.setHighBits(shiftAmt);
+    }
+  };
+  auto shiftOneInPlace = [isLeftShift](APInt &one, unsigned shiftAmt) {
+    if (isLeftShift)
+      one <<= shiftAmt;
+    else
+      one.lshrInPlace(shiftAmt);
+  };
+
+  if (rhs.isConstant()) {
+    if (minShift == 0)
+      return lhs;
+    KnownBits res = lhs;
+    shiftZeroInPlace(res.Zero, minShift);
+    shiftOneInPlace(res.One, minShift);
+    return res;
+  }
+
+  KnownBits cur = lhs;
+  unsigned rhsWidth = rhs.getBitWidth();
+  // Smallest k such that (1ULL << k) >= bitWidth; every bit i < numShiftBits
+  // satisfies (1ULL << i) < bitWidth.
+  unsigned numShiftBits = std::min(rhsWidth, llvm::Log2_32_Ceil(bitWidth));
+  unsigned activeRhsBits = rhsWidth - rhs.Zero.countl_one();
+
+  // Since rhs.One < bitWidth, all rhs.One bits at position >= numShiftBits are
+  // 0. If any such bit is not known 0 (activeRhsBits > numShiftBits), rhs can
+  // overshift (>= bitWidth), yielding 0 and clearing all known-one bits.
+  if (activeRhsBits > numShiftBits)
+    cur.One.clearAllBits();
+
+  unsigned loopBits = std::min(numShiftBits, activeRhsBits);
+  unsigned maxOneBit = rhs.One.getActiveBits();
+  bool trackOnes = !cur.One.isZero();
+
+  // Pre-allocate scratch APInts once outside the loop (inline for W <= 64).
+  APInt shiftedZero(bitWidth, 0);
+  APInt shiftedOne(trackOnes ? bitWidth : 1, 0);
+
+  for (unsigned bit = 0; bit < loopBits; ++bit) {
+    if (rhs.Zero[bit])
+      continue;
+    unsigned shiftAmt = 1u << bit;
+    if (rhs.One[bit]) {
+      shiftZeroInPlace(cur.Zero, shiftAmt);
+      if (trackOnes) {
+        shiftOneInPlace(cur.One, shiftAmt);
+        if (cur.One.isZero())
+          trackOnes = false;
+      }
+      continue;
+    }
+
+    // Bit `bit` is unknown: intersect unshifted `cur` with `cur` shifted by
+    // 2^bit.
+    shiftedZero = cur.Zero;
+    shiftZeroInPlace(shiftedZero, shiftAmt);
+    cur.Zero &= shiftedZero;
+
+    if (trackOnes) {
+      shiftedOne = cur.One;
+      shiftOneInPlace(shiftedOne, shiftAmt);
+      cur.One &= shiftedOne;
+      if (cur.One.isZero())
+        trackOnes = false;
+    }
+
+    // If all bits of `cur` are now unknown and no higher bit of `rhs` is known
+    // 1, subsequent iterations cannot introduce any known zeros or ones.
+    if (!trackOnes && bit + 1 >= maxOneBit && cur.Zero.isZero())
+      break;
+  }
+
+  return cur;
+}
 
 /// Compute "known bits" information for a single operation defining `v`,
 /// delegating recursive operand queries to `computeChild`.
@@ -153,31 +267,19 @@ comb::computeKnownBits(Value v,
   // `shl(x, y)` is the known bits of `x` << known bits of `y`.
   if (auto shlOp = dyn_cast<ShlOp>(op)) {
     KnownBits rhs = computeChild(shlOp.getOperand(1));
-    if (rhs.getMinValue().uge(bitWidth))
+    if (rhs.One.uge(bitWidth))
       return KnownBits::makeConstant(APInt::getZero(bitWidth));
     KnownBits lhs = computeChild(shlOp.getOperand(0));
-    auto res = KnownBits::shl(lhs, rhs);
-    // llvm::KnownBits::shl treats shifts >= bitWidth as UB/poison, whereas
-    // comb.shl produces zero on overshift. If the shift amount may be
-    // >= bitWidth, the result may be zero, so no bit can be known-one.
-    if (rhs.getMaxValue().uge(bitWidth))
-      res.One.clearAllBits();
-    return res;
+    return computeShiftKnownBits(lhs, rhs, /*isLeftShift=*/true);
   }
 
   // `shr(x, y)` is the known bits of `x` >> known bits of `y`.
   if (auto shrOp = dyn_cast<ShrUOp>(op)) {
     KnownBits rhs = computeChild(shrOp.getOperand(1));
-    if (rhs.getMinValue().uge(bitWidth))
+    if (rhs.One.uge(bitWidth))
       return KnownBits::makeConstant(APInt::getZero(bitWidth));
     KnownBits lhs = computeChild(shrOp.getOperand(0));
-    auto res = KnownBits::lshr(lhs, rhs);
-    // llvm::KnownBits::lshr treats shifts >= bitWidth as UB/poison, whereas
-    // comb.shru produces zero on overshift. If the shift amount may be
-    // >= bitWidth, the result may be zero, so no bit can be known-one.
-    if (rhs.getMaxValue().uge(bitWidth))
-      res.One.clearAllBits();
-    return res;
+    return computeShiftKnownBits(lhs, rhs, /*isLeftShift=*/false);
   }
 
   return KnownBits(bitWidth);

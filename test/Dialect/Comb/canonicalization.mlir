@@ -2473,6 +2473,41 @@ hw.module @shruOvershiftKnownBits(in %s: i4, out ne_zero: i1, out eq_zero: i1) {
   hw.output %1, %2 : i1, i1
 }
 
+// Wide non-overshifting variable shifts preserve the known-one MSB / LSB via
+// barrel-shifter known-bits analysis without quadratic shift enumeration.
+// CHECK-LABEL: hw.module @wideShiftKnownBits(
+// CHECK-NEXT:    %true = hw.constant true
+// CHECK-NEXT:    hw.output %true, %true : i1, i1
+hw.module @wideShiftKnownBits(in %s: i16, out shl_nz: i1, out shru_nz: i1) {
+  %c-1_i65537 = hw.constant -1 : i65537
+  %c0_i65537 = hw.constant 0 : i65537
+  %c0_i65521 = hw.constant 0 : i65521
+  %amt = comb.concat %c0_i65521, %s : i65521, i16
+  %shl = comb.shl %c-1_i65537, %amt : i65537
+  %shru = comb.shru %c-1_i65537, %amt : i65537
+  %nz_shl = comb.icmp ne %shl, %c0_i65537 : i65537
+  %nz_shru = comb.icmp ne %shru, %c0_i65537 : i65537
+  hw.output %nz_shl, %nz_shru : i1, i1
+}
+
+// Wide variable shifts that can overshift (>= bitWidth) must not fold to true.
+// CHECK-LABEL: hw.module @wideShiftOvershiftKnownBits(
+// CHECK:         comb.shl
+// CHECK:         comb.shru
+// CHECK:         comb.icmp ne
+// CHECK:         comb.icmp ne
+hw.module @wideShiftOvershiftKnownBits(in %s: i17, out shl_nz: i1, out shru_nz: i1) {
+  %c-1_i65537 = hw.constant -1 : i65537
+  %c0_i65537 = hw.constant 0 : i65537
+  %c0_i65520 = hw.constant 0 : i65520
+  %amt = comb.concat %c0_i65520, %s : i65520, i17
+  %shl = comb.shl %c-1_i65537, %amt : i65537
+  %shru = comb.shru %c-1_i65537, %amt : i65537
+  %nz_shl = comb.icmp ne %shl, %c0_i65537 : i65537
+  %nz_shru = comb.icmp ne %shru, %c0_i65537 : i65537
+  hw.output %nz_shl, %nz_shru : i1, i1
+}
+
 // Narrow comb.shl to the highest demanded bit when the dropped upper bits of
 // the shift amount are known zero.
 // CHECK-LABEL: hw.module @narrowShlZeroExtendedLhs(

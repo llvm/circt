@@ -11,9 +11,11 @@
 #include "circt/Dialect/Comb/CombOps.h"
 #include "circt/Dialect/HW/HWDialect.h"
 #include "circt/Dialect/HW/HWOps.h"
+#include "mlir/IR/Builders.h"
 #include "mlir/Parser/Parser.h"
 #include "gtest/gtest.h"
 #include <functional>
+#include <random>
 
 using namespace mlir;
 using namespace circt;
@@ -432,6 +434,248 @@ TEST(KnownBitsTest, DepthAndShortCircuit) {
   KnownBits unknownBits = comb::computeKnownBits(selectUnknown);
   EXPECT_EQ(unknownBits.One, APInt(4, 3));
   EXPECT_EQ(unknownBits.Zero, APInt(4, 0));
+}
+
+// Reference oracle for comb.shl / comb.shru on W <= 64 with CIRCT
+// overshift-to-zero semantics, enumerating all valid shift amounts matching
+// `rhs`.
+static KnownBits referenceShiftKnownBits(const KnownBits &lhs,
+                                         const KnownBits &rhs,
+                                         bool isLeftShift) {
+  unsigned width = lhs.getBitWidth();
+  if (width == 0)
+    return KnownBits(0);
+  if (rhs.hasConflict() || rhs.One.uge(width))
+    return KnownBits::makeConstant(APInt::getZero(width));
+
+  KnownBits acc(width);
+  acc.setAllConflict();
+
+  uint64_t rhsZeroMask = rhs.Zero.getZExtValue();
+  uint64_t rhsOneMask = rhs.One.getZExtValue();
+  for (unsigned shiftAmt = 0; shiftAmt < width; ++shiftAmt) {
+    if ((rhsZeroMask & shiftAmt) != 0 || (rhsOneMask | shiftAmt) != shiftAmt)
+      continue;
+    KnownBits shifted = lhs;
+    if (isLeftShift) {
+      shifted.Zero <<= shiftAmt;
+      shifted.Zero.setLowBits(shiftAmt);
+      shifted.One <<= shiftAmt;
+    } else {
+      shifted.Zero.lshrInPlace(shiftAmt);
+      shifted.Zero.setHighBits(shiftAmt);
+      shifted.One.lshrInPlace(shiftAmt);
+    }
+    acc = acc.intersectWith(shifted);
+  }
+
+  if (rhs.getMaxValue().uge(width))
+    acc = acc.intersectWith(KnownBits::makeConstant(APInt::getZero(width)));
+  if (acc.hasConflict())
+    acc.setAllZero();
+  return acc;
+}
+
+TEST(KnownBitsTest, ShiftParityNarrowExhaustiveAndRandomized) {
+  MLIRContext context;
+  context.loadDialect<hw::HWDialect>();
+  context.loadDialect<comb::CombDialect>();
+
+  auto checkWidth = [&](unsigned width, bool exhaustive, std::mt19937_64 &rng) {
+    OpBuilder builder(&context);
+    Location loc = builder.getUnknownLoc();
+    auto module = ModuleOp::create(loc);
+    builder.setInsertionPointToEnd(module.getBody());
+
+    Type intTy = builder.getIntegerType(width);
+    SmallVector<hw::PortInfo> ports = {
+        {builder.getStringAttr("a"), intTy, hw::ModulePort::Direction::Input},
+        {builder.getStringAttr("b"), intTy, hw::ModulePort::Direction::Input},
+    };
+    auto hwMod = hw::HWModuleOp::create(
+        builder, loc, builder.getStringAttr("shift_parity"), ports);
+    Block *body = hwMod.getBodyBlock();
+    builder.setInsertionPointToStart(body);
+    Value argA = body->getArgument(0);
+    Value argB = body->getArgument(1);
+    auto shlOp = comb::ShlOp::create(builder, loc, argA, argB);
+    auto shruOp = comb::ShrUOp::create(builder, loc, argA, argB);
+
+    auto runPair = [&](const KnownBits &lhs, const KnownBits &rhs) {
+      auto lookup = [&](Value v) { return v == argA ? lhs : rhs; };
+      KnownBits gotShl = comb::computeKnownBits(shlOp, lookup);
+      KnownBits refShl =
+          referenceShiftKnownBits(lhs, rhs, /*isLeftShift=*/true);
+      ASSERT_EQ(gotShl.Zero, refShl.Zero)
+          << "shl Zero mismatch at width " << width;
+      ASSERT_EQ(gotShl.One, refShl.One)
+          << "shl One mismatch at width " << width;
+
+      KnownBits gotShru = comb::computeKnownBits(shruOp, lookup);
+      KnownBits refShru =
+          referenceShiftKnownBits(lhs, rhs, /*isLeftShift=*/false);
+      ASSERT_EQ(gotShru.Zero, refShru.Zero)
+          << "shru Zero mismatch at width " << width;
+      ASSERT_EQ(gotShru.One, refShru.One)
+          << "shru One mismatch at width " << width;
+    };
+
+    if (exhaustive) {
+      // Enumerate all 3^width valid KnownBits states for both lhs and rhs.
+      uint64_t numStates = 1;
+      for (unsigned i = 0; i < width; ++i)
+        numStates *= 3;
+      auto decode = [width](uint64_t idx) {
+        KnownBits kb(width);
+        for (unsigned i = 0; i < width; ++i) {
+          uint64_t trit = idx % 3;
+          idx /= 3;
+          if (trit == 0)
+            kb.Zero.setBit(i);
+          else if (trit == 1)
+            kb.One.setBit(i);
+        }
+        return kb;
+      };
+      for (uint64_t li = 0; li < numStates; ++li) {
+        KnownBits lhs = decode(li);
+        for (uint64_t ri = 0; ri < numStates; ++ri)
+          runPair(lhs, decode(ri));
+      }
+    } else {
+      auto randKB = [&]() {
+        KnownBits kb(width);
+        for (unsigned i = 0; i < width; ++i) {
+          uint64_t r = rng() % 4;
+          // Bias rhs high bits toward 0 half the time so sub-width shifts
+          // and overshift boundaries are both heavily exercised.
+          if (r == 0)
+            kb.Zero.setBit(i);
+          else if (r == 1)
+            kb.One.setBit(i);
+        }
+        return kb;
+      };
+      for (unsigned iter = 0; iter < 400; ++iter) {
+        KnownBits lhs = randKB();
+        KnownBits rhs = randKB();
+        // Also test sub-width rhs by zeroing high bits above log2(width) + 1.
+        if (iter % 2 == 0 && width > 4) {
+          unsigned keepBits = (rng() % 8) + 1;
+          if (keepBits < width)
+            rhs.Zero.setBitsFrom(keepBits);
+          rhs.One &= ~rhs.Zero;
+        }
+        runPair(lhs, rhs);
+      }
+    }
+    module->erase();
+  };
+
+  std::mt19937_64 rng(0xC11C711910ULL);
+  for (unsigned w = 1; w <= 4; ++w)
+    checkWidth(w, /*exhaustive=*/true, rng);
+
+  for (unsigned w :
+       {5u, 6u, 7u, 8u, 9u, 15u, 16u, 17u, 31u, 32u, 33u, 63u, 64u})
+    checkWidth(w, /*exhaustive=*/false, rng);
+}
+
+TEST(KnownBitsTest, ShiftZeroAndWideBitwidths) {
+  MLIRContext context;
+  context.loadDialect<hw::HWDialect>();
+  context.loadDialect<comb::CombDialect>();
+
+  OpBuilder builder(&context);
+  Location loc = builder.getUnknownLoc();
+  auto module = ModuleOp::create(loc);
+  builder.setInsertionPointToEnd(module.getBody());
+
+  // Zero-width shift edge case: must return KnownBits(0) without UB.
+  Type i0Ty = builder.getIntegerType(0);
+  auto i0Mod = hw::HWModuleOp::create(
+      builder, loc, builder.getStringAttr("zero_width"),
+      {{builder.getStringAttr("a"), i0Ty, hw::ModulePort::Direction::Input},
+       {builder.getStringAttr("b"), i0Ty, hw::ModulePort::Direction::Input}});
+  builder.setInsertionPointToStart(i0Mod.getBodyBlock());
+  auto shl0 =
+      comb::ShlOp::create(builder, loc, i0Mod.getBodyBlock()->getArgument(0),
+                          i0Mod.getBodyBlock()->getArgument(1));
+  auto shru0 =
+      comb::ShrUOp::create(builder, loc, i0Mod.getBodyBlock()->getArgument(0),
+                           i0Mod.getBodyBlock()->getArgument(1));
+  EXPECT_EQ(comb::computeKnownBits(shl0).getBitWidth(), 0u);
+  EXPECT_EQ(comb::computeKnownBits(shru0).getBitWidth(), 0u);
+
+  // Wide shift cases: W = 65537 (non-power-of-2) and W = 1048577.
+  auto checkWide = [&](unsigned width, unsigned amtWidth, bool allowOvershift) {
+    builder.setInsertionPointToEnd(module.getBody());
+    Type aTy = builder.getIntegerType(amtWidth);
+    auto mod =
+        hw::HWModuleOp::create(builder, loc, builder.getStringAttr("wide"),
+                               {{builder.getStringAttr("amt"), aTy,
+                                 hw::ModulePort::Direction::Input}});
+    builder.setInsertionPointToStart(mod.getBodyBlock());
+    Value amt = mod.getBodyBlock()->getArgument(0);
+    Value pad =
+        hw::ConstantOp::create(builder, loc, APInt::getZero(width - amtWidth));
+    Value shiftAmt = comb::ConcatOp::create(builder, loc, ValueRange{pad, amt});
+    Value allOnes =
+        hw::ConstantOp::create(builder, loc, APInt::getAllOnes(width));
+    auto shl = comb::ShlOp::create(builder, loc, allOnes, shiftAmt);
+    auto shru = comb::ShrUOp::create(builder, loc, allOnes, shiftAmt);
+
+    KnownBits shlKB = comb::computeKnownBits(shl);
+    KnownBits shruKB = comb::computeKnownBits(shru);
+    if (allowOvershift) {
+      EXPECT_TRUE(shlKB.One.isZero());
+      EXPECT_TRUE(shruKB.One.isZero());
+    } else {
+      unsigned maxShift = (1u << amtWidth) - 1;
+      unsigned expectedOnes = width - maxShift;
+      EXPECT_EQ(shlKB.One.countl_one(), expectedOnes);
+      EXPECT_EQ(shlKB.One.popcount(), expectedOnes);
+      EXPECT_EQ(shruKB.One.countr_one(), expectedOnes);
+      EXPECT_EQ(shruKB.One.popcount(), expectedOnes);
+    }
+    EXPECT_TRUE(shlKB.Zero.isZero());
+    EXPECT_TRUE(shruKB.Zero.isZero());
+  };
+
+  checkWide(65536, 15, /*allowOvershift=*/false);
+  checkWide(65536, 16, /*allowOvershift=*/false);
+  checkWide(65537, 16, /*allowOvershift=*/false);
+  checkWide(65537, 17, /*allowOvershift=*/true);
+  checkWide(1048577, 20, /*allowOvershift=*/false);
+
+  // Partial known shift amount with fixed low bits and known-1 bit:
+  // W = 257, lhs = all-ones, rhs = 0b...0001????00 (min=64, max=64+60=124).
+  builder.setInsertionPointToEnd(module.getBody());
+  auto partialMod = hw::HWModuleOp::create(
+      builder, loc, builder.getStringAttr("wide_partial"),
+      {{builder.getStringAttr("mid"), builder.getIntegerType(4),
+        hw::ModulePort::Direction::Input}});
+  builder.setInsertionPointToStart(partialMod.getBodyBlock());
+  Value hi0 = hw::ConstantOp::create(builder, loc, APInt::getZero(250));
+  Value one1 = hw::ConstantOp::create(builder, loc, APInt(1, 1));
+  Value lo0 = hw::ConstantOp::create(builder, loc, APInt::getZero(2));
+  Value mid = partialMod.getBodyBlock()->getArgument(0);
+  Value rhs =
+      comb::ConcatOp::create(builder, loc, ValueRange{hi0, one1, mid, lo0});
+  Value ones257 = hw::ConstantOp::create(builder, loc, APInt::getAllOnes(257));
+  auto shlPart = comb::ShlOp::create(builder, loc, ones257, rhs);
+  auto shruPart = comb::ShrUOp::create(builder, loc, ones257, rhs);
+
+  // Possible shifts are {64, 68, ..., 124}: low 64 bits of shl are 0, top 64
+  // bits of shru are 0, and bits [124..256] of shl (and [0..132] of shru)
+  // are 1.
+  KnownBits shlPartKB = comb::computeKnownBits(shlPart, /*maxDepth=*/3);
+  EXPECT_EQ(shlPartKB.Zero.countr_one(), 64u);
+  EXPECT_EQ(shlPartKB.One.countl_one(), 257u - 124u);
+
+  KnownBits shruPartKB = comb::computeKnownBits(shruPart, /*maxDepth=*/3);
+  EXPECT_EQ(shruPartKB.Zero.countl_one(), 64u);
+  EXPECT_EQ(shruPartKB.One.countr_one(), 257u - 124u);
 }
 
 } // namespace
