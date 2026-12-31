@@ -148,6 +148,8 @@ static FailureOr<ClassOp> resolveClasses(StringAttr name,
       continue;
     }
     auto definition = cast<ClassOp>(op);
+    if (definition.isPrivate())
+      continue;
     if (!classOp)
       classOp = definition;
     else if (classOp.getLinkonceOdr() != definition.getLinkonceOdr()) {
@@ -166,9 +168,14 @@ static FailureOr<ClassOp> resolveClasses(StringAttr name,
       (countDefinition == 0 || (countDefinition != 1 && !canDeduplicate))) {
     SmallVector<Location> classExternLocs;
     SmallVector<Location> classLocs;
-    for (auto op : classes)
-      (isa<ClassExternOp>(op) ? classExternLocs : classLocs)
-          .push_back(op.getLoc());
+    for (auto op : classes) {
+      if (auto definition = dyn_cast<ClassOp>(op.getOperation())) {
+        if (!definition.isPrivate())
+          classLocs.push_back(op.getLoc());
+      } else {
+        classExternLocs.push_back(op.getLoc());
+      }
+    }
 
     auto diag = emitError(classExternLocs.front())
                 << "class " << name << " is declared as an external class but "
@@ -184,6 +191,9 @@ static FailureOr<ClassOp> resolveClasses(StringAttr name,
     }
     return failure();
   }
+
+  if (!existExternalClass && countDefinition == 0)
+    return classes.size() == 1 ? cast<ClassOp>(classes.front()) : ClassOp();
 
   assert(classOp);
 
@@ -305,7 +315,7 @@ void LinkModulesPass::runOnOperation() {
         continue;
 
       auto enclosingModule = cast<ModuleOp>(definition->getParentOp());
-      if (*definitionToKeep) {
+      if (*definitionToKeep && !definition.isPrivate()) {
         moduleInfos.lookup(enclosingModule)->markDuplicate(definition);
         continue;
       }
