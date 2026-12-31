@@ -2311,6 +2311,21 @@ struct StringToIntOpConversion : public OpConversionPattern<StringToIntOp> {
   }
 };
 
+struct StringAtoiOpConversion : public OpConversionPattern<StringAtoiOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(StringAtoiOp op, OpAdaptor adaptor,
+                  ConversionPatternRewriter &rewriter) const override {
+    Type resultTy = typeConverter->convertType(op.getType());
+    if (!resultTy)
+      return failure();
+    rewriter.replaceOpWithNewOp<sim::StringAtoiOp>(op, resultTy,
+                                                   adaptor.getStr());
+    return success();
+  }
+};
+
 struct FormatStringToStringOpConversion
     : public OpConversionPattern<FormatStringToStringOp> {
   using OpConversionPattern::OpConversionPattern;
@@ -4232,6 +4247,7 @@ static void populateOpConversion(ConversionPatternSet &patterns,
     UIntToRealOpConversion,
     IntToStringOpConversion,
     StringToIntOpConversion,
+    StringAtoiOpConversion,
     FormatStringToStringOpConversion,
     RealToIntOpConversion,
     ConvertRealOpConversion,

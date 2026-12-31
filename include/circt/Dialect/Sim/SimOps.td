@@ -789,6 +789,17 @@ def StringToIntOp : SimOp<"string.string_to_int", [Pure]> {
   let assemblyFormat = "$input attr-dict `:` qualified(type($result))";
 }
 
+def StringAtoiOp : SimOp<"string.atoi", [Pure]> {
+  let summary = "Parse a string as a decimal integer";
+  let description = [{
+    Reads the leading decimal digits and underscores of a string and stops at
+    the first other character. Returns zero if there are no digits.
+  }];
+  let arguments = (ins DynamicStringType:$input);
+  let results = (outs AnyInteger:$result);
+  let assemblyFormat = "$input attr-dict `:` qualified(type($result))";
+}
+
 def FormatToStringOp : SimOp<"string.format_to_string", [ProceduralOp]> {
   let summary = "Create a dynamic string by evaluating a format string";
   let description = [{
