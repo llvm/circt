@@ -229,3 +229,58 @@ func.func @StateI0(%a: !arc.state<i0>, %b: !arc.state<i32>) {
   arc.state_write %b = %1 : <i32>
   return
 }
+
+// CHECK-LABEL: func.func @ArrayConcatOf1ElementArrays(%arg0: i32, %arg1: i32) -> !hw.array<2xi32>
+// CHECK-NEXT:    [[V:%.+]] = hw.array_create %arg0, %arg1 : i32
+// CHECK-NEXT:    return [[V]] : !hw.array<2xi32>
+func.func @ArrayConcatOf1ElementArrays(%arg0: !hw.array<1xi32>, %arg1: !hw.array<1xi32>) -> !hw.array<2xi32> {
+  %0 = hw.array_concat %arg0, %arg1 : !hw.array<1xi32>, !hw.array<1xi32>
+  return %0 : !hw.array<2xi32>
+}
+
+// CHECK-LABEL: func.func @ArrayConcatMixed(%arg0: i32, %arg1: !hw.array<2xi32>) -> !hw.array<3xi32>
+// CHECK-NEXT:    [[C1:%.+]] = hw.constant true
+// CHECK-NEXT:    [[E1:%.+]] = hw.array_get %arg1[[[C1]]] : !hw.array<2xi32>, i1
+// CHECK-NEXT:    [[C0:%.+]] = hw.constant false
+// CHECK-NEXT:    [[E0:%.+]] = hw.array_get %arg1[[[C0]]] : !hw.array<2xi32>, i1
+// CHECK-NEXT:    [[RES:%.+]] = hw.array_create %arg0, [[E1]], [[E0]] : i32
+// CHECK-NEXT:    return [[RES]] : !hw.array<3xi32>
+func.func @ArrayConcatMixed(%arg0: !hw.array<1xi32>, %arg1: !hw.array<2xi32>) -> !hw.array<3xi32> {
+  %0 = hw.array_concat %arg0, %arg1 : !hw.array<1xi32>, !hw.array<2xi32>
+  return %0 : !hw.array<3xi32>
+}
+
+// CHECK-LABEL: func.func @ArrayConcatSingle1Element(%arg0: i32) -> i32
+// CHECK-NEXT:    return %arg0 : i32
+func.func @ArrayConcatSingle1Element(%arg0: !hw.array<1xi32>) -> !hw.array<1xi32> {
+  %0 = hw.array_concat %arg0 : !hw.array<1xi32>
+  return %0 : !hw.array<1xi32>
+}
+
+// CHECK-LABEL: func.func @ArrayConcatMultiElementInnerConverted(%arg0: !hw.array<2xi32>, %arg1: !hw.array<3xi32>) -> !hw.array<5xi32>
+// CHECK-NEXT:    [[RES:%.+]] = hw.array_concat %arg0, %arg1 : !hw.array<2xi32>, !hw.array<3xi32>
+// CHECK-NEXT:    return [[RES]] : !hw.array<5xi32>
+func.func @ArrayConcatMultiElementInnerConverted(%arg0: !hw.array<2x!hw.array<1xi32>>, %arg1: !hw.array<3x!hw.array<1xi32>>) -> !hw.array<5x!hw.array<1xi32>> {
+  %0 = hw.array_concat %arg0, %arg1 : !hw.array<2x!hw.array<1xi32>>, !hw.array<3x!hw.array<1xi32>>
+  return %0 : !hw.array<5x!hw.array<1xi32>>
+}
+
+// CHECK-LABEL: func.func @ArrayConcatNestedScalarized(%arg0: !hw.array<2xi32>, %arg1: !hw.array<2xarray<2xi32>>) -> !hw.array<3xarray<2xi32>>
+// CHECK-NEXT:    [[C1:%.+]] = hw.constant true
+// CHECK-NEXT:    [[E1:%.+]] = hw.array_get %arg1[[[C1]]] : !hw.array<2xarray<2xi32>>, i1
+// CHECK-NEXT:    [[C0:%.+]] = hw.constant false
+// CHECK-NEXT:    [[E0:%.+]] = hw.array_get %arg1[[[C0]]] : !hw.array<2xarray<2xi32>>, i1
+// CHECK-NEXT:    [[RES:%.+]] = hw.array_create %arg0, [[E1]], [[E0]] : !hw.array<2xi32>
+// CHECK-NEXT:    return [[RES]] : !hw.array<3xarray<2xi32>>
+func.func @ArrayConcatNestedScalarized(%arg0: !hw.array<1x!hw.array<2xi32>>, %arg1: !hw.array<2x!hw.array<2xi32>>) -> !hw.array<3x!hw.array<2xi32>> {
+  %0 = hw.array_concat %arg0, %arg1 : !hw.array<1x!hw.array<2xi32>>, !hw.array<2x!hw.array<2xi32>>
+  return %0 : !hw.array<3x!hw.array<2xi32>>
+}
+
+// CHECK-LABEL: func.func @ArrayConcatI0() {
+// CHECK-NEXT:    return
+// CHECK-NEXT:  }
+func.func @ArrayConcatI0(%arg0: !hw.array<1xi0>, %arg1: !hw.array<2xi0>) -> !hw.array<3xi0> {
+  %0 = hw.array_concat %arg0, %arg1 : !hw.array<1xi0>, !hw.array<2xi0>
+  return %0 : !hw.array<3xi0>
+}
