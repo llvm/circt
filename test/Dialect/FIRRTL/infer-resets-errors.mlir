@@ -208,3 +208,43 @@ firrtl.circuit "InstanceChoiceConflict" {
     firrtl.matchingconnect %inst_reset, %w1 : !firrtl.reset
   }
 }
+
+// -----
+
+firrtl.circuit "UninferredBodyAndAggregatePort" {
+  // expected-note @+1 {{the module with this uninferred reset was defined here}}
+  firrtl.module @UninferredBodyAndAggregatePort(in %clock: !firrtl.clock) {
+    // expected-error @+1 {{operation with abstract reset type was unable to be inferred by InferResets}}
+    %r = firrtl.reg %clock : !firrtl.clock, !firrtl.reset
+  }
+  // expected-error @+2 {{a port "in" with abstract reset type was unable to be inferred by InferResets}}
+  // expected-note @+1 {{the module with this uninferred reset port was defined here}}
+  firrtl.module private @Bar(in %in: !firrtl.bundle<reset: reset>) {
+  }
+}
+
+// -----
+
+firrtl.circuit "UninferredNestedAndAggregateBody" {
+  // expected-note @+3 {{the module with this uninferred reset was defined here}}
+  // expected-note @+2 {{the module with this uninferred reset was defined here}}
+  // expected-note @+1 {{the module with this uninferred reset was defined here}}
+  firrtl.module @UninferredNestedAndAggregateBody(in %clock: !firrtl.clock, in %en: !firrtl.uint<1>, in %in: !firrtl.uint<1>) {
+    // expected-error @+1 {{operation with abstract reset type was unable to be inferred by InferResets}}
+    %agg = firrtl.reg %clock : !firrtl.clock, !firrtl.bundle<r: reset>
+    // expected-error @+1 {{operation with abstract reset type was unable to be inferred by InferResets}}
+    %inv = firrtl.invalidvalue : !firrtl.reset
+    firrtl.when %en : !firrtl.uint<1> {
+      // expected-error @+1 {{operation with abstract reset type was unable to be inferred by InferResets}}
+      %as = firrtl.asReset %in : (!firrtl.uint<1>) -> !firrtl.reset
+    }
+  }
+  // expected-error @+2 {{a port "out" with abstract reset type was unable to be inferred by InferResets}}
+  // expected-note @+1 {{the module with this uninferred reset port was defined here}}
+  firrtl.module private @VecPort(out %out: !firrtl.vector<reset, 2>) {
+  }
+  // expected-error @+2 {{a port "out" with abstract reset type was unable to be inferred by InferResets}}
+  // expected-note @+1 {{the module with this uninferred reset port was defined here}}
+  firrtl.module private @RefBundlePort(out %out: !firrtl.probe<bundle<reset: reset>>) {
+  }
+}
