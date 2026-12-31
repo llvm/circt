@@ -74,8 +74,18 @@ hw.module @A(out "": i1) { }
 
 // -----
 
-// expected-error @+1 {{expected non-function type}}
+// expected-error @+1 {{hw.array only supports one dimension}}
 hw.module private @arrayDims(in %a: !hw.array<3 x 4 x i5>) { }
+
+// -----
+
+// expected-error @+1 {{hw.array only supports one dimension}}
+hw.module private @arrayHexDims(in %a: !hw.array<0x10xi8>) { }
+
+// -----
+
+// expected-error @+1 {{expected static shape}}
+hw.module private @arrayDynamicDim(in %a: !hw.array<?xi8>) { }
 
 // -----
 
