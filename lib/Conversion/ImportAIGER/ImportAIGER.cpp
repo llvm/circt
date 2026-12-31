@@ -408,6 +408,8 @@ AIGERToken AIGERLexer::lexAsSymbol() {
   while (curPtr < curBuffer.end() &&
          (llvm::isPrint(*curPtr) && !llvm::isSpace(*curPtr)))
     ++curPtr;
+  if (curPtr == start)
+    return makeToken(AIGERTokenKind::Error, start);
   return makeToken(AIGERTokenKind::Identifier, start);
 }
 

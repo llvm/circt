@@ -41,6 +41,34 @@ aag 1 1 0 1 0
 i0x invalid_symbol
 
 // -----
+// Test empty bad state symbol name
+aag 0 0 0 0 0 1
+0
+// expected-error @below {{expected symbol name}}
+b0
+
+// -----
+// Test empty invariant constraint symbol name
+aag 0 0 0 0 0 0 1
+0
+// expected-error @below {{expected symbol name}}
+c0
+
+// -----
+// Test empty input symbol name
+aag 1 1 0 0 0
+2
+// expected-error @below {{expected symbol name}}
+i0
+
+// -----
+// Test empty bad state symbol name with trailing space (trailing space is intentional)
+aag 0 0 0 0 0 1
+0
+// expected-error @below {{expected symbol name}}
+b0 
+
+// -----
 // Test justice properties warning
 // expected-warning @+2 {{AIGER justice properties are not yet supported}}
 aag 0 0 0 0 0 0 0 1 0
