@@ -279,7 +279,7 @@ moore.dyn_extract_ref %0 from %1 : ref<i32>, i32 -> net<i1>
 
 %0 = unrealized_conversion_cast to !moore.ref<i32>
 %1 = unrealized_conversion_cast to !moore.net<i8>
-// expected-error @below {{operands must all be refs or all be nets}}
+// expected-error @below {{inferred type(s) '!moore.net<i40>' are incompatible with return type(s) of operation '!moore.ref<i40>'}}
 // expected-error @below {{failed to infer returned types}}
 moore.concat_ref %0, %1 : (!moore.ref<i32>, !moore.net<i8>) -> ref<i40>
 

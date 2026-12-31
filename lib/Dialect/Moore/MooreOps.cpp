@@ -804,13 +804,14 @@ LogicalResult ConcatRefOp::inferReturnTypes(
     MLIRContext *context, std::optional<Location> loc, ValueRange operands,
     DictionaryAttr attrs, mlir::PropertyRef properties,
     mlir::RegionRange regions, SmallVectorImpl<Type> &results) {
+  bool hasMixedOperands = false;
   if (operands.empty())
     return emitOptionalError(loc, "requires at least one operand");
   Domain domain = Domain::TwoValued;
   unsigned width = 0;
   for (Value operand : operands) {
     if (operand.getType().getTypeID() != operands[0].getType().getTypeID())
-      return emitOptionalError(loc, "operands must all be refs or all be nets");
+      hasMixedOperands = true;
     UnpackedType nestedType =
         cast<WrapperType>(operand.getType()).getNestedType();
     PackedType packedType = dyn_cast<PackedType>(nestedType);
@@ -829,8 +830,12 @@ LogicalResult ConcatRefOp::inferReturnTypes(
     }
     width += *bitSize;
   }
-  results.push_back(cast<WrapperType>(operands[0].getType())
-                        .withNestedType(IntType::get(context, width, domain)));
+  if (hasMixedOperands)
+    results.push_back(NetType::get(IntType::get(context, width, domain)));
+  else
+    results.push_back(
+        cast<WrapperType>(operands[0].getType())
+            .withNestedType(IntType::get(context, width, domain)));
   return success();
 }
 
