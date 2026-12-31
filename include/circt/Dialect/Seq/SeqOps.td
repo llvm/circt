@@ -59,6 +59,7 @@ def CompRegOp : SeqOp<"compreg",
     custom<OptionalImmutableTypeMatch>(ref(type($data)), ref($initialValue), type($initialValue))
   }];
   let hasVerifier = 1;
+  let hasCanonicalizeMethod = 1;
 
   let builders = [
     /// Create a register with no name nor inner_sym.

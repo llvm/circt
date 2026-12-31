@@ -302,6 +302,12 @@ LogicalResult FIFOOp::verify() {
   return success();
 }
 
+static bool isConstClock(Value value) {
+  if (!value)
+    return false;
+  return value.getDefiningOp<seq::ConstClockOp>();
+}
+
 //===----------------------------------------------------------------------===//
 // CompRegOp
 //===----------------------------------------------------------------------===//
@@ -323,6 +329,32 @@ LogicalResult verifyResets(TOp op) {
     return op->emitOpError("reset value must be the same type as the input");
 
   return success();
+}
+
+template <typename TOp>
+static LogicalResult canonicalizeCompReg(TOp op, PatternRewriter &rewriter) {
+  // A constant clock has no rising edges, so even a synchronous reset cannot
+  // change the initial value. Keep registers referenced by an inner symbol.
+  Value initial = op.getInitialValue();
+  if (initial && !op.getInnerSymAttr() && isConstClock(op.getClk())) {
+    rewriter.replaceOpWithNewOp<FromImmutableOp>(op, op.getType(), initial);
+    return success();
+  }
+
+  Value reset = op.getReset();
+  if (reset && mlir::matchPattern(reset, mlir::m_Zero())) {
+    rewriter.modifyOpInPlace(op, [&]() {
+      op.getResetMutable().clear();
+      op.getResetValueMutable().clear();
+    });
+    return success();
+  }
+
+  return failure();
+}
+
+LogicalResult CompRegOp::canonicalize(CompRegOp op, PatternRewriter &rewriter) {
+  return canonicalizeCompReg(op, rewriter);
 }
 
 std::optional<size_t> CompRegOp::getTargetResultIndex() { return 0; }
@@ -369,7 +401,7 @@ LogicalResult CompRegClockEnabledOp::canonicalize(CompRegClockEnabledOp op,
     }
   }
 
-  return failure();
+  return canonicalizeCompReg(op, rewriter);
 }
 
 //===----------------------------------------------------------------------===//
@@ -963,12 +995,6 @@ static LogicalResult verifyFirMemMask(Op op) {
 
 LogicalResult FirMemWriteOp::verify() { return verifyFirMemMask(*this); }
 LogicalResult FirMemReadWriteOp::verify() { return verifyFirMemMask(*this); }
-
-static bool isConstClock(Value value) {
-  if (!value)
-    return false;
-  return value.getDefiningOp<seq::ConstClockOp>();
-}
 
 static bool isConstZero(Value value) {
   if (value)
