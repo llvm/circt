@@ -277,3 +277,80 @@ hw.module @DelayedWaitsAreNotCombinational(in %v0: i1, in %v1: i1, in %v2: i1) {
     llhd.wait delay %0, ^bb1
   }
 }
+
+// Processes that still contain unhoisted `llhd.drv`, `llhd.assign`, or
+// `llhd.assign_net` ops must not be lowered to `llhd.combinational`.
+// CHECK-LABEL: hw.module @SkipProcessWithUnhoistedDrive
+hw.module @SkipProcessWithUnhoistedDrive(in %a: i1) {
+  %false = hw.constant false
+  %eps = llhd.constant_time <0ns, 1d>
+  %sig = llhd.sig %false : <i1>
+  %net = llhd.net wire : <i1>
+  // CHECK: llhd.process
+  // CHECK-NOT: llhd.combinational
+  llhd.process {
+    cf.br ^bb1
+  ^bb1:
+    llhd.assign %sig, %a : i1
+    llhd.wait (%a : i1), ^bb1
+  }
+  // CHECK: llhd.process
+  // CHECK-NOT: llhd.combinational
+  llhd.process {
+    cf.br ^bb1
+  ^bb1:
+    llhd.drv %sig, %a after %eps : i1
+    llhd.wait (%a : i1), ^bb1
+  }
+  // CHECK: llhd.process
+  // CHECK-NOT: llhd.combinational
+  llhd.process {
+    cf.br ^bb1
+  ^bb1:
+    llhd.assign_net %net, %a : i1
+    llhd.wait (%a : i1), ^bb1
+  }
+}
+
+// Unused probes, signal projections, and local signals inside a lowered
+// combinational process should be pruned in a single reverse walk.
+// CHECK-LABEL: hw.module @PruneDeadSignalProjectionChain
+hw.module @PruneDeadSignalProjectionChain(in %in: i4) {
+  %c0_i4 = hw.constant 0 : i4
+  %init = hw.struct_create (%c0_i4, %c0_i4) : !hw.struct<a: i4, b: i4>
+  // CHECK:      llhd.combinational -> i4 {
+  // CHECK-NEXT:   cf.br ^bb1
+  // CHECK-NEXT: ^bb1:
+  // CHECK-NEXT:   llhd.yield %in : i4
+  // CHECK-NEXT: }
+  %0 = llhd.process -> i4 {
+    cf.br ^bb1
+  ^bb1:
+    %localSig = llhd.sig %init : <!hw.struct<a: i4, b: i4>>
+    %fieldRef = llhd.sig.struct_extract %localSig["a"] : <!hw.struct<a: i4, b: i4>>
+    %deadPrb = llhd.prb %fieldRef : i4
+    llhd.wait yield (%in : i4), (%in, %deadPrb : i4, i4), ^bb1
+  }
+}
+
+// A live probe yielded from the lowered combinational process must be preserved
+// while a sibling dead probe is pruned.
+// CHECK-LABEL: hw.module @PreserveLiveProbeAndPruneDeadSibling
+hw.module @PreserveLiveProbeAndPruneDeadSibling(in %init: i4, out out: i4) {
+  %sig = llhd.sig %init : <i4>
+  %obs = llhd.prb %sig : i4
+  // CHECK:      [[COMB:%.+]] = llhd.combinational -> i4 {
+  // CHECK-NEXT:   cf.br ^bb1
+  // CHECK-NEXT: ^bb1:
+  // CHECK-NEXT:   [[LIVE:%.+]] = llhd.prb %sig : i4
+  // CHECK-NEXT:   llhd.yield [[LIVE]] : i4
+  // CHECK-NEXT: }
+  %0 = llhd.process -> i4 {
+    cf.br ^bb1
+  ^bb1:
+    %livePrb = llhd.prb %sig : i4
+    %deadPrb = llhd.prb %sig : i4
+    llhd.wait yield (%livePrb : i4), (%obs, %deadPrb : i4, i4), ^bb1
+  }
+  hw.output %0 : i4
+}

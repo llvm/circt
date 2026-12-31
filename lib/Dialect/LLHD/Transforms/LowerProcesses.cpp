@@ -11,6 +11,7 @@
 #include "circt/Dialect/LLHD/LLHDPasses.h"
 #include "mlir/Analysis/Liveness.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
+#include "mlir/IR/Iterators.h"
 #include "mlir/Transforms/RegionUtils.h"
 #include "llvm/Support/Debug.h"
 
@@ -71,11 +72,30 @@ void Lowering::lower() {
   // loop through the wait op has potentially created unreachable blocks.
   IRRewriter rewriter(builder);
   (void)simplifyRegions(rewriter, executeOp->getRegions());
+
+  // Clean up any probes, signal projections, or signals inside the region that
+  // became unused after replacing `llhd.wait` and simplifying the region.
+  executeOp.walk<WalkOrder::PostOrder, ReverseIterator>([&](Operation *op) {
+    if (op->use_empty() &&
+        isa<ProbeOp, SigExtractOp, SigArrayGetOp, SigArraySliceOp,
+            SigStructExtractOp, SignalOp>(op))
+      op->erase();
+  });
 }
 
 /// Check that the process' entry block trivially joins a control flow loop
 /// immediately after the wait op.
 bool Lowering::matchControlFlow() {
+  // Reject processes that still contain unhoisted drives or assignments, which
+  // are illegal inside `llhd.combinational`.
+  if (processOp.getBody()
+          .walk([&](DriveLikeOp) { return WalkResult::interrupt(); })
+          .wasInterrupted()) {
+    LLVM_DEBUG(llvm::dbgs() << "Skipping process " << processOp.getLoc()
+                            << ": contains unhoisted drive\n");
+    return false;
+  }
+
   // Ensure that there is only a single wait op in the process and that it has
   // no destination operands.
   for (auto &block : processOp.getBody()) {
