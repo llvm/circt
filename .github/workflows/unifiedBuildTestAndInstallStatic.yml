@@ -10,6 +10,14 @@ description: |
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: "The GitHub runner to use"
+        required: true
+        type: choice
+        options:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+        default: ubuntu-latest
       cmake_build_type:
         required: true
         type: choice
@@ -44,6 +52,11 @@ on:
         type: string
   workflow_call:
     inputs:
+      runner:
+        description: "The GitHub runner to use"
+        required: true
+        type: string
+        default: ubuntu-latest
       cmake_build_type:
         required: true
         type: string
@@ -70,7 +83,7 @@ on:
 
 jobs:
   build-test-and-install:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     container: "alpine"
     permissions:
       contents: write # Upload assets to release.
