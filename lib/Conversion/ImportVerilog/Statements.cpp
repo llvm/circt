@@ -493,6 +493,17 @@ struct StmtVisitor {
     if (!caseExpr)
       return failure();
 
+    // The equality ops for integral case items take simple bit vectors.
+    // Keep the original selector type for the exhaustiveness check below.
+    auto caseType = caseExpr.getType();
+    bool compareAsBits = caseStmt.expr.type->isIntegral() &&
+                         caseStmt.condition != CaseStatementCondition::Inside;
+    if (compareAsBits) {
+      caseExpr = context.convertToSimpleBitVector(caseExpr);
+      if (!caseExpr)
+        return failure();
+    }
+
     // Check each case individually. This currently ignores the `unique`,
     // `unique0`, and `priority` modifiers which would allow for additional
     // optimizations.
@@ -521,6 +532,8 @@ struct StmtVisitor {
             return failure();
         } else {
           auto value = context.convertRvalueExpression(*expr);
+          if (compareAsBits)
+            value = context.convertToSimpleBitVector(value);
           if (!value)
             return failure();
           itemLoc = value.getLoc();
@@ -538,7 +551,7 @@ struct StmtVisitor {
           // not case-equality; wildcard case kinds on reals are illegal SV.
           switch (caseStmt.condition) {
           case CaseStatementCondition::Normal:
-            if (isa<moore::RealType>(caseExpr.getType()))
+            if (isa<moore::RealType>(caseType))
               cond = moore::EqRealOp::create(builder, itemLoc, caseExpr, value);
             else
               cond = moore::CaseEqOp::create(builder, itemLoc, caseExpr, value);
@@ -601,7 +614,7 @@ struct StmtVisitor {
     // tuck this behind an import option that is on by default, since it does
     // not preserve semantics.
     auto twoStateExhaustive = false;
-    if (auto intType = dyn_cast<moore::IntType>(caseExpr.getType());
+    if (auto intType = dyn_cast<moore::IntType>(caseType);
         intType && intType.getWidth() < 32 &&
         itemConsts.size() == (1 << intType.getWidth())) {
       // Sort the constants by value.
