@@ -1361,6 +1361,11 @@ void EmitterBase::emitComment(StringAttr comment) {
     // Emit each comment line breaking it if it exceeds the emittedLineLength.
     for (;;) {
       startStatement();
+      if (line.empty()) {
+        ps << "//";
+        setPendingNewline();
+        break;
+      }
       ps << "// ";
 
       // Base case 1: the entire comment fits on one line.
@@ -1379,8 +1384,8 @@ void EmitterBase::emitComment(StringAttr comment) {
       // but it's dead simple.
       auto breakPos = line.rfind(' ', *lineLength);
       // No whitespace exists looking backwards.
-      if (breakPos == StringRef::npos) {
-        breakPos = line.find(' ', *lineLength);
+      if (breakPos == StringRef::npos || breakPos == 0) {
+        breakPos = line.find(' ', std::max<size_t>(*lineLength, 1));
         // No whitespace exists looking forward (you hit the end of the
         // string).
         if (breakPos == StringRef::npos)
