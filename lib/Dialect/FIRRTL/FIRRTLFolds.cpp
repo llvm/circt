@@ -2389,9 +2389,9 @@ static LogicalResult canonicalizeSingleSetConnect(MatchingConnectOp op,
   if (!cnst && (!isa<BlockArgument>(replacement) || replacement == dest))
     return failure();
 
-  // The driver is in the destination's block. A constant from an enclosing
-  // block already dominates the destination's readers. Move a local constant
-  // to the front to dominate earlier readers.
+  // getSingleConnectUserOf ensures the connect is in the destination's block.
+  // A constant from an enclosing block already dominates the destination's
+  // readers. Move a local constant to the front to dominate earlier readers.
   auto *declBlock = dest.getParentBlock();
   if (cnst && cnst->getBlock() == declBlock && cnst != &declBlock->front())
     rewriter.moveOpBefore(cnst, &declBlock->front());
