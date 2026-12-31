@@ -402,6 +402,34 @@ hw.module.generated @ReadWriteWithHighReadLatency, @FIRRTLMem(in %rw_addr: i4, i
 // CHECK: [[WCOND:%.+]] comb.and [[EN_1R]], [[WMODE_1R]]
 // CHECK: [[WPTR:%.+]] = sv.array_index_inout [[MEM]][[[ADDR_1R]]]
 
+// Verify read-enable-mode=ignore enable-gates the 2 common stages and chains
+// them into 2 gated read-only stages (4 stages total, vs. 2 ungated common +
+// 4 parallel RW0_raddr stages before).
+// IGNORE:      %[[MEM:.+]] = sv.var
+// IGNORE:      sv.passign %[[EN_0:.+]], %rw_en
+// IGNORE-NEXT: sv.if %rw_en {
+// IGNORE-NEXT:   sv.passign %[[ADDR_0:.+]], %rw_addr
+// IGNORE:      %[[EN_0R:.+]] = sv.read_inout %[[EN_0]]
+// IGNORE:      %[[ADDR_0R:.+]] = sv.read_inout %[[ADDR_0]]
+// IGNORE:      sv.passign %[[EN_1:.+]], %[[EN_0R]]
+// IGNORE-NEXT: sv.if %[[EN_0R]] {
+// IGNORE-NEXT:   sv.passign %[[ADDR_1:.+]], %[[ADDR_0R]]
+// IGNORE:      %[[EN_1R:.+]] = sv.read_inout %[[EN_1]]
+// IGNORE:      %[[ADDR_1R:.+]] = sv.read_inout %[[ADDR_1]]
+// IGNORE:      sv.passign %[[REN_2:.+]], %[[EN_1R]]
+// IGNORE-NEXT: sv.if %[[EN_1R]] {
+// IGNORE-NEXT:   sv.passign %[[RADDR_2:.+]], %[[ADDR_1R]]
+// IGNORE:      %[[REN_2R:.+]] = sv.read_inout %[[REN_2]]
+// IGNORE:      %[[RADDR_2R:.+]] = sv.read_inout %[[RADDR_2]]
+// IGNORE:      sv.if %[[REN_2R]] {
+// IGNORE-NEXT:   sv.passign %[[RADDR_3:.+]], %[[RADDR_2R]]
+// IGNORE:      %[[RADDR_3R:.+]] = sv.read_inout %[[RADDR_3]]
+// IGNORE-NOT:  _RW0_raddr
+// IGNORE:      sv.array_index_inout %[[MEM]][%[[RADDR_3R]]]
+// IGNORE:      comb.and %[[EN_1R]],
+// IGNORE-NEXT: sv.if
+// IGNORE-NEXT:   sv.array_index_inout %[[MEM]][%[[ADDR_1R]]]
+
 // COM: Check repl-seq-mem for readLatency = 4, writeLatency = 3
 // REPL-SEQ-MEM: hw.module.extern @ReadWriteWithHighReadLatency
 
@@ -452,6 +480,48 @@ hw.module.generated @ReadWriteWithHighWriteLatency, @FIRRTLMem(in %rw_addr: i4, 
 // CHECK: sv.always
 // CHECK: [[WCOND:%.+]] comb.and [[WRITE_EN_3R]], [[WRITE_WMODE_3R]]
 // CHECK: [[WPTR:%.+]] = sv.array_index_inout [[MEM]][[[WRITE_ADDR_3R]]]
+
+// Verify read-enable-mode=ignore enable-gates both common stages and reuses
+// them without extra RW0_raddr stages when readLatency == numCommonStages
+// (previously left common stages ungated and added 2 extra RW0_raddr stages).
+// IGNORE:      %[[MEM:.+]] = sv.var
+// IGNORE:      sv.passign %[[EN_0:.+]], %rw_en
+// IGNORE-NEXT: sv.if %rw_en {
+// IGNORE-NEXT:   sv.passign %[[ADDR_0:.+]], %rw_addr
+// IGNORE:      %[[EN_0R:.+]] = sv.read_inout %[[EN_0]]
+// IGNORE:      %[[ADDR_0R:.+]] = sv.read_inout %[[ADDR_0]]
+// IGNORE:      sv.passign %[[EN_1:.+]], %[[EN_0R]]
+// IGNORE-NEXT: sv.if %[[EN_0R]] {
+// IGNORE-NEXT:   sv.passign %[[ADDR_1:.+]], %[[ADDR_0R]]
+// IGNORE:      %[[EN_1R:.+]] = sv.read_inout %[[EN_1]]
+// IGNORE:      %[[ADDR_1R:.+]] = sv.read_inout %[[ADDR_1]]
+// IGNORE-NOT:  _RW0_raddr
+// IGNORE-NOT:  _RW0_ren
+// IGNORE:      sv.passign %[[WADDR_2:.+]], %[[ADDR_1R]]
+// IGNORE:      sv.array_index_inout %[[MEM]][%[[ADDR_1R]]]
+
+// Verify read-enable-mode=ignore chains multi-cycle RW read stages when
+// numCommonStages == 0 (previously emitted parallel 1-cycle registers all
+// sampling %rw_addr under %rw_en).
+// COMMON-LABEL: hw.module private @ReadWriteIgnoreEnableHighReadLatency
+hw.module.generated @ReadWriteIgnoreEnableHighReadLatency, @FIRRTLMem(in %rw_addr: i4, in %rw_en: i1, in %rw_clock: i1, in %rw_wmode: i1, in %rw_wdata: i16, out rw_rdata: i16) attributes {depth = 16 : i64, numReadPorts = 0 : ui32, numReadWritePorts = 1 : ui32, numWritePorts = 0 : ui32, readLatency = 3 : ui32, readUnderWrite = 0 : i32, width = 16 : ui32, writeClockIDs = [], writeLatency = 1 : ui32, writeUnderWrite = 0 : i32, initFilename = "", initIsBinary = false, initIsInline = false}
+// IGNORE:      %[[MEM:.+]] = sv.var
+// IGNORE-NOT:  _RW0_addr
+// IGNORE:      sv.passign %[[REN_0:.+]], %rw_en
+// IGNORE-NEXT: sv.if %rw_en {
+// IGNORE-NEXT:   sv.passign %[[RADDR_0:.+]], %rw_addr
+// IGNORE:      %[[REN_0R:.+]] = sv.read_inout %[[REN_0]]
+// IGNORE:      %[[RADDR_0R:.+]] = sv.read_inout %[[RADDR_0]]
+// IGNORE:      sv.passign %[[REN_1:.+]], %[[REN_0R]]
+// IGNORE-NEXT: sv.if %[[REN_0R]] {
+// IGNORE-NEXT:   sv.passign %[[RADDR_1:.+]], %[[RADDR_0R]]
+// IGNORE:      %[[REN_1R:.+]] = sv.read_inout %[[REN_1]]
+// IGNORE:      %[[RADDR_1R:.+]] = sv.read_inout %[[RADDR_1]]
+// IGNORE:      sv.if %[[REN_1R]] {
+// IGNORE-NEXT:   sv.passign %[[RADDR_2:.+]], %[[RADDR_1R]]
+// IGNORE:      %[[RADDR_2R:.+]] = sv.read_inout %[[RADDR_2]]
+// IGNORE-NOT:  _RW0_raddr
+// IGNORE:      sv.array_index_inout %[[MEM]][%[[RADDR_2R]]]
 
 emit.fragment @Fragment {}
 hw.module.generated @TestFragment, @FIRRTLMem(

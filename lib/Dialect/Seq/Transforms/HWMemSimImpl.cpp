@@ -287,10 +287,20 @@ void HWMemSimImpl::generateMemory(HWModuleOp op, FirMemory mem) {
       wmaskBits = ConstantOp::create(b, b.getIntegerAttr(en.getType(), 1));
 
     // Add common pipeline stages.
-    addr = addPipelineStages(b, moduleNamespace, numCommonStages, clock, addr,
-                             "RW" + Twine(i) + "_addr");
-    en = addPipelineStages(b, moduleNamespace, numCommonStages, clock, en,
-                           "RW" + Twine(i) + "_en");
+    if (readEnableMode == ReadEnableMode::Ignore) {
+      for (size_t j = 0; j < numCommonStages; ++j) {
+        auto enLast = en;
+        en = addPipelineStages(b, moduleNamespace, 1, clock, en,
+                               "RW" + Twine(i) + "_en");
+        addr = addPipelineStages(b, moduleNamespace, 1, clock, addr,
+                                 "RW" + Twine(i) + "_addr", enLast);
+      }
+    } else {
+      addr = addPipelineStages(b, moduleNamespace, numCommonStages, clock, addr,
+                               "RW" + Twine(i) + "_addr");
+      en = addPipelineStages(b, moduleNamespace, numCommonStages, clock, en,
+                             "RW" + Twine(i) + "_en");
+    }
     wmode = addPipelineStages(b, moduleNamespace, numCommonStages, clock, wmode,
                               "RW" + Twine(i) + "_mode");
 
@@ -298,12 +308,12 @@ void HWMemSimImpl::generateMemory(HWModuleOp op, FirMemory mem) {
     Value readAddr = addr;
     Value readEn = en;
     if (readEnableMode == ReadEnableMode::Ignore) {
-      for (size_t j = 0, e = mem.readLatency; j != e; ++j) {
-        auto enLast = en;
+      for (size_t j = 0, e = numReadStages - numCommonStages; j != e; ++j) {
+        auto enLast = readEn;
         if (j < e - 1)
-          readEn = addPipelineStages(b, moduleNamespace, 1, clock, en,
+          readEn = addPipelineStages(b, moduleNamespace, 1, clock, readEn,
                                      "RW" + Twine(i) + "_ren");
-        readAddr = addPipelineStages(b, moduleNamespace, 1, clock, addr,
+        readAddr = addPipelineStages(b, moduleNamespace, 1, clock, readAddr,
                                      "RW" + Twine(i) + "_raddr", enLast);
       }
     } else {
