@@ -317,4 +317,94 @@ firrtl.module @DbgsMemPort(in %clock: !firrtl.clock, in %addr : !firrtl.uint<1>,
   // CHECK:    firrtl.ref.define %_a, %[[ram_port0]] : !firrtl.probe<vector<uint<1>, 2>>
 }
 
+// Regression test for #11664: wire address driven before seqmem.
+// CHECK-LABEL: firrtl.module @SmemWireAddrDrivenBeforeMem
+firrtl.module @SmemWireAddrDrivenBeforeMem(in %clock: !firrtl.clock, in %a: !firrtl.uint<2>, out %out: !firrtl.uint<32>) {
+  // CHECK: %wa = firrtl.wire : !firrtl.uint<2>
+  // CHECK: %m_r = firrtl.mem Undefined
+  // CHECK: [[ADDR:%.*]] = firrtl.subfield %m_r[addr]
+  // CHECK: [[EN:%.*]] = firrtl.subfield %m_r[en]
+  // CHECK: firrtl.matchingconnect [[EN]], %c0_ui1
+  // CHECK: [[DATA:%.*]] = firrtl.subfield %m_r[data]
+  // CHECK: firrtl.matchingconnect [[EN]], %c1_ui1
+  // CHECK-NEXT: firrtl.matchingconnect %wa, %a
+  // CHECK: firrtl.matchingconnect [[ADDR]], %wa
+  // CHECK: firrtl.matchingconnect %out, [[DATA]]
+  %wa = firrtl.wire : !firrtl.uint<2>
+  firrtl.matchingconnect %wa, %a : !firrtl.uint<2>
+  %m = chirrtl.seqmem Undefined : !chirrtl.cmemory<uint<32>, 4>
+  %r_data, %r_port = chirrtl.memoryport Infer %m {name = "r"} : (!chirrtl.cmemory<uint<32>, 4>) -> (!firrtl.uint<32>, !chirrtl.cmemoryport)
+  chirrtl.memoryport.access %r_port[%wa], %clock : !chirrtl.cmemoryport, !firrtl.uint<2>, !firrtl.clock
+  firrtl.matchingconnect %out, %r_data : !firrtl.uint<32>
+}
+
+// Conditional driver of wire address before seqmem.
+// CHECK-LABEL: firrtl.module @SmemWhenWireAddrDrivenBeforeMem
+firrtl.module @SmemWhenWireAddrDrivenBeforeMem(in %p: !firrtl.uint<1>, in %clock: !firrtl.clock, in %a: !firrtl.uint<2>, out %out: !firrtl.uint<32>) {
+  // CHECK: %wa = firrtl.wire : !firrtl.uint<2>
+  // CHECK: %m_r = firrtl.mem Undefined
+  // CHECK: [[EN:%.*]] = firrtl.subfield %m_r[en]
+  // CHECK: firrtl.matchingconnect [[EN]], %c0_ui1
+  // CHECK: firrtl.when %p : !firrtl.uint<1> {
+  // CHECK-NEXT: firrtl.matchingconnect [[EN]], %c1_ui1
+  // CHECK-NEXT: firrtl.matchingconnect %wa, %a
+  // CHECK-NEXT: }
+  %wa = firrtl.wire : !firrtl.uint<2>
+  firrtl.when %p : !firrtl.uint<1> {
+    firrtl.matchingconnect %wa, %a : !firrtl.uint<2>
+  }
+  %m = chirrtl.seqmem Undefined : !chirrtl.cmemory<uint<32>, 4>
+  %r_data, %r_port = chirrtl.memoryport Infer %m {name = "r"} : (!chirrtl.cmemory<uint<32>, 4>) -> (!firrtl.uint<32>, !chirrtl.cmemoryport)
+  chirrtl.memoryport.access %r_port[%wa], %clock : !chirrtl.cmemoryport, !firrtl.uint<2>, !firrtl.clock
+  firrtl.matchingconnect %out, %r_data : !firrtl.uint<32>
+}
+
+// Node address defined before seqmem.
+// CHECK-LABEL: firrtl.module @SmemNodeAddrBeforeMem
+firrtl.module @SmemNodeAddrBeforeMem(in %clock: !firrtl.clock, in %a: !firrtl.uint<2>, out %out: !firrtl.uint<32>) {
+  // CHECK: %m_r = firrtl.mem Undefined
+  // CHECK: [[EN:%.*]] = firrtl.subfield %m_r[en]
+  // CHECK: firrtl.matchingconnect [[EN]], %c0_ui1
+  // CHECK: firrtl.matchingconnect [[EN]], %c1_ui1
+  // CHECK-NEXT: %n = firrtl.node %a
+  %n = firrtl.node %a : !firrtl.uint<2>
+  %m = chirrtl.seqmem Undefined : !chirrtl.cmemory<uint<32>, 4>
+  %r_data, %r_port = chirrtl.memoryport Infer %m {name = "r"} : (!chirrtl.cmemory<uint<32>, 4>) -> (!firrtl.uint<32>, !chirrtl.cmemoryport)
+  chirrtl.memoryport.access %r_port[%n], %clock : !chirrtl.cmemoryport, !firrtl.uint<2>, !firrtl.clock
+  firrtl.matchingconnect %out, %r_data : !firrtl.uint<32>
+}
+
+// Address driven outside a when block containing seqmem.
+// CHECK-LABEL: firrtl.module @SmemInsideWhenAddrDrivenOutside
+firrtl.module @SmemInsideWhenAddrDrivenOutside(in %cond: !firrtl.uint<1>, in %p: !firrtl.uint<1>, in %clock: !firrtl.clock, in %a: !firrtl.uint<2>, out %out: !firrtl.uint<32>) {
+  %wa = firrtl.wire : !firrtl.uint<2>
+  firrtl.matchingconnect %wa, %a : !firrtl.uint<2>
+  %wb = firrtl.wire : !firrtl.uint<2>
+  firrtl.when %p : !firrtl.uint<1> {
+    firrtl.matchingconnect %wb, %a : !firrtl.uint<2>
+  }
+  // CHECK: firrtl.when %cond : !firrtl.uint<1> {
+  // CHECK: %m_r0 = firrtl.mem Undefined
+  // CHECK: [[EN0:%.*]] = firrtl.subfield %m_r0[en]
+  // CHECK: firrtl.matchingconnect [[EN0]], %c0_ui1
+  // CHECK: firrtl.matchingconnect [[EN0]], %c1_ui1
+  // CHECK: %m2_r1 = firrtl.mem Undefined
+  // CHECK: [[EN1:%.*]] = firrtl.subfield %m2_r1[en]
+  // CHECK: firrtl.matchingconnect [[EN1]], %c0_ui1
+  // CHECK: firrtl.when %p : !firrtl.uint<1> {
+  // CHECK-NEXT: firrtl.matchingconnect [[EN1]], %c1_ui1
+  // CHECK-NEXT: }
+  firrtl.when %cond : !firrtl.uint<1> {
+    %m = chirrtl.seqmem Undefined : !chirrtl.cmemory<uint<32>, 4>
+    %r0_data, %r0_port = chirrtl.memoryport Infer %m {name = "r0"} : (!chirrtl.cmemory<uint<32>, 4>) -> (!firrtl.uint<32>, !chirrtl.cmemoryport)
+    chirrtl.memoryport.access %r0_port[%wa], %clock : !chirrtl.cmemoryport, !firrtl.uint<2>, !firrtl.clock
+    %m2 = chirrtl.seqmem Undefined : !chirrtl.cmemory<uint<32>, 4>
+    %r1_data, %r1_port = chirrtl.memoryport Infer %m2 {name = "r1"} : (!chirrtl.cmemory<uint<32>, 4>) -> (!firrtl.uint<32>, !chirrtl.cmemoryport)
+    chirrtl.memoryport.access %r1_port[%wb], %clock : !chirrtl.cmemoryport, !firrtl.uint<2>, !firrtl.clock
+    %sum = firrtl.add %r0_data, %r1_data : (!firrtl.uint<32>, !firrtl.uint<32>) -> !firrtl.uint<33>
+    %trunc = firrtl.bits %sum 31 to 0 : (!firrtl.uint<33>) -> !firrtl.uint<32>
+    firrtl.matchingconnect %out, %trunc : !firrtl.uint<32>
+  }
+}
+
 }
