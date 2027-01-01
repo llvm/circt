@@ -277,10 +277,10 @@ struct OrOfMuxToMuxChain : public OpRewritePattern<OrOp> {
   // Returns true if the given i1 conditions are independent. That is, at most
   // one condition can be true at a time.
   //
-  // Currently we take a shortcut and check if the conditions are defined by
-  // ICmpEqs for different values. This is a common pattern in priority
-  // encoders.
+  // Equality comparisons of the same input against distinct constants are
+  // mutually exclusive.
   bool areConditionsIndependent(ArrayRef<Value> conditions) const {
+    Value input;
     DenseSet<IntegerAttr> seenConstants;
     for (Value v : conditions) {
       auto icmp = v.getDefiningOp<ICmpOp>();
@@ -288,6 +288,10 @@ struct OrOfMuxToMuxChain : public OpRewritePattern<OrOp> {
       if (!icmp || icmp.getPredicate() != ICmpPredicate::eq ||
           !matchPattern(icmp.getRhs(), mlir::m_Constant(&value)))
         return false;
+
+      if (input && input != icmp.getLhs())
+        return false;
+      input = icmp.getLhs();
 
       if (!seenConstants.insert(value).second)
         return false;

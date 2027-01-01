@@ -36,3 +36,21 @@ hw.module @OrOfMuxesNotGuaranteedIndependent(in %c0: i1, in %c1: i1, in %a0: i4,
   %or = comb.or %m0, %m1 : i4
   hw.output %or : i4
 }
+
+// Distinct constants do not make comparisons of different values exclusive.
+// CHECK-LABEL: hw.module @OrOfMuxesDifferentInputs
+// CHECK: %[[M0:.*]] = comb.mux bin
+// CHECK: %[[M1:.*]] = comb.mux bin
+// CHECK: %[[OR:.*]] = comb.or bin %[[M0]], %[[M1]] : i4
+// CHECK: hw.output %[[OR]]
+hw.module @OrOfMuxesDifferentInputs(in %x: i4, in %y: i4, in %a0: i4, in %a1: i4, out z: i4) {
+  %zero = hw.constant 0 : i4
+  %one = hw.constant 1 : i4
+  %two = hw.constant 2 : i4
+  %c0 = comb.icmp bin eq %x, %one : i4
+  %c1 = comb.icmp bin eq %y, %two : i4
+  %m0 = comb.mux bin %c0, %a0, %zero : i4
+  %m1 = comb.mux bin %c1, %a1, %zero : i4
+  %or = comb.or bin %m0, %m1 : i4
+  hw.output %or : i4
+}
