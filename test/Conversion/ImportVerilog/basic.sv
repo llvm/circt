@@ -394,6 +394,18 @@ function void CaseStatements(int x, int a, int b, int c);
   endcase
 endfunction
 
+// CHECK-LABEL: func.func private @PackedCaseOperands(
+function void PackedCaseOperands(logic [5:0][4:0] state, logic [5:0][4:0] item);
+  // CHECK: [[STATE:%.+]] = moore.packed_to_sbv %arg0 : array<6 x l5>
+  // CHECK: [[ITEM:%.+]] = moore.packed_to_sbv %arg1 : array<6 x l5>
+  // CHECK: moore.case_eq [[STATE]], [[ITEM]] : l30
+  // CHECK: moore.case_eq [[STATE]], {{%.+}} : l30
+  case (state)
+    item: dummyA();
+    30'h12: dummyB();
+  endcase
+endfunction
+
 // CHECK-LABEL: func.func private @CaseStatementsOnReal(
 // CHECK-SAME: %arg0: !moore.f64
 function void CaseStatementsOnReal(real x);
