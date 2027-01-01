@@ -13,10 +13,24 @@ include "circt/Dialect/Debug/DebugDialect.td"
 include "circt/Dialect/Debug/DebugTypes.td"
 include "mlir/Interfaces/InferTypeOpInterface.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
+include "mlir/IR/EnumAttr.td"
 include "mlir/IR/OpBase.td"
+include "mlir/IR/SymbolInterfaces.td"
 
 class DebugOp<string mnemonic, list<Trait> traits = []> :
   Op<DebugDialect, mnemonic, traits>;
+
+def VariableKind : I32EnumAttr<"VariableKind",
+    "source variable kind", [
+      I32EnumAttrCase<"Input", 0, "input">,
+      I32EnumAttrCase<"Output", 1, "output">,
+      I32EnumAttrCase<"InOut", 2, "inout">,
+      I32EnumAttrCase<"Wire", 3, "wire">,
+      I32EnumAttrCase<"Reg", 4, "reg">,
+      I32EnumAttrCase<"Node", 5, "node">
+    ]> {
+  let cppNamespace = "circt::debug";
+}
 
 
 def ScopeOp : DebugOp<"scope"> {
@@ -34,9 +48,8 @@ def ScopeOp : DebugOp<"scope"> {
     hierarchy. They can also be used to model things like control flow scopes,
     call stacks, and other source-language concepts.
 
-    The `scope` operand of any debug dialect operation must be defined locally
-    by a `dbg.scope` operation. It cannot be a block argument. (This is intended
-    as a temporary restriction, to be lifted in the future.)
+    A local `dbg.scope`, `dbg.instance`, or `dbg.current_scope` operation
+    supplies the optional parent scope.
   }];
   let arguments = (ins
     StrAttr:$instanceName,
@@ -46,6 +59,60 @@ def ScopeOp : DebugOp<"scope"> {
   let results = (outs ScopeType:$result);
   let assemblyFormat = [{
     $instanceName `,` $moduleName (`scope` $scope^)? attr-dict
+  }];
+}
+
+
+def CurrentScopeOp : DebugOp<"current_scope", [Pure]> {
+  let summary = "Return the implicit scope of the enclosing module";
+  let results = (outs ScopeType:$result);
+  let assemblyFormat = "attr-dict";
+}
+
+
+def ModuleOp : DebugOp<"module", [SymbolName, SymbolVisibility, Symbol]> {
+  let summary = "Describe a source module independently of its hardware module";
+  let description = [{
+    The symbol identifies the source module even after inlining removes its
+    hardware definition. The `name` entry gives the source module name.
+
+    ```mlir
+    dbg.module @LeafInfo {name = "SourceLeaf"}
+    ```
+  }];
+  let arguments = (ins
+    SymbolNameAttr:$sym_name,
+    OptionalAttr<StrAttr>:$sym_visibility,
+    DictionaryAttr:$metadata
+  );
+  let assemblyFormat = "$sym_name $metadata prop-dict attr-dict";
+  let hasVerifier = 1;
+}
+
+
+def InstanceOp : DebugOp<"instance", [SymbolUserOpInterface]> {
+  let summary = "Define the debug scope of a source instance";
+  let description = [{
+    Like `dbg.scope`, this operation creates a child scope. The symbol
+    reference points to a `dbg.module` shared by instances of the same
+    source module.
+
+    ```mlir
+    %left = dbg.instance "left", @LeafInfo
+    dbg.variable "x", %x scope %left : i8
+    ```
+  }];
+  let arguments = (ins
+    StrAttr:$instanceName,
+    FlatSymbolRefAttr:$moduleRef,
+    Optional<ScopeType>:$scope
+  );
+  let results = (outs ScopeType:$result);
+  let assemblyFormat = [{
+    $instanceName `,` $moduleRef (`scope` $scope^)? attr-dict
+  }];
+  let extraClassDeclaration = [{
+    mlir::LogicalResult verifySymbolUses(mlir::SymbolTableCollection &symbolTable);
   }];
 }
 
@@ -69,25 +136,40 @@ def VariableOp : DebugOp<"variable"> {
     variants. Source-language type information is not carried on the variable
     itself; wrap the value in a `dbg.value` to attach it.
 
+    The optional `kind` describes the source declaration even if the compiler
+    rewrites the value. It distinguishes ports (`input`, `output`, `inout`),
+    wires (`wire`), registers (`reg`), and named expressions (`node`).
+
     See the rationale for examples and details. See the `dbg.scope` operation
     for additional details on how to use the `scope` operand.
   }];
   let arguments = (ins
     StrAttr:$name,
     AnyType:$value,
-    Optional<ScopeType>:$scope
+    Optional<ScopeType>:$scope,
+    OptionalAttr<VariableKind>:$kind
   );
   let assemblyFormat = [{
-    $name `,` $value (`scope` $scope^)? attr-dict `:` type($value)
+    $name `,` $value (`scope` $scope^)? (`kind` $kind^)? attr-dict
+        `:` type($value)
   }];
+  let builders = [
+    OpBuilder<(ins "::mlir::StringAttr":$name, "::mlir::Value":$value,
+                   "::mlir::Value":$scope), [{
+      build($_builder, $_state, name, value, scope, VariableKindAttr{});
+    }]>,
+    OpBuilder<(ins "::llvm::StringRef":$name, "::mlir::Value":$value,
+                   "::mlir::Value":$scope), [{
+      build($_builder, $_state, $_builder.getStringAttr(name), value, scope);
+    }]>
+  ];
 }
 
 
 def ValueOp : DebugOp<"value"> {
   let summary = "Attach source-language metadata to a value";
   let description = [{
-    Annotates an SSA value with additional source-language information: the
-    source type name, its constructor parameters, and a dedicated location.
+    Annotates an SSA value with a source type name and location.
     The result is a metadata wrapper accepted wherever other debug operations
     accept plain values (`dbg.variable`, `dbg.struct`, `dbg.array`); consumers
     unwrap it to reach the underlying value. Keeping the metadata on a
@@ -101,13 +183,11 @@ def ValueOp : DebugOp<"value"> {
   }];
   let arguments = (ins
     AnyType:$value,
-    OptionalAttr<StrAttr>:$typeName,
-    OptionalAttr<ArrayAttr>:$params
+    OptionalAttr<StrAttr>:$typeName
   );
   let results = (outs ValueType:$result);
   let assemblyFormat = [{
-    $value (`typeName` $typeName^)? (`params` $params^)?
-        attr-dict `:` type($value)
+    $value (`typeName` $typeName^)? attr-dict `:` type($value)
   }];
   let hasVerifier = 1;
 }
@@ -123,9 +203,8 @@ def EnumOp : DebugOp<"enum", [Pure]> {
     any other debug value, so enum tracking needs no separate definition op,
     scope, or subfield linkage.
 
-    `enumTypeName` is the source-language type name; the optional `fqn` is the
-    fully-qualified name used as the stable type-pool key. Consumers use it to
-    dedup identical enums that appear at many use sites or across modules.
+    `enumTypeName` names the source type. Use a qualified name to distinguish
+    types with the same local name.
 
     This models tag-only enums: `variantsMap` is keyed by variant name with
     `IntegerAttr` tags and has no slot for per-variant payload types, so
@@ -134,13 +213,11 @@ def EnumOp : DebugOp<"enum", [Pure]> {
   let arguments = (ins
     AnyType:$value,
     StrAttr:$enumTypeName,
-    DictionaryAttr:$variantsMap,
-    OptionalAttr<StrAttr>:$fqn
+    DictionaryAttr:$variantsMap
   );
   let results = (outs EnumType:$result);
   let assemblyFormat = [{
-    $value `,` $enumTypeName `,` $variantsMap (`fqn` $fqn^)? attr-dict
-        `:` type($value)
+    $value `,` $enumTypeName `,` $variantsMap attr-dict `:` type($value)
   }];
   let hasVerifier = 1;
 }

@@ -14,6 +14,21 @@ using namespace circt;
 using namespace debug;
 using namespace mlir;
 
+ParseResult debug::parseOptionalScope(OpAsmParser &parser,
+                                      SmallVectorImpl<Value> &operands) {
+  if (failed(parser.parseOptionalKeyword("scope")))
+    return success();
+
+  OpAsmParser::UnresolvedOperand scope;
+  if (parser.parseOperand(scope))
+    return failure();
+
+  // A forward reference can precede the first Debug op in the file.
+  auto *context = parser.getContext();
+  context->getOrLoadDialect<DebugDialect>();
+  return parser.resolveOperand(scope, ScopeType::get(context), operands);
+}
+
 //===----------------------------------------------------------------------===//
 // StructOp
 //===----------------------------------------------------------------------===//
@@ -119,8 +134,32 @@ void ArrayOp::print(OpAsmPrinter &printer) {
 //===----------------------------------------------------------------------===//
 // Generated operation code
 //===----------------------------------------------------------------------===//
+#include "circt/Dialect/Debug/DebugEnums.cpp.inc"
+
 #define GET_OP_CLASSES
 #include "circt/Dialect/Debug/Debug.cpp.inc"
+
+//===----------------------------------------------------------------------===//
+// ModuleOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult debug::ModuleOp::verify() {
+  auto name = getMetadata().getAs<StringAttr>("name");
+  if (!name || name.empty())
+    return emitOpError("requires a non-empty string 'name' in the metadata");
+  return success();
+}
+
+//===----------------------------------------------------------------------===//
+// InstanceOp
+//===----------------------------------------------------------------------===//
+
+LogicalResult InstanceOp::verifySymbolUses(SymbolTableCollection &symbolTable) {
+  auto ref = getModuleRefAttr();
+  if (!symbolTable.lookupNearestSymbolFrom<debug::ModuleOp>(*this, ref))
+    return emitOpError() << "expected " << ref << " to reference a dbg.module";
+  return success();
+}
 
 //===----------------------------------------------------------------------===//
 // ValueOp

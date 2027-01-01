@@ -11,14 +11,27 @@
 
 #include "mlir/Bytecode/BytecodeOpInterface.h"
 #include "mlir/IR/OpImplementation.h"
+#include "mlir/IR/SymbolTable.h"
 #include "mlir/Interfaces/InferTypeOpInterface.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 
 #include "circt/Dialect/Debug/DebugDialect.h"
 #include "circt/Dialect/Debug/DebugTypes.h"
 
+// Enum definitions generated from `DebugOps.td`
+#include "circt/Dialect/Debug/DebugEnums.h.inc"
+
 // Operation definitions generated from `Debug.td`
 #define GET_OP_CLASSES
 #include "circt/Dialect/Debug/Debug.h.inc"
+
+namespace circt::debug {
+
+/// Parse an optional `scope` clause and append its operand if present.
+mlir::ParseResult
+parseOptionalScope(mlir::OpAsmParser &parser,
+                   llvm::SmallVectorImpl<mlir::Value> &operands);
+
+} // namespace circt::debug
 
 #endif // CIRCT_DIALECT_DEBUG_DEBUGOPS_H

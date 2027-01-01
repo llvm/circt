@@ -29,3 +29,24 @@ func.func @Foo(%arg0: i32, %arg1: index, %arg2: f64) {
   return
 }
 
+// CHECK-LABEL: func.func @VariableKind
+func.func @VariableKind(%arg0: i32) {
+  // CHECK-NEXT: dbg.variable "a", %arg0 kind input : i32
+  // CHECK-NEXT: dbg.variable "b", %arg0 kind output : i32
+  // CHECK-NEXT: dbg.variable "c", %arg0 kind inout : i32
+  // CHECK-NEXT: dbg.variable "d", %arg0 kind wire : i32
+  // CHECK-NEXT: dbg.variable "e", %arg0 kind reg : i32
+  // CHECK-NEXT: dbg.variable "f", %arg0 kind node : i32
+  dbg.variable "a", %arg0 kind input : i32
+  dbg.variable "b", %arg0 kind output : i32
+  dbg.variable "c", %arg0 kind inout : i32
+  dbg.variable "d", %arg0 kind wire : i32
+  dbg.variable "e", %arg0 kind reg : i32
+  dbg.variable "f", %arg0 kind node : i32
+
+  // CHECK-NEXT: [[S:%.+]] = dbg.scope "inlined", "Bar"
+  // CHECK-NEXT: dbg.variable "h", %arg0 scope [[S]] kind reg : i32
+  %s = dbg.scope "inlined", "Bar"
+  dbg.variable "h", %arg0 scope %s kind reg : i32
+  return
+}

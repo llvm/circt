@@ -13,6 +13,7 @@
 #ifndef CIRCT_DIALECT_HW_HWSTRUCTURE_TD
 #define CIRCT_DIALECT_HW_HWSTRUCTURE_TD
 
+include "circt/Dialect/Debug/DebugScopeType.td"
 include "circt/Dialect/HW/HWAttributes.td"
 include "circt/Dialect/HW/HWDialect.td"
 include "circt/Dialect/HW/HWOpInterfaces.td"
@@ -443,7 +444,8 @@ class HWInstanceOpBase<string mnemonic, list<Trait> traits = []> :
   }];
 }
 
-def InstanceOp : HWInstanceOpBase<"instance", [HWInstanceLike]> {
+def InstanceOp : HWInstanceOpBase<"instance", [HWInstanceLike,
+                                                AttrSizedOperandSegments]> {
   let summary = "Create an instance of a module";
   let description = [{
     This represents an instance of a module. The inputs and outputs are
@@ -452,11 +454,17 @@ def InstanceOp : HWInstanceOpBase<"instance", [HWInstanceLike]> {
 
     Any parameters in the "old" format (slated to be removed) are stored in the
     `oldParameters` dictionary.
+
+    By default, the instance introduces a debug scope named after the
+    instance and its module. An explicit `scope` operand places the debug
+    declarations in the instance body under the supplied scope instead.
+    The scope is separate from the input ports.
   }];
 
   let arguments = (ins StrAttr:$instanceName,
                        FlatSymbolRefAttr:$moduleName,
                        Variadic<AnyType>:$inputs,
+                       Optional<DebugScopeType>:$scope,
                        StrArrayAttr:$argNames, StrArrayAttr:$resultNames,
                        ParamDeclArrayAttr:$parameters,
                        OptionalAttr<InnerSymAttr>:$inner_sym,
@@ -464,6 +472,31 @@ def InstanceOp : HWInstanceOpBase<"instance", [HWInstanceLike]> {
   let results = (outs Variadic<AnyType>:$results);
 
   let builders = [
+    /// Create an instance without a debug scope.
+    OpBuilder<(ins "::mlir::TypeRange":$results,
+                   "::mlir::StringAttr":$instanceName,
+                   "::mlir::FlatSymbolRefAttr":$moduleName,
+                   "::mlir::ValueRange":$inputs, "::mlir::ArrayAttr":$argNames,
+                   "::mlir::ArrayAttr":$resultNames,
+                   "::mlir::ArrayAttr":$parameters,
+                   "InnerSymAttr":$innerSym,
+                   CArg<"::mlir::UnitAttr", "{}">:$doNotPrint), [{
+      build($_builder, $_state, results, instanceName, moduleName, inputs,
+            /*scope=*/::mlir::Value(), argNames, resultNames, parameters,
+            innerSym, doNotPrint);
+    }]>,
+    OpBuilder<(ins "::mlir::TypeRange":$results,
+                   "::llvm::StringRef":$instanceName,
+                   "::llvm::StringRef":$moduleName,
+                   "::mlir::ValueRange":$inputs, "::mlir::ArrayAttr":$argNames,
+                   "::mlir::ArrayAttr":$resultNames,
+                   "::mlir::ArrayAttr":$parameters,
+                   "InnerSymAttr":$innerSym,
+                   CArg<"bool", "false">:$doNotPrint), [{
+      build($_builder, $_state, results, instanceName, moduleName, inputs,
+            /*scope=*/::mlir::Value(), argNames, resultNames, parameters,
+            innerSym, doNotPrint);
+    }]>,
     /// Create a instance that refers to a known module.
     OpBuilder<(ins "Operation*":$module, "StringAttr":$name,
                    "ArrayRef<Value>":$inputs,

@@ -33,3 +33,20 @@ hw.module @DebugOnlyBody(in %a: i1, in %b: i1) {
   dbg.variable "b", %b : i1
   dbg.variable "c", %1 : !dbg.struct
 }
+
+hw.module.extern @Source(out y: i8)
+
+// CHECK-LABEL: @ScopedInstance(
+hw.module @ScopedInstance(out result: i8) {
+  // CHECK: dbg.scope "u", "Source" {debug.only}
+  // CHECK-NEXT: hw.instance "u"
+  // CHECK-NOT: debug.only
+  // CHECK: hw.instance "unused"
+  // CHECK-NOT: debug.only
+  // CHECK: hw.output
+  // CHECK-NOT: debug.only
+  %s = dbg.scope "u", "Source"
+  %y = hw.instance "u" @Source() -> (y: i8) scope %s
+  %unused = hw.instance "unused" @Source() -> (y: i8) scope %s
+  hw.output %y : i8
+}

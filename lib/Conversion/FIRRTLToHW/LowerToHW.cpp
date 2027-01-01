@@ -4149,6 +4149,10 @@ LogicalResult FIRRTLLowering::visitDecl(InstanceOp oldInstance) {
   if (oldInstance.getLowerToBind() || oldInstance.getDoNotPrint())
     newInstance.setDoNotPrintAttr(builder.getUnitAttr());
 
+  // Debug ops move into the HW module unchanged.
+  if (auto scope = oldInstance.getScope())
+    newInstance.getScopeMutable().assign(scope);
+
   if (newInstance.getInnerSymAttr())
     if (auto forceName = circuitState.instanceForceNames.lookup(
             {newInstance->getParentOfType<hw::HWModuleOp>().getNameAttr(),

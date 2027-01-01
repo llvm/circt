@@ -54,6 +54,8 @@ struct DIVariable {
   LocationAttr loc;
   /// The SSA value representing the value of this variable.
   Value value = nullptr;
+  /// The declaring dbg.variable or hw.wire, or null for module ports.
+  Operation *op = nullptr;
 };
 
 /// Debug information attached to an operation and the operations nested within.
