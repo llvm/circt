@@ -51,10 +51,15 @@ LogicalResult circt::firrtl::verifyModuleLikeOpInterface(FModuleLike module) {
   // Verify port types first.  This is used as the basis for the number of
   // ports required everywhere else.
   auto portTypes = module.getPortTypesAttr();
-  if (!portTypes || llvm::any_of(portTypes.getValue(), [](Attribute attr) {
-        return !isa<TypeAttr>(attr);
-      }))
+  if (!portTypes)
     return module.emitOpError("requires valid port types");
+  for (Attribute attr : portTypes.getValue()) {
+    auto typeAttr = dyn_cast<TypeAttr>(attr);
+    if (!typeAttr)
+      return module.emitOpError("requires valid port types");
+    if (type_isa<FStringType>(typeAttr.getValue()))
+      return module.emitOpError("port type cannot be 'fstring'");
+  }
 
   auto numPorts = portTypes.size();
 

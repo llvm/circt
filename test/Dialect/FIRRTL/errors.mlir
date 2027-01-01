@@ -4012,3 +4012,20 @@ firrtl.circuit "ObjectCreateInputFlow" {
     firrtl.propassign %input, %str : !firrtl.string
   }
 }
+
+// -----
+
+firrtl.circuit "FStringPort" {
+  // expected-error @below {{'firrtl.module' op port type cannot be 'fstring'}}
+  firrtl.module @FStringPort(in %clock: !firrtl.fstring) {
+  }
+}
+
+// -----
+
+firrtl.circuit "FStringExtModulePort" {
+  // expected-error @below {{'firrtl.extmodule' op port type cannot be 'fstring'}}
+  firrtl.extmodule @Ext(in clock: !firrtl.fstring)
+  firrtl.module @FStringExtModulePort() {
+  }
+}
