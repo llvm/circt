@@ -298,6 +298,8 @@ def AlwaysFFOp : SVOp<"alwaysff", [SingleBlock, NoTerminator, NoRegionArguments,
     ( `(` $resetStyle `:` $resetEdge^ $reset `)` $resetBlk )? attr-dict
   }];
 
+  let hasCanonicalizeMethod = true;
+
   let skipDefaultBuilders = 1;
   let builders = [
     OpBuilder<(ins "EventControl":$clockEdge, "Value":$clock,
