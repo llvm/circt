@@ -67,20 +67,54 @@ static bool isZeroBitFIRRTLType(Type type) {
   return ftype && ftype.getPassiveType().getBitWidthOrSentinel() == 0;
 }
 
+/// Return true if `value` is defined before `op`.  Block arguments are defined
+/// at the start of their block, so they precede all operations in that block
+/// and nested blocks.  Otherwise the defining operation must precede `op`
+/// directly in the same block, or precede the operation in its defining block
+/// that contains `op`.
+static bool isDefinedBefore(Value value, Operation *op) {
+  Block *defBlock = value.getParentBlock();
+  Block *opBlock = op->getBlock();
+  if (defBlock == opBlock) {
+    if (auto *defOp = value.getDefiningOp())
+      return defOp->isBeforeInBlock(op);
+    return true;
+  }
+
+  auto *ancestorOp = defBlock->findAncestorOpInBlock(*op);
+  if (!ancestorOp)
+    return false;
+  if (auto *defOp = value.getDefiningOp())
+    return defOp->isBeforeInBlock(ancestorOp);
+  return true;
+}
+
 // Return a single source value in the operands of the given attach op if
 // exists.
 static Value getSingleNonInstanceOperand(AttachOp op) {
   Value singleSource;
+  SmallVector<Operation *, 4> instanceOps;
   for (auto operand : op.getAttached()) {
-    if (isZeroBitFIRRTLType(operand.getType()) ||
-        operand.getDefiningOp<InstanceOp>())
+    if (isZeroBitFIRRTLType(operand.getType()))
       continue;
+    if (auto instance = operand.getDefiningOp<InstanceOp>()) {
+      instanceOps.push_back(instance);
+      continue;
+    }
     // If it is used by other than attach op or there is already a source
     // value, bail out.
     if (!operand.hasOneUse() || singleSource)
       return {};
     singleSource = operand;
   }
+
+  // The source must already be defined when each instance is lowered,
+  // otherwise the instance cannot directly use it and the attach lowering will
+  // need to connect them through a wire.
+  if (singleSource && llvm::any_of(instanceOps, [&](Operation *instance) {
+        return !isDefinedBefore(singleSource, instance);
+      }))
+    return {};
   return singleSource;
 }
 
@@ -5039,6 +5073,9 @@ LogicalResult FIRRTLLowering::visitExpr(TailPrimOp op) {
 }
 
 LogicalResult FIRRTLLowering::visitExpr(MuxPrimOp op) {
+  if (type_cast<FIRRTLBaseType>(op.getType()).containsAnalog())
+    return op.emitOpError("cannot lower mux with analog type");
+
   auto cond = getLoweredValue(op.getSel());
   auto ifTrue = getLoweredAndExtendedValue(op.getHigh(), op.getType());
   auto ifFalse = getLoweredAndExtendedValue(op.getLow(), op.getType());
@@ -5149,6 +5186,9 @@ Value FIRRTLLowering::createArrayIndexing(Value array, Value index) {
 }
 
 LogicalResult FIRRTLLowering::visitExpr(MultibitMuxOp op) {
+  if (type_cast<FIRRTLBaseType>(op.getType()).containsAnalog())
+    return op.emitOpError("cannot lower multibit mux with analog type");
+
   // Lower and resize to the index width.
   auto index = getLoweredAndExtOrTruncValue(
       op.getIndex(),

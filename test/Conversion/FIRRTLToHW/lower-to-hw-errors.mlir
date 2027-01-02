@@ -288,3 +288,27 @@ firrtl.circuit "OversizedWire" {
     %w = firrtl.wire : !firrtl.uint<16777216>
   }
 }
+
+// -----
+
+firrtl.circuit "AnalogMux" {
+  firrtl.module @AnalogMux(in %i: !firrtl.uint<1>) {
+    %v_0 = firrtl.wire : !firrtl.analog<1>
+    %v_1 = firrtl.wire : !firrtl.analog<1>
+    // expected-error @+2 {{'firrtl.mux' op cannot lower mux with analog type}}
+    // expected-error @+1 {{'firrtl.mux' op LowerToHW couldn't handle this operation}}
+    %0 = firrtl.mux(%i, %v_1, %v_0) : (!firrtl.uint<1>, !firrtl.analog<1>, !firrtl.analog<1>) -> !firrtl.analog<1>
+  }
+}
+
+// -----
+
+firrtl.circuit "AnalogMultibitMux" {
+  firrtl.module @AnalogMultibitMux(in %i: !firrtl.uint<1>) {
+    %v_0 = firrtl.wire : !firrtl.analog<1>
+    %v_1 = firrtl.wire : !firrtl.analog<1>
+    // expected-error @+2 {{'firrtl.multibit_mux' op cannot lower multibit mux with analog type}}
+    // expected-error @+1 {{'firrtl.multibit_mux' op LowerToHW couldn't handle this operation}}
+    %0 = firrtl.multibit_mux %i, %v_1, %v_0 : !firrtl.uint<1>, !firrtl.analog<1>
+  }
+}
