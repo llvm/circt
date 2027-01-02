@@ -1031,23 +1031,32 @@ bool InferResetsPass::updateReset(FieldRef field, FIRRTLBaseType resetType) {
 }
 
 LogicalResult InferResetsPass::verifyNoAbstractReset() {
-  bool hasAbstractResetPorts = false;
+  bool hasAbstractReset = false;
   for (FModuleLike module :
        getOperation().getBodyBlock()->getOps<FModuleLike>()) {
     for (PortInfo port : module.getPorts()) {
-      if (getBaseOfType<ResetType>(port.type)) {
+      if (typeContainsReset(port.type)) {
         auto diag = emitError(port.loc)
                     << "a port \"" << port.getName()
                     << "\" with abstract reset type was unable to be "
                        "inferred by InferResets (is this a top-level port?)";
         diag.attachNote(module->getLoc())
             << "the module with this uninferred reset port was defined here";
-        hasAbstractResetPorts = true;
+        hasAbstractReset = true;
       }
     }
+    module.walk([&](Operation *op) {
+      if (llvm::any_of(op->getResultTypes(), typeContainsReset) ||
+          llvm::any_of(op->getOperandTypes(), typeContainsReset)) {
+        auto diag = emitError(op->getLoc())
+                    << "operation with abstract reset type was unable to be "
+                       "inferred by InferResets";
+        diag.attachNote(module->getLoc())
+            << "the module with this uninferred reset was defined here";
+        hasAbstractReset = true;
+      }
+    });
   }
 
-  if (hasAbstractResetPorts)
-    return failure();
-  return success();
+  return failure(hasAbstractReset);
 }
