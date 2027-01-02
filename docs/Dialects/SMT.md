@@ -34,7 +34,7 @@ SMT-LIB or exporting to a solver:
 
 The dialect follows these design principles:
 * **Solver-independent**: don't model one particular solver's API
-* **Seemless interoperability** with other dialects. E.g., to allow using the
+* **Seamless interoperability** with other dialects. E.g., to allow using the
   debug dialect to back-propagate counter examples
 * **Small surface for errors**: try to keep the SMT dialect and its lowerings
   simple to avoid mistakes, implement optimizations defensively or prove them
@@ -66,7 +66,7 @@ type and attribute declarations are part of the core.
 
 Certain arithmetic, bitwise, and comparison operations exist for multiple
 theories. For example, there exists an AND operation for booleans and one for
-bit-vectors, or there exists and ADD operation for integers and bit-vectors. In
+bit-vectors, or there exists an ADD operation for integers and bit-vectors. In
 such cases, each "sub-dialect" defines its own operation specific to its
 datatypes. This simplifies the operations such that an optimization or
 conversion pass only using bit-vectors does not have to take care of other
@@ -116,7 +116,7 @@ However,
   solver, in particular, it is not easily possible to make future asserts
   dependent on current solver outputs, 
 * providing good counter-examples to the user would mean parsing the textual
-  model output of the solver and mapping it to an CIRCT-internal datastructure.
+  model output of the solver and mapping it to a CIRCT-internal data structure.
 * it is impossible to mix symbolic and concrete executions, as well as debug
   constructs (see Debug Dialect).
 * it is impossible to just use the LLVM JIT compiler to directly get a result,
