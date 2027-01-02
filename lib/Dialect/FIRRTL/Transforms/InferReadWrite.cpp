@@ -13,6 +13,7 @@
 #include "circt/Dialect/FIRRTL/FIRRTLAnnotations.h"
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
 #include "circt/Dialect/FIRRTL/FIRRTLTypes.h"
+#include "circt/Dialect/FIRRTL/FIRRTLUtils.h"
 #include "circt/Dialect/FIRRTL/Passes.h"
 #include "mlir/Pass/Pass.h"
 #include "llvm/ADT/APSInt.h"
@@ -314,6 +315,13 @@ private:
               }
           })
           .Default([&](auto) {
+            // A register's driver supplies its next value, not another
+            // product term of the current enable.
+            auto *decl = getFieldRefFromValue(term).getDefiningOp();
+            while (auto access = dyn_cast_or_null<SubaccessOp>(decl))
+              decl = getFieldRefFromValue(access.getInput()).getDefiningOp();
+            if (isa_and_nonnull<RegOp, RegResetOp>(decl))
+              return;
             if (auto src = getConnectSrc(term))
               worklist.push_back(src);
           });
